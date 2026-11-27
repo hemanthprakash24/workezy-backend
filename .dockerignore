@@ -5,5 +5,3 @@ npm-debug.log*
 .gitignore
 .env*
 uploads
-Dockerfile
-.dockerignore
