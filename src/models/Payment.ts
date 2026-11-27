@@ -1,0 +1,100 @@
+import mongoose, { Schema, Document } from 'mongoose';
+
+export interface IPayment extends Document {
+  _id: mongoose.Types.ObjectId;
+  orderId: string;
+  paymentId?: string;
+  signature?: string;
+  userId: mongoose.Types.ObjectId;
+  agencyId?: mongoose.Types.ObjectId;
+  candidateId?: mongoose.Types.ObjectId;
+  itemType: 'requirement_slots' | 'profile_package' | 'job_assist' | 'wallet_topup';
+  itemId?: string;
+  amountRupees: number;
+  gstAmountRupees: number;
+  totalAmountRupees: number;
+  status: 'created' | 'paid' | 'failed' | 'refunded';
+  paymentMethod?: string;
+  invoiceNumber: string;
+  metadata?: Record<string, any>;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const PaymentSchema = new Schema<IPayment>(
+  {
+    orderId: {
+      type: String,
+      required: true,
+      unique: true,
+      index: true,
+    },
+    paymentId: {
+      type: String,
+      index: true,
+    },
+    signature: {
+      type: String,
+    },
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+    agencyId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Agency',
+      index: true,
+    },
+    candidateId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Candidate',
+      index: true,
+    },
+    itemType: {
+      type: String,
+      enum: ['requirement_slots', 'profile_package', 'job_assist', 'wallet_topup'],
+      required: true,
+      index: true,
+    },
+    itemId: {
+      type: String,
+    },
+    amountRupees: {
+      type: Number,
+      required: true,
+    },
+    gstAmountRupees: {
+      type: Number,
+      required: true,
+    },
+    totalAmountRupees: {
+      type: Number,
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['created', 'paid', 'failed', 'refunded'],
+      default: 'created',
+      index: true,
+    },
+    paymentMethod: {
+      type: String,
+    },
+    invoiceNumber: {
+      type: String,
+      required: true,
+      unique: true,
+      index: true,
+    },
+    metadata: {
+      type: Schema.Types.Mixed,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+export const Payment = mongoose.model<IPayment>('Payment', PaymentSchema);

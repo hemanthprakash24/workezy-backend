@@ -1,0 +1,30 @@
+ROHAN VERMA
+Email: rohan.devops@example.com | Phone: +91 9886033445 | Bengaluru, Karnataka
+
+SUMMARY
+Lead Cloud DevOps & SRE Engineer with 6.0 years of experience automating multi-region AWS cloud environments, Kubernetes cluster orchestrations, and Terraform pipelines.
+
+EXPERIENCE & PROJECTS
+
+Project 1 (Current): Global Cloud Infrastructure Modernization
+Company: Flipkart Cloud Platform
+Role: Senior DevOps Specialist
+Duration: January 2021 - Present (36 months)
+Technologies: AWS, Kubernetes, Terraform, Docker, CI/CD, Helm
+Responsibilities:
+- Designed and provisioned AWS EKS Kubernetes clusters handling over 200 microservices.
+- Automated infrastructure as code using Terraform modular blueprints.
+- Constructed GitLab CI/CD pipelines with zero-downtime canary deployments.
+- Standardized Docker container images reducing base security vulnerabilities by 70%.
+
+Project 2: SaaS Platform Deployment Automation
+Company: Freshworks Tech
+Role: Cloud Engineer
+Duration: June 2018 - December 2020 (36 months)
+Technologies: AWS, Docker, Linux
+Responsibilities:
+- Configured Prometheus and Grafana alerts for server health.
+- Automated Docker build pipelines.
+
+EDUCATION
+B.Tech in Computer Engineering, SRM Institute of Science and Technology (2014 - 2018)

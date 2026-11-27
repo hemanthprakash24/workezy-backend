@@ -1,0 +1,29 @@
+PRIYA SHARMA
+Email: priya.fullstack@example.com | Phone: +91 9886022334 | Bengaluru, Karnataka
+
+SUMMARY
+Full-Stack Node.js and React Engineer with 4.0 years of experience building modern web applications, scalable REST APIs, and microservices. Expert in TypeScript, React 18, Express, and PostgreSQL relational design.
+
+EXPERIENCE & PROJECTS
+
+Project 1 (Current): FinTech Merchant Dashboard
+Company: Razorpay Partner Labs
+Role: Full-Stack Developer
+Duration: October 2022 - Present (26 months)
+Technologies: Node.js, TypeScript, React, Express, PostgreSQL, Docker
+Responsibilities:
+- Architected asynchronous Node.js and TypeScript microservices handling webhook settlements.
+- Created responsive React dashboards with Tailwind CSS and TanStack Query.
+- Designed PostgreSQL relational schemas with Prisma ORM.
+
+Project 2: EdTech Course Management
+Company: Byju Tech
+Role: Junior Fullstack Engineer
+Duration: August 2020 - September 2022 (22 months)
+Technologies: Node.js, Express, Docker, MongoDB
+Responsibilities:
+- Built REST APIs in Node.js Express.
+- Containerized services using Docker containers.
+
+EDUCATION
+B.E in Information Science, RV College of Engineering (2016 - 2020)

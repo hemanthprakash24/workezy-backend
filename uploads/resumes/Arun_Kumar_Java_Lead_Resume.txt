@@ -1,0 +1,47 @@
+ARUN KUMAR
+Email: arun.java@example.com | Phone: +91 9886011223 | Bengaluru, Karnataka
+LinkedIn: linkedin.com/in/arunkumar-java | GitHub: github.com/arunkumar-tech
+
+PROFESSIONAL SUMMARY
+Senior Java Software Engineer with 5.5 years of experience architecting and delivering high-throughput, fault-tolerant microservices, Kafka event streaming pipelines, and distributed cloud applications. Proven track record in optimizing enterprise payment gateways and designing domain-driven Spring Boot architectures.
+
+TOTAL EXPERIENCE: 5.5 Years
+CURRENT LOCATION: Bengaluru, India
+
+TECHNICAL SKILLS
+- Languages: Java 17, Java 11, SQL
+- Frameworks: Spring Boot, Spring Cloud, Spring Security, Hibernate ORM
+- Microservices: REST APIs, gRPC, Kafka, RabbitMQ, Redis, API Gateway
+- Databases: PostgreSQL, MySQL, Redis, MongoDB
+- Cloud & DevOps: AWS (EC2, S3, RDS), Docker, Kubernetes, Jenkins CI/CD, Git
+
+WORK EXPERIENCE & PROJECTS
+
+PROJECT 1 (CURRENT): Global Banking Core Gateway
+Company: Standard Chartered Global Tech
+Role: Senior Java Developer
+Duration: April 2022 - Present (32 months)
+Technologies: Java 17, Spring Boot, Microservices, Apache Kafka, PostgreSQL, Docker, AWS
+Responsibilities:
+- Engineered resilient Java 17 and Spring Boot microservices with Spring Cloud Gateway handling 15,000 requests per minute with sub-50ms latency.
+- Implemented Kafka event streams for asynchronous transaction notifications and ledger reconciliation.
+- Optimized PostgreSQL database connection pools and indexes, reducing query latency by 45%.
+- Configured Docker containers and Kubernetes deployment manifests for zero-downtime rolling updates.
+
+PROJECT 2: Retail Ecommerce Services
+Company: Target India
+Role: Software Engineer
+Duration: July 2019 - March 2022 (33 months)
+Technologies: Java 11, Spring MVC, Redis, MySQL, REST APIs
+Responsibilities:
+- Developed REST APIs using Java and Spring MVC for inventory catalog and shopping cart services.
+- Integrated Redis cache layers reducing read query times by 40% during peak holiday traffic.
+- Collaborated in Agile sprints and authored automated JUnit unit and integration tests.
+
+EDUCATION
+- Bachelor of Technology in Computer Science & Engineering
+  PES University, Bengaluru (2015 - 2019) - GPA: 8.4/10
+
+CERTIFICATIONS
+- Oracle Certified Java SE 11 Developer
+- AWS Certified Developer Associate

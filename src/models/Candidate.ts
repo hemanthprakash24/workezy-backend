@@ -1,0 +1,212 @@
+import mongoose, { Schema, Document } from 'mongoose';
+
+export interface ICandidateConsent {
+  profileVisibility: 'public_to_agencies' | 'confidential_anonymous' | 'private';
+  allowResumeSharing: boolean;
+  allowInternalAutoApply: boolean;
+  consentTimestamp: Date;
+}
+
+export interface ICandidatePreferences {
+  targetJobTitles: string[];
+  targetLocations: string[];
+  expectedSalaryLPA?: number;
+  currentSalaryLPA?: number;
+  noticePeriodDays?: number;
+  openToRemote: boolean;
+  preferredEmploymentType: 'full_time' | 'contract' | 'any';
+}
+
+export interface IProfileSnapshot {
+  timestamp: Date;
+  action: 'extracted' | 'confirmed' | 'manual_update';
+  summary?: string;
+  education?: any[];
+  certifications?: string[];
+  skillsCount?: number;
+  projectsCount?: number;
+}
+
+export interface ICandidate extends Document {
+  _id: mongoose.Types.ObjectId;
+  userId: mongoose.Types.ObjectId;
+  fullName: string;
+  email: string;
+  phone: string;
+  currentTitle?: string;
+  totalExperienceYears: number;
+  currentCity?: string;
+  summary?: string;
+  education: Array<{
+    institution: string;
+    degree: string;
+    fieldOfStudy?: string;
+    graduationYear?: number;
+  }>;
+  certifications: string[];
+  originalResumeUrl?: string;
+  internalStoragePath?: string;
+  originalFileName?: string;
+  mimeType?: string;
+  resumeTextRaw?: string;
+  extractedProfileAt?: Date;
+  isProfileConfirmed: boolean;
+  confirmedAt?: Date;
+  extractedProfileSnapshot?: Record<string, any>;
+  confirmedProfileSnapshot?: Record<string, any>;
+  profileUpdateHistory: IProfileSnapshot[];
+  consent: ICandidateConsent;
+  preferences: ICandidatePreferences;
+  hasActiveJobAssist: boolean;
+  jobAssistExpiresAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const CandidateSchema = new Schema<ICandidate>(
+  {
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      unique: true,
+      index: true,
+    },
+    fullName: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    email: {
+      type: String,
+      required: true,
+      trim: true,
+      lowercase: true,
+      index: true,
+    },
+    phone: {
+      type: String,
+      trim: true,
+    },
+    currentTitle: {
+      type: String,
+      trim: true,
+    },
+    totalExperienceYears: {
+      type: Number,
+      default: 0,
+    },
+    currentCity: {
+      type: String,
+      trim: true,
+    },
+    summary: {
+      type: String,
+    },
+    education: [
+      {
+        institution: String,
+        degree: String,
+        fieldOfStudy: String,
+        graduationYear: Number,
+      },
+    ],
+    certifications: [String],
+    originalResumeUrl: {
+      type: String,
+    },
+    internalStoragePath: {
+      type: String,
+    },
+    originalFileName: {
+      type: String,
+    },
+    mimeType: {
+      type: String,
+    },
+    resumeTextRaw: {
+      type: String,
+    },
+    extractedProfileAt: {
+      type: Date,
+    },
+    isProfileConfirmed: {
+      type: Boolean,
+      default: false,
+    },
+    confirmedAt: {
+      type: Date,
+    },
+    extractedProfileSnapshot: {
+      type: Schema.Types.Mixed,
+    },
+    confirmedProfileSnapshot: {
+      type: Schema.Types.Mixed,
+    },
+    profileUpdateHistory: [
+      {
+        timestamp: { type: Date, default: Date.now },
+        action: { type: String, enum: ['extracted', 'confirmed', 'manual_update'] },
+        summary: String,
+        education: [Schema.Types.Mixed],
+        certifications: [String],
+        skillsCount: Number,
+        projectsCount: Number,
+      },
+    ],
+    consent: {
+      profileVisibility: {
+        type: String,
+        enum: ['public_to_agencies', 'confidential_anonymous', 'private'],
+        default: 'public_to_agencies',
+      },
+      allowResumeSharing: {
+        type: Boolean,
+        default: true,
+      },
+      allowInternalAutoApply: {
+        type: Boolean,
+        default: false,
+      },
+      consentTimestamp: {
+        type: Date,
+        default: Date.now,
+      },
+    },
+    preferences: {
+      targetJobTitles: {
+        type: [String],
+        default: [],
+      },
+      targetLocations: {
+        type: [String],
+        default: [],
+      },
+      expectedSalaryLPA: Number,
+      currentSalaryLPA: Number,
+      noticePeriodDays: Number,
+      openToRemote: {
+        type: Boolean,
+        default: true,
+      },
+      preferredEmploymentType: {
+        type: String,
+        enum: ['full_time', 'contract', 'any'],
+        default: 'full_time',
+      },
+    },
+    hasActiveJobAssist: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    jobAssistExpiresAt: {
+      type: Date,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+export const Candidate = mongoose.model<ICandidate>('Candidate', CandidateSchema);
