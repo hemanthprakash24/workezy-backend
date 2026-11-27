@@ -2,12 +2,27 @@ import { IAIProvider, AICompletionOptions } from './aiProvider.js';
 
 export class GeminiProvider implements IAIProvider {
   name = 'gemini';
+  modelName: string;
   private apiKey: string;
   private model: string;
 
   constructor(apiKey?: string, model: string = 'gemini-1.5-flash') {
     this.apiKey = apiKey || process.env.GEMINI_API_KEY || '';
     this.model = model;
+    this.modelName = model;
+  }
+
+  async checkHealth(): Promise<any> {
+    const startTime = Date.now();
+    try {
+      if (!this.apiKey) {
+        return { healthy: false, provider: this.name, model: this.modelName, error: 'GEMINI_API_KEY is not configured.' };
+      }
+      const test = await this.generateText('Ping', { maxTokens: 5, temperature: 0 });
+      return { healthy: true, provider: this.name, model: this.modelName, latencyMs: Date.now() - startTime };
+    } catch (err: any) {
+      return { healthy: false, provider: this.name, model: this.modelName, latencyMs: Date.now() - startTime, error: err.message };
+    }
   }
 
   async generateText(prompt: string, options?: AICompletionOptions): Promise<string> {

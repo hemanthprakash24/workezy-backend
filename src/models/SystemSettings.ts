@@ -14,6 +14,10 @@ export interface ISystemSettings extends Document {
   walletExpiryDays: number;
   aiProvider: 'gemini' | 'groq' | 'ollama' | 'openai' | 'mock';
   activeAIModel: string;
+  ollamaBaseUrl?: string;
+  ollamaTimeoutMs?: number;
+  aiFallbackProvider?: 'gemini' | 'groq' | 'ollama' | 'openai' | 'none';
+  aiFallbackModel?: string;
   lastUpdatedBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -60,9 +64,26 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
     aiProvider: {
       type: String,
       enum: ['gemini', 'groq', 'ollama', 'openai', 'mock'],
-      default: 'gemini',
+      default: 'ollama',
     },
     activeAIModel: {
+      type: String,
+      default: 'qwen2.5:3b',
+    },
+    ollamaBaseUrl: {
+      type: String,
+      default: 'http://127.0.0.1:11434',
+    },
+    ollamaTimeoutMs: {
+      type: Number,
+      default: 30000,
+    },
+    aiFallbackProvider: {
+      type: String,
+      enum: ['gemini', 'groq', 'ollama', 'openai', 'none'],
+      default: 'gemini',
+    },
+    aiFallbackModel: {
       type: String,
       default: 'gemini-1.5-flash',
     },
@@ -76,7 +97,6 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
   }
 );
 
-export const SystemSettings = mongoose.model<ISystemSettings>(
-  'SystemSettings',
-  SystemSettingsSchema
-);
+export const SystemSettings =
+  (mongoose.models.SystemSettings as mongoose.Model<ISystemSettings>) ||
+  mongoose.model<ISystemSettings>('SystemSettings', SystemSettingsSchema);

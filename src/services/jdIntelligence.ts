@@ -21,18 +21,13 @@ export interface ExtractedJDRequirement {
 
 export class JDIntelligenceService {
   static async analyzeJobDescription(title: string, jdText: string): Promise<ExtractedJDRequirement> {
-    const ai = await AIFactory.getProvider();
-
-    if (ai) {
-      try {
-        const prompt = `
-You are the Recruitment Intelligence Architect for Workessy.
-Analyze the following Job Description and identify required skills, matching rules, experience, and responsibilities.
+    const prompt = `
+Analyze the following Job Description and identify required skills, matching rules, experience, and responsibilities concisely.
 
 Job Title: ${title}
 Job Description:
 """
-${jdText.slice(0, 6000)}
+${jdText.slice(0, 4000)}
 """
 
 CRITICAL RULES:
@@ -42,9 +37,10 @@ CRITICAL RULES:
   - "mandatory_current_or_previous": Essential skill needed with project experience.
   - "preferred_current_or_previous": Good to have in recent projects.
   - "additional_general": Ancillary tools or nice-to-have general knowledge.
+- Keep keyResponsibilities to top 3 bullet points. Extract top 8 key skills.
 `;
 
-        const schema = `
+    const schema = `
 Return JSON matching:
 {
   "title": string,
@@ -52,31 +48,33 @@ Return JSON matching:
   "maxExperienceYears": number,
   "location": string,
   "openToRemote": boolean,
-  "employmentType": "full_time" | "contract" | "any",
   "extractedSkills": [
     {
       "skillName": string,
       "normalizedSkillName": string,
       "matchRule": "mandatory_current_project" | "mandatory_current_or_previous" | "preferred_current_or_previous" | "additional_general",
       "minYearsExperience": number,
-      "weight": number,
-      "synonyms": [string]
+      "weight": number
     }
   ],
   "keyResponsibilities": [string]
 }
 `;
 
-        const result = await ai.generateJSON<ExtractedJDRequirement>(prompt, schema);
-        if (result && result.extractedSkills && result.extractedSkills.length > 0) {
-          return result;
-        }
-      } catch (err: any) {
-        console.warn(`[JDIntelligence] AI analysis failed (${err.message}). Using rule-based analyzer.`);
+    const result = await AIFactory.executeWithFallback<ExtractedJDRequirement>(async (ai) => {
+      const parsed = await ai.generateJSON<ExtractedJDRequirement>(prompt, schema);
+      if (parsed && parsed.extractedSkills && parsed.extractedSkills.length > 0) {
+        return parsed;
       }
+      throw new Error('JD Intelligence AI returned empty extractedSkills payload.');
+    }, 'Job Description Intelligence');
+
+    if (result) {
+      return result;
     }
 
     // Deterministic Rule-Based JD Analysis
+    console.warn('[JDIntelligence] AI providers unavailable or failed. Using deterministic rule-based analyzer.');
     return this.ruleBasedJDAnalysis(title, jdText);
   }
 

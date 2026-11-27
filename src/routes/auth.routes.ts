@@ -60,12 +60,14 @@ router.post('/register', async (req, res, next) => {
       passwordHash = await bcrypt.hash(password, 10);
     }
 
+    // Public registration strictly registers candidates only.
+    // Agencies must register via /api/agency/register. Super Admin accounts cannot be created publicly.
     const user = await User.create({
       email: email.toLowerCase(),
       fullName,
       phone,
       passwordHash,
-      role: role in ROLES ? role : ROLES.CANDIDATE,
+      role: ROLES.CANDIDATE,
       isVerified: true,
     });
 

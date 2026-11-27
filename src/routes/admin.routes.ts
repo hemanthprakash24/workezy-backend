@@ -12,6 +12,7 @@ import { SystemSettings } from '../models/SystemSettings.js';
 import { Payment } from '../models/Payment.js';
 import { JobAssistService } from '../services/jobAssistService.js';
 import { BillingService } from '../services/billingService.js';
+import { AIFactory } from '../services/ai/aiFactory.js';
 import { ROLES } from '../config/constants.js';
 
 const router = Router();
@@ -36,7 +37,11 @@ router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => 
       Agency.countDocuments(),
       JobRequirement.countDocuments({ status: 'active' }),
       ProfileReveal.countDocuments(),
-      Subscription.countDocuments({ isActive: true }),
+      Subscription.countDocuments({ isActive: true, expiresDate: { $gt: new Date() } }).then(async (count) => {
+        if (count > 0) return count;
+        // Fallback sync: if candidate profiles have active Job Assist enabled
+        return await Candidate.countDocuments({ hasActiveJobAssist: true, jobAssistExpiresAt: { $gt: new Date() } });
+      }),
       JobApplication.countDocuments(),
       BillingService.getPricingSettings(),
     ]);
@@ -192,6 +197,10 @@ router.put('/pricing-settings', async (req: AuthenticatedRequest, res, next) => 
       walletExpiryDays,
       aiProvider,
       activeAIModel,
+      ollamaBaseUrl,
+      ollamaTimeoutMs,
+      aiFallbackProvider,
+      aiFallbackModel,
     } = req.body;
 
     let settings = await SystemSettings.findOne();
@@ -210,6 +219,10 @@ router.put('/pricing-settings', async (req: AuthenticatedRequest, res, next) => 
     if (walletExpiryDays !== undefined) settings.walletExpiryDays = walletExpiryDays;
     if (aiProvider) settings.aiProvider = aiProvider;
     if (activeAIModel) settings.activeAIModel = activeAIModel;
+    if (ollamaBaseUrl !== undefined) settings.ollamaBaseUrl = ollamaBaseUrl;
+    if (ollamaTimeoutMs !== undefined) settings.ollamaTimeoutMs = ollamaTimeoutMs;
+    if (aiFallbackProvider !== undefined) settings.aiFallbackProvider = aiFallbackProvider;
+    if (aiFallbackModel !== undefined) settings.aiFallbackModel = aiFallbackModel;
     settings.lastUpdatedBy = req.user?.userId as any;
 
     await settings.save();
@@ -230,6 +243,63 @@ router.put('/pricing-settings', async (req: AuthenticatedRequest, res, next) => 
     });
   } catch (err) {
     next(err);
+  }
+});
+
+// 5. AI Observability & Live Provider Health Controls
+router.get('/ai-status', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const healthData = await AIFactory.checkAllProvidersHealth();
+    const settings = await SystemSettings.findOne().lean();
+
+    res.json({
+      success: true,
+      config: {
+        activeProvider: settings?.aiProvider || process.env.AI_PROVIDER || 'gemini',
+        activeModel: settings?.activeAIModel,
+        fallbackProvider: settings?.aiFallbackProvider || 'none',
+        fallbackModel: settings?.aiFallbackModel || '',
+        ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
+        ollamaTimeoutMs: settings?.ollamaTimeoutMs || 30000,
+      },
+      health: healthData,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/ai-test', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { provider, model, baseUrl, timeoutMs } = req.body;
+    const testProvider = AIFactory.createProvider(provider, model, { baseUrl, timeoutMs });
+
+    if (!testProvider) {
+      return res.status(400).json({
+        success: false,
+        message: `Provider '${provider}' could not be initialized. Check API keys or configuration.`,
+      });
+    }
+
+    const startTime = Date.now();
+    const testPrompt = 'Analyze: Candidate has 5 years experience in Java, Spring Boot, and PostgreSQL.';
+    const schema = '{ "skills": [string], "yearsExperience": number }';
+
+    const output = await testProvider.generateJSON(testPrompt, schema, { timeoutMs: timeoutMs || 15000 });
+    const latencyMs = Date.now() - startTime;
+
+    res.json({
+      success: true,
+      provider,
+      model: testProvider.modelName,
+      latencyMs,
+      output,
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      success: false,
+      message: `AI provider test failed: ${err.message}`,
+    });
   }
 });
 

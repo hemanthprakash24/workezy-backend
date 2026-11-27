@@ -70,33 +70,26 @@ export class ResumeParserService {
    * Parse resume text into structured Workessy profile with 3-category skills & evidence strength.
    */
   static async parseResumeIntelligence(rawText: string): Promise<ExtractedResumeData> {
-    const ai = await AIFactory.getProvider();
-
-    if (ai) {
-      try {
-        const prompt = `
-You are the Chief Intelligence Parser for Workessy, an enterprise recruitment intelligence platform.
-Analyze the following resume text and extract candidate information with extreme precision.
-
+    const prompt = `
+Extract structured candidate resume intelligence concisely.
 MANDATORY RULES:
 1. Maintain THREE separate skill categories:
-   - "current_project": Skills used in the candidate's current or most recent project.
+   - "current_project": Skills used in the candidate's current or latest project.
    - "previous_project": Skills used in earlier projects.
-   - "general": Skills mentioned in the resume but not demonstrated in any specific project.
+   - "general": Skills listed without project context.
 2. For each skill, classify evidence strength:
    - "strong": Explicitly demonstrated in listed project responsibilities.
-   - "partial": Appears in project tech stack, but actual work performed is unclear.
+   - "partial": Appears in project tech stack.
    - "weak": Appears only in general skills section.
-   - "missing": No supporting evidence.
-3. Extract responsibilities verbatim from project bullet points.
+3. Keep project responsibilities to top 2 bullet points per project. Extract top 10 key technical skills.
 
 Resume Text:
 """
-${rawText.slice(0, 8000)}
+${rawText.slice(0, 4000)}
 """
 `;
 
-        const schemaDescription = `
+    const schemaDescription = `
 Return a JSON object conforming to:
 {
   "fullName": string,
@@ -105,21 +98,13 @@ Return a JSON object conforming to:
   "currentTitle": string,
   "totalExperienceYears": number,
   "currentCity": string,
-  "summary": string,
-  "education": [ { "institution": string, "degree": string, "fieldOfStudy": string, "graduationYear": number } ],
-  "certifications": [ string ],
   "projects": [
     {
       "projectName": string,
-      "clientOrCompany": string,
       "role": string,
-      "startDate": string,
-      "endDate": string,
       "isCurrent": boolean,
-      "durationMonths": number,
-      "description": string,
-      "responsibilities": [ string ],
-      "technologiesUsed": [ string ]
+      "responsibilities": [string],
+      "technologiesUsed": [string]
     }
   ],
   "skills": [
@@ -127,25 +112,28 @@ Return a JSON object conforming to:
       "skillName": string,
       "normalizedSkillName": string,
       "category": "current_project" | "previous_project" | "general",
-      "evidenceStrength": "strong" | "partial" | "weak" | "missing",
+      "evidenceStrength": "strong" | "partial" | "weak",
       "yearsExperience": number,
-      "responsibilityEvidence": [ string ],
-      "projectNames": [ string ]
+      "responsibilityEvidence": [string]
     }
   ]
 }
 `;
 
-        const extracted = await ai.generateJSON<ExtractedResumeData>(prompt, schemaDescription);
-        if (extracted && extracted.skills && extracted.skills.length > 0) {
-          return extracted;
-        }
-      } catch (aiErr: any) {
-        console.warn(`[ResumeParser] AI provider error (${aiErr.message}), falling back to deterministic rule engine.`);
+    const result = await AIFactory.executeWithFallback<ExtractedResumeData>(async (ai) => {
+      const extracted = await ai.generateJSON<ExtractedResumeData>(prompt, schemaDescription);
+      if (extracted && extracted.skills && extracted.skills.length > 0) {
+        return extracted;
       }
+      throw new Error('AI parser returned empty or invalid skills payload.');
+    }, 'Candidate Resume Parsing');
+
+    if (result) {
+      return result;
     }
 
-    // Deterministic fallback
+    // Deterministic fallback if all AI providers fail or are unconfigured
+    console.warn('[ResumeParser] AI provider error, falling back to deterministic rule engine.');
     return extractWithRuleBasedEngine(rawText);
   }
 

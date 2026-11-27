@@ -1,4 +1,5 @@
-import { IAIProvider } from './aiProvider.js';
+import { IAIProvider, AIProviderHealth } from './aiProvider.js';
+import mongoose from 'mongoose';
 import { GeminiProvider } from './geminiProvider.js';
 import { GroqProvider } from './groqProvider.js';
 import { OllamaProvider } from './ollamaProvider.js';
@@ -6,35 +7,166 @@ import { OpenAIProvider } from './openaiProvider.js';
 import { SystemSettings } from '../../models/SystemSettings.js';
 
 export class AIFactory {
-  static async getProvider(): Promise<IAIProvider | null> {
-    const settings = await SystemSettings.findOne().lean();
-    const providerName = settings?.aiProvider || process.env.AI_PROVIDER || 'gemini';
-
-    try {
-      switch (providerName.toLowerCase()) {
-        case 'gemini':
-          if (process.env.GEMINI_API_KEY) {
-            return new GeminiProvider(process.env.GEMINI_API_KEY, settings?.activeAIModel || 'gemini-1.5-flash');
-          }
-          break;
-        case 'groq':
-          if (process.env.GROQ_API_KEY) {
-            return new GroqProvider(process.env.GROQ_API_KEY, settings?.activeAIModel || 'llama-3.3-70b-versatile');
-          }
-          break;
-        case 'ollama':
-          return new OllamaProvider(process.env.OLLAMA_BASE_URL, settings?.activeAIModel || 'llama3');
-        case 'openai':
-          if (process.env.OPENAI_API_KEY) {
-            return new OpenAIProvider(process.env.OPENAI_API_KEY, settings?.activeAIModel || 'gpt-4o-mini');
-          }
-          break;
+  /**
+   * Instantiate an AI provider by name with custom options.
+   */
+  static createProvider(
+    providerName: string,
+    modelName?: string,
+    options?: { baseUrl?: string; apiKey?: string; timeoutMs?: number; authToken?: string }
+  ): IAIProvider | null {
+    const norm = (providerName || '').toLowerCase().trim();
+    switch (norm) {
+      case 'gemini': {
+        const key = options?.apiKey || process.env.GEMINI_API_KEY;
+        if (key) return new GeminiProvider(key, modelName || 'gemini-1.5-flash');
+        return null;
       }
+      case 'groq': {
+        const key = options?.apiKey || process.env.GROQ_API_KEY;
+        if (key) return new GroqProvider(key, modelName || 'llama-3.3-70b-versatile');
+        return null;
+      }
+      case 'ollama': {
+        return new OllamaProvider(
+          options?.baseUrl || process.env.OLLAMA_BASE_URL,
+          modelName || process.env.OLLAMA_MODEL || 'qwen2.5:3b',
+          {
+            timeoutMs: options?.timeoutMs,
+            authToken: options?.authToken || process.env.OLLAMA_AUTH_TOKEN,
+          }
+        );
+      }
+      case 'openai': {
+        const key = options?.apiKey || process.env.OPENAI_API_KEY;
+        if (key) return new OpenAIProvider(key, modelName || 'gpt-4o-mini');
+        return null;
+      }
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Get the primary configured AI provider from SystemSettings or environment.
+   */
+  static async getProvider(): Promise<IAIProvider | null> {
+    try {
+      let settings: any = null;
+      if (mongoose.connection && mongoose.connection.readyState === 1) {
+        settings = await SystemSettings.findOne().lean();
+      }
+      const providerName = settings?.aiProvider || process.env.AI_PROVIDER || 'gemini';
+      const modelName = settings?.activeAIModel;
+
+      return this.createProvider(providerName, modelName, {
+        baseUrl: settings?.ollamaBaseUrl,
+        timeoutMs: settings?.ollamaTimeoutMs,
+      });
     } catch (err) {
-      console.warn(`[AIFactory] Error instantiating provider '${providerName}':`, err);
+      console.warn('[AIFactory] Error fetching system settings for provider:', err);
+      // Fallback to environment default if DB lookup fails
+      const envProvider = process.env.AI_PROVIDER || 'gemini';
+      return this.createProvider(envProvider);
+    }
+  }
+
+  /**
+   * Get the secondary fallback AI provider if configured in SystemSettings.
+   */
+  static async getFallbackProvider(): Promise<IAIProvider | null> {
+    try {
+      let settings: any = null;
+      if (mongoose.connection && mongoose.connection.readyState === 1) {
+        settings = await SystemSettings.findOne().lean();
+      }
+      const fallbackName = settings?.aiFallbackProvider;
+      if (!fallbackName || fallbackName === 'none') {
+        return null;
+      }
+
+      const fallbackModel = settings?.aiFallbackModel;
+      return this.createProvider(fallbackName, fallbackModel, {
+        baseUrl: settings?.ollamaBaseUrl,
+        timeoutMs: settings?.ollamaTimeoutMs,
+      });
+    } catch (err) {
+      console.warn('[AIFactory] Error resolving fallback provider:', err);
+      return null;
+    }
+  }
+
+  /**
+   * Resilient execution runner with primary-to-fallback multi-tier execution.
+   * If primary provider throws (e.g. timeout, quota, network error), tries fallback provider.
+   * Logs exactly which provider handled the request and measures execution latency.
+   * Returns null if all providers fail, allowing caller to use deterministic rule-based fallback.
+   */
+  static async executeWithFallback<T>(
+    task: (provider: IAIProvider) => Promise<T>,
+    workflowName: string = 'AI Workflow'
+  ): Promise<T | null> {
+    const primary = await this.getProvider();
+    if (primary) {
+      const startTime = Date.now();
+      try {
+        const result = await task(primary);
+        const durationMs = Date.now() - startTime;
+        console.log(`[AI Execution] [${workflowName}] Handled by PRIMARY provider: '${primary.name}' (model: ${primary.modelName}, latency: ${durationMs}ms).`);
+        return result;
+      } catch (primaryErr: any) {
+        console.warn(`[AI Execution] [${workflowName}] Primary provider '${primary.name}' failed (${primaryErr.message}). Attempting fallback...`);
+      }
     }
 
-    // Returns null if no external provider is configured or reachable, triggering deterministic rule-based fallback
+    const fallback = await this.getFallbackProvider();
+    if (fallback) {
+      const startTime = Date.now();
+      try {
+        console.log(`[AI Execution] [${workflowName}] Routing to FALLBACK provider: '${fallback.name}' (model: ${fallback.modelName})...`);
+        const result = await task(fallback);
+        const durationMs = Date.now() - startTime;
+        console.log(`[AI Execution] [${workflowName}] Handled by FALLBACK provider: '${fallback.name}' (model: ${fallback.modelName}, latency: ${durationMs}ms).`);
+        return result;
+      } catch (fallbackErr: any) {
+        console.warn(`[AI Execution] [${workflowName}] Fallback provider '${fallback.name}' also failed (${fallbackErr.message}).`);
+      }
+    }
+
+    console.warn(`[AI Execution] [${workflowName}] All AI providers failed or unconfigured. Handled by Deterministic Rule Engine.`);
     return null;
+  }
+
+  /**
+   * Observability check of all configured AI providers for Super Admin dashboard.
+   */
+  static async checkAllProvidersHealth(): Promise<{
+    primary: AIProviderHealth | null;
+    fallback: AIProviderHealth | null;
+    ollamaLocalDetected: boolean;
+  }> {
+    const [primary, fallback] = await Promise.all([
+      this.getProvider(),
+      this.getFallbackProvider(),
+    ]);
+
+    const primaryHealth = primary?.checkHealth ? await primary.checkHealth() : null;
+    const fallbackHealth = fallback?.checkHealth ? await fallback.checkHealth() : null;
+
+    // Probe local Ollama if not already primary or fallback
+    let ollamaLocalDetected = false;
+    try {
+      const localOllama = new OllamaProvider('http://127.0.0.1:11434', 'qwen2.5:3b', { timeoutMs: 3000 });
+      const localHealth = await localOllama.checkHealth();
+      ollamaLocalDetected = localHealth.healthy;
+    } catch {
+      ollamaLocalDetected = false;
+    }
+
+    return {
+      primary: primaryHealth,
+      fallback: fallbackHealth,
+      ollamaLocalDetected,
+    };
   }
 }

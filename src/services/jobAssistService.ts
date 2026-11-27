@@ -90,29 +90,38 @@ export class JobAssistService {
 
         // 3. Strict match criteria: Candidate must pass mandatory skills AND have >= 65% overall score
         if (evaluation.mandatoryPassed && evaluation.overallScore >= 65) {
-          await JobApplication.create({
-            requirementId: req._id,
-            candidateId: cand._id,
-            source: 'job_assist_auto',
-            status: 'submitted',
-            matchScore: evaluation.overallScore,
-            matchExplanation: evaluation.matchingExplanation,
-            isEligible: true,
-            notes: 'Automatically submitted via Workessy Candidate Job Assist (Internal Platform Opportunity).',
-          });
+          try {
+            await JobApplication.create({
+              requirementId: req._id,
+              candidateId: cand._id,
+              source: 'job_assist_auto',
+              status: 'submitted',
+              matchScore: evaluation.overallScore,
+              matchExplanation: evaluation.matchingExplanation,
+              isEligible: true,
+              notes: 'Automatically submitted via Workessy Candidate Job Assist (Internal Platform Opportunity).',
+            });
 
-          // Increment count in active subscription
-          await Subscription.updateOne(
-            { candidateId: cand._id, isActive: true },
-            { $inc: { totalApplicationsTriggered: 1 } }
-          );
+            // Increment count in active subscription
+            await Subscription.updateOne(
+              { candidateId: cand._id, isActive: true },
+              { $inc: { totalApplicationsTriggered: 1 } }
+            );
 
-          newApplicationsSubmitted++;
-          summary.push({
-            candidateName: cand.fullName,
-            requirementTitle: req.title,
-            matchScore: evaluation.overallScore,
-          });
+            newApplicationsSubmitted++;
+            summary.push({
+              candidateName: cand.fullName,
+              requirementTitle: req.title,
+              matchScore: evaluation.overallScore,
+            });
+          } catch (err: any) {
+            // Idempotent duplicate-key guard (MongoDB E11000 on unique requirementId + candidateId index)
+            if (err?.code === 11000 || (err?.name === 'MongoServerError' && err?.code === 11000)) {
+              console.log(`[JobAssist] Application already exists for candidate ${cand._id} and requirement ${req._id}. Handled idempotently.`);
+              continue;
+            }
+            throw err;
+          }
         }
       }
     }

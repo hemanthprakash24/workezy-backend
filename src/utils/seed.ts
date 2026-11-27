@@ -9,6 +9,7 @@ import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import { ProfilePackage } from '../models/ProfilePackage.js';
+import { Subscription } from '../models/Subscription.js';
 import { SystemSettings } from '../models/SystemSettings.js';
 import { MatchingEngine } from '../services/matchingEngine.js';
 import { ROLES, MATCH_RULES, REQUIREMENT_STATUS, SKILL_CATEGORIES, EVIDENCE_STRENGTH } from '../config/constants.js';
@@ -19,6 +20,7 @@ export async function seedInitialData() {
 
     // 1. Seed System Settings
     let settings = await SystemSettings.findOne();
+    const isProduction = process.env.NODE_ENV === 'production';
     if (!settings) {
       settings = await SystemSettings.create({
         requirementSlotPriceRupees: 2500,
@@ -30,10 +32,27 @@ export async function seedInitialData() {
         defaultSlotValidityDays: 30,
         slotExtensionDays: 15,
         walletExpiryDays: 60,
-        aiProvider: 'gemini',
-        activeAIModel: 'gemini-1.5-flash',
+        aiProvider: isProduction ? 'gemini' : 'ollama',
+        activeAIModel: isProduction ? 'gemini-1.5-flash' : 'qwen2.5:3b',
+        ollamaBaseUrl: 'http://127.0.0.1:11434',
+        ollamaTimeoutMs: 30000,
+        aiFallbackProvider: isProduction ? 'none' : 'gemini',
+        aiFallbackModel: 'gemini-1.5-flash',
       });
-      console.log('[Seed] System settings initialized.');
+      console.log(`[Seed] System settings initialized (AI Provider: ${settings.aiProvider}, Model: ${settings.activeAIModel}).`);
+    } else {
+      if (!isProduction) {
+        settings.aiProvider = 'ollama';
+        settings.activeAIModel = 'qwen2.5:3b';
+        settings.ollamaBaseUrl = 'http://127.0.0.1:11434';
+        settings.ollamaTimeoutMs = 30000;
+        if (!settings.aiFallbackProvider || settings.aiFallbackProvider === 'none') {
+          settings.aiFallbackProvider = 'gemini';
+          settings.aiFallbackModel = 'gemini-1.5-flash';
+        }
+        await settings.save();
+        console.log('[Seed] System settings verified with Ollama (qwen2.5:3b) active as primary AI provider.');
+      }
     }
 
     // 2. Seed Super Admin User
@@ -48,6 +67,13 @@ export async function seedInitialData() {
         isVerified: true,
       });
       console.log('[Seed] Super Admin created: admin@workessy.com / WorkessyAdmin#2026');
+    }
+
+    // In production, do NOT seed demo agencies or demo candidate personas into the live database.
+    // Real agencies and candidates register through the public commercial portals.
+    if (process.env.NODE_ENV === 'production') {
+      console.log('[Seed] Production mode: Base system settings and Super Admin verified. Skipping demo persona generation.');
+      return;
     }
 
     // 3. Seed AGENCY 1: Apex Talent Solutions (Bengaluru)
@@ -1059,6 +1085,22 @@ export async function seedInitialData() {
             preferredEmploymentType: 'full_time',
           },
         });
+
+        if (c.jobAssist) {
+          await Subscription.create({
+            candidateId: cand._id,
+            userId: candUser._id,
+            planType: 'job_assist_6m',
+            durationMonths: 6,
+            pricePaidRupees: 200,
+            gstPaidRupees: 36,
+            paymentId: `PAY-SEED-${cand._id}`,
+            orderId: `ORD-SEED-${cand._id}`,
+            startDate: new Date(),
+            expiresDate: cand.jobAssistExpiresAt,
+            isActive: true,
+          });
+        }
 
         let currentProjDoc: any = null;
         if (c.currentProject) {
