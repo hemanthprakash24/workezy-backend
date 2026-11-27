@@ -71,7 +71,6 @@ const CandidateProjectSchema = new Schema<ICandidateProject>(
   }
 );
 
-export const CandidateProject = mongoose.model<ICandidateProject>(
-  'CandidateProject',
-  CandidateProjectSchema
-);
+export const CandidateProject =
+  (mongoose.models.CandidateProject as mongoose.Model<ICandidateProject>) ||
+  mongoose.model<ICandidateProject>('CandidateProject', CandidateProjectSchema);

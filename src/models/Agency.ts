@@ -88,4 +88,4 @@ const AgencySchema = new Schema<IAgency>(
   }
 );
 
-export const Agency = mongoose.model<IAgency>('Agency', AgencySchema);
+export const Agency = (mongoose.models.Agency as mongoose.Model<IAgency>) || mongoose.model<IAgency>('Agency', AgencySchema);

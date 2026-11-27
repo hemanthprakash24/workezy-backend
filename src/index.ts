@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import path from 'path';
-import { connectDB } from './config/db.js';
+import { connectDB, sanitizeMongoError } from './config/db.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import authRoutes from './routes/auth.routes.js';
 import candidateRoutes from './routes/candidate.routes.js';
@@ -94,18 +94,38 @@ app.use(errorHandler);
 
 // Start Server and Database Connection
 async function startServer() {
+  const PORT = Number(process.env.PORT) || 5000;
+  const HOST = '0.0.0.0';
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  console.log(`[Workessy Server] Initializing platform server (NODE_ENV: ${process.env.NODE_ENV || 'development'}, PORT: ${PORT}, HOST: ${HOST})...`);
+
   try {
     await connectDB();
-    console.log('[Workessy Server] Connected to database.');
+    console.log('[Workessy Server] Database connected successfully.');
+
+    console.log('[Workessy Server] Running idempotent database initialization & seed checks...');
     await seedInitialData();
+    console.log('[Workessy Server] Seed and schema integrity checks verified.');
+
+    console.log('[Workessy Server] Initializing background processing queues...');
     await BackgroundProcessingEngine.initialize();
+    console.log('[Workessy Server] Background processing engine initialized.');
   } catch (err: any) {
-    console.warn('[Workessy Server] MongoDB connection warning:', err.message);
-    console.warn('[Workessy Server] Server starting in standalone mode for frontend verification.');
+    const errorMsg = sanitizeMongoError(err);
+    console.error(`[Workessy Server] Fatal database initialization failure: ${errorMsg}`);
+
+    if (isProduction) {
+      console.error('[Workessy Server] Production startup aborted due to database failure. Process exiting.');
+      process.exit(1);
+    }
+
+    console.warn('[Workessy Server] Non-production environment: Server starting in standalone mode for local UI verification.');
   }
 
-  app.listen(PORT, () => {
-    console.log(`[Workessy Server] Server running on http://localhost:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`[Workessy Server] Server running on http://${HOST}:${PORT}`);
+    console.log(`[Workessy Server] Health endpoint: http://${HOST}:${PORT}/api/health`);
   });
 }
 

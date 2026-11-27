@@ -79,7 +79,6 @@ const CandidateSkillSchema = new Schema<ICandidateSkill>(
 // Composite index to prevent duplicates per candidate and normalized skill
 CandidateSkillSchema.index({ candidateId: 1, normalizedSkillName: 1 }, { unique: true });
 
-export const CandidateSkill = mongoose.model<ICandidateSkill>(
-  'CandidateSkill',
-  CandidateSkillSchema
-);
+export const CandidateSkill =
+  (mongoose.models.CandidateSkill as mongoose.Model<ICandidateSkill>) ||
+  mongoose.model<ICandidateSkill>('CandidateSkill', CandidateSkillSchema);
