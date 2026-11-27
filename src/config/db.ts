@@ -11,7 +11,11 @@ export async function connectDB(uri?: string): Promise<typeof mongoose> {
 
   if (explicitUri) {
     try {
-      const conn = await mongoose.connect(explicitUri, { serverSelectionTimeoutMS: 4000 });
+      const dbName = process.env.MONGODB_DB_NAME || 'workessy';
+      const conn = await mongoose.connect(explicitUri, {
+        serverSelectionTimeoutMS: 4000,
+        dbName,
+      });
       console.log(`[MongoDB] Connected to configured database: ${conn.connection.name}`);
       return conn;
     } catch (err: any) {
