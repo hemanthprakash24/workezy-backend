@@ -74,14 +74,14 @@ export class ResumeParserService {
 Extract structured candidate resume intelligence concisely.
 MANDATORY RULES:
 1. Maintain THREE separate skill categories:
-   - "current_project": Skills used in the candidate's current or latest project.
-   - "previous_project": Skills used in earlier projects.
-   - "general": Skills listed without project context.
+   - "current_project": Skills used in the candidate's current or latest role/project.
+   - "previous_project": Skills used in earlier roles/projects.
+   - "general": Skills listed without specific project/role context.
 2. For each skill, classify evidence strength:
-   - "strong": Explicitly demonstrated in listed project responsibilities.
-   - "partial": Appears in project tech stack.
+   - "strong": Explicitly demonstrated in listed responsibilities.
+   - "partial": Appears in role tools, technologies, or client accounts.
    - "weak": Appears only in general skills section.
-3. Keep project responsibilities to top 2 bullet points per project. Extract top 10 key technical skills.
+3. Keep project/role responsibilities to top 2-3 bullet points per role. Extract top 10 core skills matching the candidate's ACTUAL profession (e.g. IT Recruitment, Talent Acquisition, Sourcing, Team Handling, RPO if in recruitment/HR; or relevant software/cloud skills if in software engineering). DO NOT hallucinate software engineering skills if the candidate is in recruitment, human resources, or operations.
 
 Resume Text:
 """
