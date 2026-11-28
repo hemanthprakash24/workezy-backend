@@ -14,6 +14,7 @@ import adminRoutes from './routes/admin.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import { seedInitialData } from './utils/seed.js';
 import { BackgroundProcessingEngine } from './services/queueService.js';
+import { SkillKnowledgeService } from './services/skillKnowledgeService.js';
 
 dotenv.config();
 
@@ -107,6 +108,10 @@ async function startServer() {
     console.log('[Workessy Server] Running idempotent database initialization & seed checks...');
     await seedInitialData();
     console.log('[Workessy Server] Seed and schema integrity checks verified.');
+
+    console.log('[Workessy Server] Synchronizing dynamic skill knowledge base...');
+    const learnedCount = await SkillKnowledgeService.syncWithDatabase();
+    console.log(`[Workessy Server] Dynamic skill knowledge base loaded (${learnedCount} learned technologies).`);
 
     console.log('[Workessy Server] Initializing background processing queues...');
     await BackgroundProcessingEngine.initialize();

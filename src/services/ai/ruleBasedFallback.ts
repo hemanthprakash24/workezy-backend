@@ -770,6 +770,42 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     });
   }
 
+  // 8.1 Open-Vocabulary Dynamic Discovery:
+  // Dynamically extract novel technologies and tools directly listed in the candidate's Technical Skills section
+  const skillsSectionMatch = textForSkills.match(/(?:Technical\s+Skills|Key\s+Skills|Skills\s*&|Skills)([\s\S]+?)(?=(?:Experience|Projects|Education|Achievements|Certifications|Declaration|$))/i);
+  if (skillsSectionMatch && !isRecruiterOrHR) {
+    const rawSkillsText = skillsSectionMatch[1];
+    const candidateLines = rawSkillsText.split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const line of candidateLines) {
+      const parts = line.split(/:\s*/);
+      const skillListStr = parts.length > 1 ? parts.slice(1).join(' ') : parts[0];
+      const tokens = skillListStr.split(/[,•|/]/).map((t) => t.trim().replace(/\(.*?\)/g, '')).filter((t) => t.length > 1 && t.length < 35);
+
+      for (const token of tokens) {
+        if (/languages|frameworks|libraries|databases|tools|platforms|operating\s*systems|ai & ml/i.test(token)) continue;
+        const cleanToken = token.replace(/^[•\-\*]\s*/, '').replace(/\.$/, '').trim();
+        if (cleanToken.length < 2 || cleanToken.length > 30) continue;
+        const normalized = cleanToken.toLowerCase();
+        if (extractedSkills.some((s) => s.normalizedSkillName === normalized || s.skillName.toLowerCase() === normalized)) continue;
+
+        const inCurrent = currentProjContext.toLowerCase().includes(normalized);
+        const inPrevious = prevProjsContext.toLowerCase().includes(normalized);
+        const category = inCurrent ? 'current_project' : inPrevious ? 'previous_project' : 'general';
+        const evidenceStrength = inCurrent || inPrevious ? 'strong' : 'weak';
+
+        extractedSkills.push({
+          skillName: cleanToken,
+          normalizedSkillName: normalized,
+          category,
+          evidenceStrength,
+          yearsExperience: category === 'current_project' ? totalExperienceYears : Math.max(1, Math.round(totalExperienceYears * 0.6)),
+          responsibilityEvidence: inCurrent ? [`Demonstrated in active deliverables for ${currentProj?.projectName || 'current project'}.`] : [],
+          projectNames: inCurrent && currentProj ? [currentProj.projectName] : [],
+        });
+      }
+    }
+  }
+
   // 9. Extract Real Education
   const education: Array<{
     institution: string;

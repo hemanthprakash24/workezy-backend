@@ -5,32 +5,33 @@ import { CandidateSkill } from '../models/CandidateSkill.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateMatch, ICandidateMatch, ISkillMatchItem } from '../models/CandidateMatch.js';
 import { MATCH_RULES, EVIDENCE_STRENGTH } from '../config/constants.js';
+import { SkillKnowledgeService } from './skillKnowledgeService.js';
 
 export class MatchingEngine {
   /**
-   * Run the Project-to-Requirement Intelligence matching algorithm for a single candidate against a requirement.
+   * Pure skill matching evaluation against recruiter rules
    */
-  static async evaluateCandidate(
-    requirement: IJobRequirement,
-    candidate: ICandidate,
-    reqSkills: IJobRequirementSkill[]
-  ): Promise<{
-    overallScore: number;
+  static evaluateSkillMatchItems(
+    candSkills: Array<{
+      skillName: string;
+      category?: string;
+      evidenceStrength?: string;
+      yearsExperience?: number;
+      responsibilityEvidence?: string[];
+    }>,
+    reqSkills: Array<{
+      skillName: string;
+      weight?: number;
+      matchRule: string;
+    }>
+  ): {
+    totalWeight: number;
+    earnedWeight: number;
     mandatoryPassed: boolean;
-    scoreCategory: '80_plus' | '70_to_79' | '50_to_69' | 'below_50';
     skillMatches: ISkillMatchItem[];
-    matchingExplanation: string;
-    locationMatch: boolean;
-    salaryMatch: boolean;
-    noticePeriodMatch: boolean;
-    experienceMatchScore: number;
-  }> {
-    // 1. Fetch candidate skills & projects
-    const [candSkills, candProjects] = await Promise.all([
-      CandidateSkill.find({ candidateId: candidate._id }).lean(),
-      CandidateProject.find({ candidateId: candidate._id }).lean(),
-    ]);
-
+    explanationParts: string[];
+    skillScorePercent: number;
+  } {
     let totalWeight = 0;
     let earnedWeight = 0;
     let mandatoryPassed = true;
@@ -42,11 +43,9 @@ export class MatchingEngine {
       const weight = reqSkill.weight || 5;
       totalWeight += weight;
 
-      // Find matching candidate skill by normalized name or substring
+      // Find matching candidate skill by normalized name, substring, or learned synonyms/aliases
       const matchedCandSkill = candSkills.find(
-        (cs) => cs.normalizedSkillName === reqSkill.normalizedSkillName ||
-                cs.skillName.toLowerCase().includes(reqSkill.normalizedSkillName) ||
-                reqSkill.normalizedSkillName.includes(cs.normalizedSkillName)
+        (cs) => SkillKnowledgeService.areSkillsEquivalent(cs.skillName, reqSkill.skillName)
       );
 
       let ruleSatisfied = false;
@@ -59,7 +58,7 @@ export class MatchingEngine {
 
       if (matchedCandSkill) {
         candidateCategory = matchedCandSkill.category;
-        evidenceStrength = matchedCandSkill.evidenceStrength;
+        evidenceStrength = matchedCandSkill.evidenceStrength || EVIDENCE_STRENGTH.PARTIAL;
         candExpYears = matchedCandSkill.yearsExperience || 0;
         demonstratedResponsibilities = matchedCandSkill.responsibilityEvidence || [];
 
@@ -82,7 +81,7 @@ export class MatchingEngine {
             break;
 
           case MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS:
-            if (['current_project', 'previous_project'].includes(candidateCategory) && evidenceStrength !== EVIDENCE_STRENGTH.MISSING) {
+            if (['current_project', 'previous_project'].includes(candidateCategory!) && evidenceStrength !== EVIDENCE_STRENGTH.MISSING) {
               ruleSatisfied = true;
               const multiplier = evidenceStrength === EVIDENCE_STRENGTH.STRONG ? 1.0 : 0.85;
               contribution = weight * multiplier;
@@ -157,6 +156,51 @@ export class MatchingEngine {
       explanationParts.push(`${reqSkill.skillName}: ${reason}`);
     }
 
+    const skillScorePercent = totalWeight > 0 ? (earnedWeight / totalWeight) * 100 : 70;
+
+    return {
+      totalWeight,
+      earnedWeight,
+      mandatoryPassed,
+      skillMatches,
+      explanationParts,
+      skillScorePercent,
+    };
+  }
+
+  /**
+   * Run the Project-to-Requirement Intelligence matching algorithm for a single candidate against a requirement.
+   */
+  static async evaluateCandidate(
+    requirement: IJobRequirement,
+    candidate: ICandidate,
+    reqSkills: IJobRequirementSkill[]
+  ): Promise<{
+    overallScore: number;
+    mandatoryPassed: boolean;
+    scoreCategory: '80_plus' | '70_to_79' | '50_to_69' | 'below_50';
+    skillMatches: ISkillMatchItem[];
+    matchingExplanation: string;
+    locationMatch: boolean;
+    salaryMatch: boolean;
+    noticePeriodMatch: boolean;
+    experienceMatchScore: number;
+  }> {
+    // 1. Fetch candidate skills & projects
+    const [candSkills, candProjects] = await Promise.all([
+      CandidateSkill.find({ candidateId: candidate._id }).lean(),
+      CandidateProject.find({ candidateId: candidate._id }).lean(),
+    ]);
+
+    const {
+      totalWeight,
+      earnedWeight,
+      mandatoryPassed,
+      skillMatches,
+      explanationParts,
+      skillScorePercent,
+    } = this.evaluateSkillMatchItems(candSkills as any, reqSkills as any);
+
     // 2. Experience Match Score
     let experienceMatchScore = 100;
     const candExp = candidate.totalExperienceYears || 0;
@@ -192,7 +236,6 @@ export class MatchingEngine {
     }
 
     // 6. Compute Final Overall Match Score (0 - 100%)
-    const skillScorePercent = totalWeight > 0 ? (earnedWeight / totalWeight) * 100 : 70;
     let rawScore = (skillScorePercent * 0.75) + (experienceMatchScore * 0.15) + (locationMatch ? 10 : 0);
     let overallScore = Math.min(100, Math.max(0, Math.round(rawScore)));
 

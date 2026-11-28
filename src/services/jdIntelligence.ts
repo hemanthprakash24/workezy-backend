@@ -1,5 +1,6 @@
 import { AIFactory } from './ai/aiFactory.js';
 import { MATCH_RULES } from '../config/constants.js';
+import { SkillKnowledgeService } from './skillKnowledgeService.js';
 
 export interface ExtractedJDRequirement {
   title: string;
@@ -69,13 +70,30 @@ Return JSON matching:
       throw new Error('JD Intelligence AI returned empty extractedSkills payload.');
     }, 'Job Description Intelligence');
 
+    let finalResult: ExtractedJDRequirement;
     if (result) {
-      return result;
+      finalResult = result;
+    } else {
+      // Deterministic Rule-Based JD Analysis
+      console.warn('[JDIntelligence] AI providers unavailable or failed. Using deterministic rule-based analyzer.');
+      finalResult = this.ruleBasedJDAnalysis(title, jdText);
     }
 
-    // Deterministic Rule-Based JD Analysis
-    console.warn('[JDIntelligence] AI providers unavailable or failed. Using deterministic rule-based analyzer.');
-    return this.ruleBasedJDAnalysis(title, jdText);
+    // Dynamic Self-Learning: Learn newly discovered skills and aliases from JD into knowledge base
+    if (finalResult && finalResult.extractedSkills && finalResult.extractedSkills.length > 0) {
+      SkillKnowledgeService.learnSkills(
+        finalResult.extractedSkills.map((s) => ({
+          name: s.skillName,
+          domain: 'tech',
+          aliases: s.synonyms || [],
+        })),
+        'jd_learning'
+      ).catch((err) => {
+        console.warn('[JDIntelligence] Async skill learning non-fatal warning:', err.message);
+      });
+    }
+
+    return finalResult;
   }
 
   private static ruleBasedJDAnalysis(title: string, jdText: string): ExtractedJDRequirement {

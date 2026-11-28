@@ -27,4 +27,5 @@ uploads/resumes/*.pdf
 uploads/resumes/*.docx
 uploads/resumes/*.png
 uploads/resumes/*.jpg
+uploads/resume-*
 uploads/temp/

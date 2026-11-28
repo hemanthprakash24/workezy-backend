@@ -9,6 +9,7 @@ import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import mongoose from 'mongoose';
+import { SkillKnowledgeService } from './skillKnowledgeService.js';
 
 export class ResumeParserService {
   /**
@@ -211,6 +212,15 @@ Return a JSON object conforming to:
         candidateConfirmed: false, // Must be confirmed by candidate during review
       });
     }
+
+    // 4. Autonomous Self-Learning: Register and expand knowledge base with newly discovered skills
+    SkillKnowledgeService.learnSkills(
+      extractedData.skills.map((s) => ({
+        name: s.skillName,
+        domain: 'tech',
+      })),
+      'resume_learning'
+    ).catch((e) => console.warn('[SkillKnowledge] Autonomous learning notice:', e.message));
 
     return { candidate, projects: createdProjects };
   }
