@@ -207,6 +207,91 @@ const SKILL_CATALOG: SkillDefinition[] = [
   { name: 'Agile / Scrum', categoryHint: 'general', domain: 'management', synonyms: ['agile', 'scrum', 'sprint planning'] },
 ];
 
+const MONTH_MAP: Record<string, number> = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
+};
+
+export function parseExperienceDateRange(raw: string): {
+  startDate?: string;
+  endDate?: string;
+  durationMonths: number;
+} {
+  if (!raw) return { durationMonths: 12 };
+
+  const isCurrent = /present|till date|current|now|ongoing/i.test(raw);
+
+  const dateRegex = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?:'\d{2}|\b\d{4})\b/gi;
+  const matches = raw.match(dateRegex);
+
+  let startYear = 0, startMonth = 1;
+  let endYear = 0, endMonth = 1;
+
+  if (matches && matches.length >= 2) {
+    const p1 = matches[0].split(/\s+/);
+    startMonth = MONTH_MAP[p1[0].toLowerCase()] || 1;
+    startYear = parseInt(p1[1].replace("'", ''), 10);
+    if (startYear < 100) startYear += 2000;
+
+    const p2 = matches[1].split(/\s+/);
+    endMonth = MONTH_MAP[p2[0].toLowerCase()] || 1;
+    endYear = parseInt(p2[1].replace("'", ''), 10);
+    if (endYear < 100) endYear += 2000;
+  } else if (matches && matches.length === 1) {
+    const p1 = matches[0].split(/\s+/);
+    startMonth = MONTH_MAP[p1[0].toLowerCase()] || 1;
+    startYear = parseInt(p1[1].replace("'", ''), 10);
+    if (startYear < 100) startYear += 2000;
+
+    const now = new Date();
+    endYear = now.getFullYear();
+    endMonth = now.getMonth() + 1;
+  } else {
+    const years = raw.match(/\b(20\d{2}|19\d{2})\b/g);
+    if (years && years.length >= 2) {
+      startYear = parseInt(years[0], 10);
+      endYear = parseInt(years[1], 10);
+      startMonth = 1;
+      endMonth = 12;
+    } else if (years && years.length === 1) {
+      startYear = parseInt(years[0], 10);
+      endYear = new Date().getFullYear();
+      startMonth = 1;
+      endMonth = 12;
+    }
+  }
+
+  if (startYear > 0 && endYear > 0) {
+    let months = 1;
+    if (startYear === endYear) {
+      months = Math.max(1, (endMonth - startMonth) + 1);
+    } else {
+      months = Math.max(1, (endYear - startYear) * 12 + (endMonth - startMonth));
+    }
+
+    const startStr = `${startYear}-${String(startMonth).padStart(2, '0')}-01`;
+    const endStr = isCurrent ? undefined : `${endYear}-${String(endMonth).padStart(2, '0')}-01`;
+
+    return {
+      startDate: startStr,
+      endDate: endStr,
+      durationMonths: months,
+    };
+  }
+
+  return { durationMonths: 12 };
+}
+
 export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
 
@@ -278,6 +363,9 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     role: string;
     company: string;
     dates?: string;
+    startDate?: string;
+    endDate?: string;
+    durationMonths: number;
     isCurrent: boolean;
   }> = [];
 
@@ -287,13 +375,18 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     const company = rawCompanyAndDates.split(/(?:since|from|\d{4}|April|May|June|July|Aug|Sept|Oct|Nov|Dec)/i)[0].replace(/[–\-]/g, '').trim();
 
     const dateMatch = rawCompanyAndDates.match(/(?:since|from)?\s*([A-Za-z]{3,}\s*\d{4}.*?(?:till|to|–|-)\s*(?:[A-Za-z]{3,}\s*\d{4}|present|date|\d{1,2}(?:st|nd|rd|th)?\s*[A-Za-z]{3,}\s*\d{4}))/i);
-    const dates = dateMatch ? dateMatch[1] : undefined;
-    const isCurrent = employmentEntries.length === 0 || /working|present|till date|current/i.test(expMatchFound[0]);
+    const dateStr = dateMatch ? dateMatch[1] : rawCompanyAndDates;
+    const parsedDates = parseExperienceDateRange(dateStr);
+
+    const isCurrent = employmentEntries.length === 0;
 
     employmentEntries.push({
       role: rawRole,
       company: company || 'Enterprise Client',
-      dates,
+      dates: dateStr,
+      startDate: parsedDates.startDate,
+      endDate: isCurrent && !dateMatch ? undefined : parsedDates.endDate,
+      durationMonths: parsedDates.durationMonths,
       isCurrent,
     });
   }
@@ -394,8 +487,10 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
         projectName: emp.company,
         clientOrCompany: emp.company,
         role: emp.role,
+        startDate: emp.startDate,
+        endDate: emp.endDate,
         isCurrent: emp.isCurrent,
-        durationMonths: emp.isCurrent ? 12 : 24,
+        durationMonths: emp.durationMonths,
         description: `${emp.role} at ${emp.company}. Managed client recruitment portfolios and talent delivery.`,
         responsibilities: assignedResps.length > 0 ? assignedResps : [
           'Managed end-to-end talent acquisition and sourcing delivery for enterprise client requirements.',
