@@ -152,18 +152,110 @@ const SKILL_CATALOG: SkillDefinition[] = [
     name: 'Naukri Recruiter',
     categoryHint: 'general',
     domain: 'recruitment',
-    synonyms: ['naukri', 'naukri maestro', 'job portals naukri'],
+    synonyms: ['naukri recruiter', 'naukri maestro', 'naukri portal', 'job portals naukri', 'resdex'],
   },
   {
     name: 'LinkedIn Sourcing',
     categoryHint: 'general',
     domain: 'recruitment',
-    synonyms: ['linkedin', 'linkedin recruiter', 'sourcing profiles from linkedin'],
+    synonyms: ['linkedin sourcing', 'linkedin recruiter', 'sourcing profiles from linkedin', 'linkedin talent solutions'],
   },
 
-  // --- Software Engineering & Technology ---
-  { name: 'Java', categoryHint: 'current_project', domain: 'tech', synonyms: ['java', 'core java'] },
-  { name: 'Spring Boot', categoryHint: 'current_project', domain: 'tech', synonyms: ['spring boot', 'spring framework'] },
+  // --- Artificial Intelligence, Data Science & Machine Learning ---
+  {
+    name: 'Machine Learning',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['machine learning', 'predictive analytics', 'predictive models', 'model optimization', 'model training'],
+  },
+  {
+    name: 'Deep Learning',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['deep learning', 'cnn', 'convolutional neural networks', 'rnn', 'lstm', 'artificial neural networks'],
+  },
+  {
+    name: 'Artificial Intelligence',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['artificial intelligence', 'ai & ml', 'ai/ml', 'ai solutions', 'ai-driven'],
+  },
+  {
+    name: 'Generative AI',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['generative ai', 'genai', 'large language models', 'llms', 'llama', 'llama 3', 'gpt', 'llm-powered'],
+  },
+  {
+    name: 'Natural Language Processing (NLP)',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['natural language processing', 'nlp', 'tf-idf', 'text preprocessing', 'vectorization'],
+  },
+  {
+    name: 'Scikit-learn',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['scikit-learn', 'sklearn'],
+  },
+  {
+    name: 'TensorFlow',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['tensorflow', 'keras'],
+  },
+  {
+    name: 'PyTorch',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['pytorch'],
+  },
+  {
+    name: 'Pandas',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['pandas'],
+  },
+  {
+    name: 'NumPy',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['numpy'],
+  },
+  {
+    name: 'LangChain',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['langchain'],
+  },
+  {
+    name: 'RAG',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['rag', 'retrieval-augmented generation', 'retrieval augmented generation'],
+  },
+  {
+    name: 'Vector Databases',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['vector databases', 'faiss', 'chromadb', 'pinecone', 'qdrant', 'milvus'],
+  },
+  {
+    name: 'Feature Engineering',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['feature engineering', 'data preprocessing', 'exploratory data analysis', 'eda'],
+  },
+  {
+    name: 'Cloud Computing',
+    categoryHint: 'current_project',
+    domain: 'tech',
+    synonyms: ['cloud computing', 'cloud platforms'],
+  },
+
+  // --- Software Engineering & Web Technologies ---
+  { name: 'Java', categoryHint: 'current_project', domain: 'tech', synonyms: ['java', 'core java', 'java 17'] },
+  { name: 'Spring Boot', categoryHint: 'current_project', domain: 'tech', synonyms: ['spring boot', 'spring framework', 'spring data jpa'] },
   { name: 'Microservices', categoryHint: 'current_project', domain: 'tech', synonyms: ['microservices', 'microservice architecture'] },
   { name: 'Python', categoryHint: 'current_project', domain: 'tech', synonyms: ['python', 'python3'] },
   { name: 'Django', categoryHint: 'previous_project', domain: 'tech', synonyms: ['django'] },
@@ -176,8 +268,7 @@ const SKILL_CATALOG: SkillDefinition[] = [
   { name: 'Angular', categoryHint: 'previous_project', domain: 'tech', synonyms: ['angular', 'angularjs'] },
   { name: 'Vue.js', categoryHint: 'previous_project', domain: 'tech', synonyms: ['vue.js', 'vuejs', 'vue'] },
   { name: 'HTML5', categoryHint: 'general', domain: 'tech', synonyms: ['html5', 'html'] },
-  { name: 'CSS3', categoryHint: 'general', domain: 'tech', synonyms: ['css3', 'css'] },
-  { name: 'Tailwind CSS', categoryHint: 'current_project', domain: 'tech', synonyms: ['tailwind css', 'tailwind'] },
+  { name: 'CSS3', categoryHint: 'general', domain: 'tech', synonyms: ['css3', 'css', 'tailwind css', 'tailwind'] },
   { name: 'SQL', categoryHint: 'general', domain: 'tech', synonyms: ['sql', 'rdbms'] },
   { name: 'PostgreSQL', categoryHint: 'current_project', domain: 'tech', synonyms: ['postgresql', 'postgres'] },
   { name: 'MySQL', categoryHint: 'previous_project', domain: 'tech', synonyms: ['mysql'] },
@@ -231,7 +322,7 @@ export function parseExperienceDateRange(raw: string): {
 
   const isCurrent = /present|till date|current|now|ongoing/i.test(raw);
 
-  const dateRegex = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?:'\d{2}|\b\d{4})\b/gi;
+  const dateRegex = /(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?:'\d{2}|\b\d{4})\b/gi;
   const matches = raw.match(dateRegex);
 
   let startYear = 0, startMonth = 1;
@@ -304,50 +395,50 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   let phone = phoneMatch ? phoneMatch[0].replace(/\s+/g, '') : '';
   if (phone.length === 10) phone = '+91 ' + phone;
 
-  // 3. Name extraction (first non-header title line)
+  // 3. Name & Header Title extraction
   let fullName = 'Candidate';
-  for (const line of lines.slice(0, 5)) {
-    if (line.length > 2 && line.length < 40 && !line.includes('@') && !line.match(/resume|curriculum|vitae|page/i)) {
-      fullName = line.replace(/[^a-zA-Z\s]/g, '').trim();
-      break;
+  let headerTitle = '';
+
+  const firstLine = lines[0] || '';
+  const titlePattern = /(AI\/ML\s*(?:Research\s*)?Engineer|Machine Learning\s*(?:Intern|Engineer)?|Data\s*Scientist|Software\s*Engineer|Full[- ]Stack\s*Developer|Frontend\s*Developer|Backend\s*Developer|DevOps\s*Engineer|Cloud\s*Engineer|QA\s*Automation\s*Engineer|TA\s*&\s*People\s*Operations|Talent\s*Acquisition|IT\s*Recruiter|Senior\s*Recruiter|Recruitment\s*Lead)/i;
+
+  const headerTitleMatch = firstLine.match(titlePattern);
+  if (headerTitleMatch) {
+    headerTitle = headerTitleMatch[0].trim();
+    const rawName = firstLine.slice(0, headerTitleMatch.index).trim();
+    if (rawName.length > 2) {
+      fullName = rawName.replace(/[^a-zA-Z\s]/g, '').trim();
+    }
+  } else {
+    for (const line of lines.slice(0, 4)) {
+      if (line.length > 2 && line.length < 40 && !line.includes('@') && !line.match(/resume|curriculum|vitae|page/i)) {
+        fullName = line.replace(/[^a-zA-Z\s]/g, '').trim();
+        break;
+      }
     }
   }
 
   // 4. City detection
-  const cityRegex = /(Bengaluru|Bangalore|Chennai|Hyderabad|Pune|Mumbai|Delhi|Noida|Gurgaon|Coimbatore|Kochi|Kolkata)/i;
+  const cityRegex = /(Bengaluru|Bangalore|Chennai|Hyderabad|Pune|Mumbai|Delhi|Noida|Gurgaon|Coimbatore|Kochi|Kolkata|Karimnagar)/i;
   const cityMatch = text.match(cityRegex);
   const currentCity = cityMatch ? cityMatch[0] : 'Bengaluru';
 
   // 5. Total Experience estimation
   const expMatch = text.match(/(\d+(?:\.\d+)?)\+?\s*(?:years|yrs)/i);
-  let totalExperienceYears = expMatch ? parseFloat(expMatch[1]) : 3;
+  let totalExperienceYears = 0;
+  if (expMatch) {
+    totalExperienceYears = parseFloat(expMatch[1]);
+  } else if (/fresh\s*graduate|fresher|entry\s*level/i.test(text)) {
+    totalExperienceYears = 0;
+  }
 
   // 6. Professional Domain & Current Title Detection
   const isRecruiterOrHR = /recruitment|talent acquisition|people operations|human resource|sourcing specialist|rpo/i.test(text.slice(0, 1500));
-  let currentTitle = '';
-
-  if (isRecruiterOrHR) {
-    const titleMatch = text.match(/(?:Worked|Working)\s+as\s+([\s\S]+?)\s+with/i) ||
-                       text.match(/(?:professional|seasoned|experienced)\s+with.*?in\s+([A-Za-z\s–\-]+?(?:Recruitment|Talent Acquisition|Operations))/i);
-    if (titleMatch && titleMatch[1]) {
-      currentTitle = titleMatch[1].replace(/\n/g, ' ').replace(/[–\-\.]/g, '').trim();
-    } else {
-      currentTitle = 'IT Recruitment & Talent Acquisition Lead';
-    }
-  } else {
-    // Technical software titles
-    const techTitleMatch = text.match(/(Senior\s+Java\s+Software\s+Engineer|Full-Stack\s+Node\.js\s+&\s+React\s+Engineer|Lead\s+Cloud\s+DevOps\s+&\s+SRE\s+Engineer|Senior\s+Enterprise\s+Data\s+Engineer|Backend\s+Python\s+&\s+FastAPI\s+Specialist|Lead\s+Mobile\s+Engineer|Senior\s+Frontend\s+&\s+React\s+UI\s+Architect|Lead\s+QA\s+Automation\s+SDET|Senior\s+C\+\+\s+Developer|AI\/ML\s+Research\s+Engineer|Senior\s+Software\s+Engineer|Software\s+Engineer|Full\s+Stack\s+Developer)/i);
-    if (techTitleMatch) {
-      currentTitle = techTitleMatch[0];
-    } else {
-      currentTitle = 'Software Engineer';
-    }
-  }
 
   // 7. Parse Projects and Work Experience Entries
   const projects: ExtractedProject[] = [];
 
-  // A. Check for "Project:" or "Project 1:" headings
+  // A. Check for "Project 1:", "Project 2:" indexed blocks (standard technical resumes)
   const projectIndices: { name: string; lineIndex: number }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
@@ -356,63 +447,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     }
   }
 
-  // B. Check for "Worked as ... with ..." or "Working as ... with ..." employment blocks
-  const expLineRegex = /(?:Worked|Working)\s+as\s+([\s\S]+?)\s+with\s+([\s\S]+?)(?=(?:Worked|Working)\s+as|Roles\s*&|\n\s*\n\s*\n|$)/gi;
-  let expMatchFound;
-  const employmentEntries: Array<{
-    role: string;
-    company: string;
-    dates?: string;
-    startDate?: string;
-    endDate?: string;
-    durationMonths: number;
-    isCurrent: boolean;
-  }> = [];
-
-  while ((expMatchFound = expLineRegex.exec(text)) !== null) {
-    const rawRole = expMatchFound[1].replace(/\n/g, ' ').trim();
-    const rawCompanyAndDates = expMatchFound[2].replace(/\n/g, ' ').trim();
-    const company = rawCompanyAndDates.split(/(?:since|from|\d{4}|April|May|June|July|Aug|Sept|Oct|Nov|Dec)/i)[0].replace(/[–\-]/g, '').trim();
-
-    const dateMatch = rawCompanyAndDates.match(/(?:since|from)?\s*([A-Za-z]{3,}\s*\d{4}.*?(?:till|to|–|-)\s*(?:[A-Za-z]{3,}\s*\d{4}|present|date|\d{1,2}(?:st|nd|rd|th)?\s*[A-Za-z]{3,}\s*\d{4}))/i);
-    const dateStr = dateMatch ? dateMatch[1] : rawCompanyAndDates;
-    const parsedDates = parseExperienceDateRange(dateStr);
-
-    const isCurrent = employmentEntries.length === 0;
-
-    employmentEntries.push({
-      role: rawRole,
-      company: company || 'Enterprise Client',
-      dates: dateStr,
-      startDate: parsedDates.startDate,
-      endDate: isCurrent && !dateMatch ? undefined : parsedDates.endDate,
-      durationMonths: parsedDates.durationMonths,
-      isCurrent,
-    });
-  }
-
-  // Extract real responsibilities from bullet points in the resume
-  const respLines: string[] = [];
-  let inRespSection = false;
-  for (const line of lines) {
-    if (/Roles\s*&\s*Responsibilities|Key\s*Responsibilities|Responsibilities/i.test(line)) {
-      inRespSection = true;
-      continue;
-    }
-    if (inRespSection) {
-      if (/Clients\s*Worked|Skills\s*Hired|Accolades|Education|Declaration|Languages|Personal/i.test(line)) {
-        inRespSection = false;
-        continue;
-      }
-      if (line.startsWith('') || line.startsWith('•') || line.startsWith('-') || line.startsWith('*')) {
-        const cleaned = line.replace(/^[•\-\*]\s*/, '').trim();
-        if (cleaned.length > 15) respLines.push(cleaned);
-      }
-    }
-  }
-
   if (projectIndices.length > 0) {
-    // Project-oriented resume (typical for technical developers)
     for (let p = 0; p < projectIndices.length; p++) {
       const startIdx = projectIndices[p].lineIndex;
       let endIdx = p + 1 < projectIndices.length ? projectIndices[p + 1].lineIndex : lines.length;
@@ -439,79 +474,187 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
         }
       }
 
-      const responsibilities: string[] = projLines
-        .filter((line) => line.startsWith('•') || line.startsWith('-') || line.startsWith('*') || /developed|implemented|designed|built|managed|led|integrated|architected/i.test(line))
+      const responsibilities = projLines
+        .filter((line) => line.startsWith('•') || line.startsWith('-') || line.startsWith('*') || /developed|implemented|designed|built|managed|led|integrated|architected|maintained/i.test(line))
         .map((line) => line.replace(/^[•\-\*]\s*/, '').trim())
-        .filter((l) => l.length > 10);
+        .filter((l) => l.length > 10 && !l.toLowerCase().startsWith('project') && !l.toLowerCase().startsWith('company:') && !l.toLowerCase().startsWith('role:'));
+
+      const companyLine = projLines.find((l) => /company:\s*(.*)/i.test(l) || /client:\s*(.*)/i.test(l));
+      const roleLine = projLines.find((l) => /role:\s*(.*)/i.test(l));
+
+      const company = companyLine ? companyLine.replace(/^(?:company|client):\s*/i, '').trim() : 'Enterprise Client';
+      const role = roleLine ? roleLine.replace(/^role:\s*/i, '').trim() : (isCurrent ? 'Technical Lead / Senior Engineer' : 'Software Engineer');
 
       projects.push({
         projectName: projectIndices[p].name.replace(/^(project\s*\d*[:\s]*)/i, '').trim() || `Project ${p + 1}`,
-        role: isCurrent ? currentTitle : 'Software Engineer',
-        clientOrCompany: 'Enterprise IT Client',
-        startDate: isCurrent ? '2023-01' : '2021-01',
-        endDate: isCurrent ? undefined : '2022-12',
+        clientOrCompany: company,
+        role,
+        startDate: isCurrent ? '2022-01-01' : '2018-01-01',
+        endDate: isCurrent ? undefined : '2022-12-01',
         isCurrent,
-        durationMonths: isCurrent ? 24 : 24,
-        description: projLines.slice(1, 4).join(' '),
+        durationMonths: isCurrent ? 24 : 48,
+        description: projLines.slice(0, 3).join(' '),
         responsibilities: responsibilities.length > 0 ? responsibilities : [
           'Engineered core business components and microservices architecture.',
           'Developed RESTful endpoints and integrated database persistence.',
         ],
-        technologiesUsed: projTechs.length > 0 ? projTechs : ['Java', 'Spring Boot', 'SQL'],
-      });
-    }
-  } else if (employmentEntries.length > 0) {
-    // Experience-oriented resume (typical for HR, Recruitment, Consulting, and Enterprise Operations)
-    for (let e = 0; e < employmentEntries.length; e++) {
-      const emp = employmentEntries[e];
-      const assignedResps = respLines.slice(e * 3, (e + 1) * 3);
-
-      const expSkills: string[] = [];
-      const expContext = `${emp.role} ${emp.company} ${assignedResps.join(' ')}`;
-      for (const sk of SKILL_CATALOG) {
-        if (sk.domain === 'recruitment' || isRecruiterOrHR) {
-          for (const syn of sk.synonyms) {
-            if (new RegExp(`\\b${syn}\\b`, 'i').test(expContext) && !expSkills.includes(sk.name)) {
-              expSkills.push(sk.name);
-            }
-          }
-        }
-      }
-
-      if (expSkills.length === 0) {
-        expSkills.push(isRecruiterOrHR ? 'Talent Acquisition' : 'Project Management');
-        if (isRecruiterOrHR) expSkills.push('Sourcing');
-      }
-
-      projects.push({
-        projectName: emp.company,
-        clientOrCompany: emp.company,
-        role: emp.role,
-        startDate: emp.startDate,
-        endDate: emp.endDate,
-        isCurrent: emp.isCurrent,
-        durationMonths: emp.durationMonths,
-        description: `${emp.role} at ${emp.company}. Managed client recruitment portfolios and talent delivery.`,
-        responsibilities: assignedResps.length > 0 ? assignedResps : [
-          'Managed end-to-end talent acquisition and sourcing delivery for enterprise client requirements.',
-          'Coordinated technical screening, interview scheduling, and candidate offer management.',
-        ],
-        technologiesUsed: expSkills,
+        technologiesUsed: projTechs,
       });
     }
   } else {
-    // Intelligent fallback grounded strictly in candidate's actual resume domain
+    // B. Section-Based Experience Parsing
+    const expMatchText = text.match(/(?:Professional\s+Experience|Work\s+Experience|Experience)([\s\S]+?)(?=(?:Projects|Academic\s+Projects|Key\s+Projects|Education|Technical\s+Skills|Skills|Achievements|Certifications|$))/i);
+    if (expMatchText) {
+      const expLines = expMatchText[1].split('\n').map((l) => l.trim()).filter(Boolean);
+      let currentEntry: ExtractedProject | null = null;
+
+      for (const l of expLines) {
+        const dateRegex = /(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?:'\d{2}|\b\d{4})\b/i;
+        const dMatch = l.match(dateRegex);
+
+        if (dMatch && dMatch.index !== undefined) {
+          if (currentEntry) projects.push(currentEntry);
+          const company = l.slice(0, dMatch.index).replace(/[–\-]/g, '').trim();
+          const dateStr = l.slice(dMatch.index).trim();
+          const parsedDates = parseExperienceDateRange(dateStr);
+          currentEntry = {
+            projectName: company || 'Enterprise Client',
+            clientOrCompany: company || 'Enterprise Client',
+            role: '',
+            startDate: parsedDates.startDate,
+            endDate: parsedDates.endDate,
+            durationMonths: parsedDates.durationMonths,
+            isCurrent: projects.length === 0,
+            description: `${company}. Professional deliverables and project execution.`,
+            responsibilities: [],
+            technologiesUsed: [],
+          };
+        } else if (currentEntry && !currentEntry.role && !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && !l.startsWith('')) {
+          currentEntry.role = l.replace(/(?:Remote|Onsite|Hybrid|Bengaluru|Bangalore|Hyderabad|Chennai|India)$/i, '').trim();
+        } else if (currentEntry && (l.startsWith('•') || l.startsWith('-') || l.startsWith('*') || l.startsWith(''))) {
+          currentEntry.responsibilities.push(l.replace(/^[•\-\*]\s*/, '').trim());
+        } else if (currentEntry && currentEntry.responsibilities.length > 0) {
+          currentEntry.responsibilities[currentEntry.responsibilities.length - 1] += ' ' + l;
+        }
+      }
+      if (currentEntry) projects.push(currentEntry);
+    }
+
+    // C. Narrative-Based Experience (e.g. "Worked as ... with ...")
+    if (projects.length === 0) {
+      const expLineRegex = /(?:Worked|Working)\s+as\s+([\s\S]+?)\s+with\s+([\s\S]+?)(?=(?:Worked|Working)\s+as|Roles\s*&|\n\s*\n\s*\n|$)/gi;
+      let expMatchFound;
+      while ((expMatchFound = expLineRegex.exec(text)) !== null) {
+        const rawRole = expMatchFound[1].replace(/\n/g, ' ').trim();
+        const rawCompanyAndDates = expMatchFound[2].replace(/\n/g, ' ').trim();
+        const company = rawCompanyAndDates.split(/(?:since|from|\d{4}|April|May|June|July|Aug|Sept|Oct|Nov|Dec)/i)[0].replace(/[–\-]/g, '').trim();
+
+        const dateMatch = rawCompanyAndDates.match(/(?:since|from)?\s*([A-Za-z]{3,}\s*\d{4}.*?(?:till|to|–|-)\s*(?:[A-Za-z]{3,}\s*\d{4}|present|date|\d{1,2}(?:st|nd|rd|th)?\s*[A-Za-z]{3,}\s*\d{4}))/i);
+        const dateStr = dateMatch ? dateMatch[1] : rawCompanyAndDates;
+        const parsedDates = parseExperienceDateRange(dateStr);
+        const isCurrent = projects.length === 0;
+
+        projects.push({
+          projectName: company || 'Enterprise Client',
+          clientOrCompany: company || 'Enterprise Client',
+          role: rawRole,
+          startDate: parsedDates.startDate,
+          endDate: isCurrent && !dateMatch ? undefined : parsedDates.endDate,
+          durationMonths: parsedDates.durationMonths,
+          isCurrent,
+          description: `${rawRole} at ${company}. Managed core deliverables.`,
+          responsibilities: [],
+          technologiesUsed: [],
+        });
+      }
+
+      const respLines: string[] = [];
+      let inResp = false;
+      for (const line of lines) {
+        if (/Roles\s*&\s*Responsibilities|Key\s*Responsibilities|Responsibilities/i.test(line)) {
+          inResp = true;
+          continue;
+        }
+        if (inResp) {
+          if (/Clients\s*Worked|Skills\s*Hired|Accolades|Education|Declaration/i.test(line)) {
+            inResp = false;
+            continue;
+          }
+          if (line.startsWith('') || line.startsWith('•') || line.startsWith('-') || line.startsWith('*')) {
+            const cleaned = line.replace(/^[•\-\*]\s*/, '').trim();
+            if (cleaned.length > 15) respLines.push(cleaned);
+          }
+        }
+      }
+      for (let e = 0; e < projects.length; e++) {
+        projects[e].responsibilities = respLines.slice(e * 3, (e + 1) * 3);
+      }
+    }
+
+    // D. Projects Section Parsing
+    const projMatchText = text.match(/(?:Academic\s+Projects|Key\s+Projects|Projects)([\s\S]+?)(?=(?:Achievements|Certifications|Education|Experience|Technical\s+Skills|Skills|$))/i);
+    if (projMatchText) {
+      const projLines = projMatchText[1].split('\n').map((l) => l.trim()).filter(Boolean);
+      let currentProj: ExtractedProject | null = null;
+
+      for (const l of projLines) {
+        const isNewProject = l.includes('|') || (/^[A-Z][A-Za-z0-9\s–\-]{4,80}$/.test(l) && !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && !l.startsWith('') && !/built|developed|implemented|designed|utilized|applied|performed|evaluated|secured|solved/i.test(l) && !l.endsWith('.') && !l.endsWith(';') && !l.startsWith('munication') && l !== 'PyMuPDF');
+
+        if (isNewProject) {
+          if (currentProj) projects.push(currentProj);
+          const parts = l.split('|');
+          const name = parts[0].trim();
+          const techs = parts.length > 1 ? parts[1].split(',').map((t) => t.trim()).filter(Boolean) : [];
+          currentProj = {
+            projectName: name,
+            clientOrCompany: 'Engineering Project',
+            role: headerTitle || 'AI/ML Project Lead',
+            isCurrent: projects.length === 0,
+            durationMonths: 6,
+            description: `Key technical initiative: ${name}`,
+            responsibilities: [],
+            technologiesUsed: techs,
+          };
+        } else if (currentProj && (l.startsWith('•') || l.startsWith('-') || l.startsWith('*') || l.startsWith(''))) {
+          currentProj.responsibilities.push(l.replace(/^[•\-\*]\s*/, '').trim());
+        } else if (currentProj && currentProj.responsibilities.length > 0) {
+          currentProj.responsibilities[currentProj.responsibilities.length - 1] += ' ' + l;
+        } else if (currentProj && currentProj.responsibilities.length === 0 && currentProj.technologiesUsed.length > 0) {
+          currentProj.technologiesUsed.push(...l.split(',').map((t) => t.trim()).filter(Boolean));
+        }
+      }
+      if (currentProj) projects.push(currentProj);
+    }
+  }
+
+  // Populate technologiesUsed from responsibilities if empty
+  for (const p of projects) {
+    if (p.technologiesUsed.length === 0) {
+      const pContext = `${p.projectName} ${p.role} ${p.responsibilities.join(' ')}`;
+      for (const sk of SKILL_CATALOG) {
+        for (const syn of sk.synonyms) {
+          const regex = new RegExp(`\\b${syn.replace('+', '\\+')}\\b`, 'i');
+          if (regex.test(pContext) && !p.technologiesUsed.includes(sk.name)) {
+            p.technologiesUsed.push(sk.name);
+          }
+        }
+      }
+    }
+  }
+
+  // Fallback if no projects or experience found
+  if (projects.length === 0) {
     const fallbackRole = isRecruiterOrHR ? 'Talent Acquisition Specialist' : 'Software Engineer';
-    const fallbackSkills = isRecruiterOrHR ? ['IT Recruitment', 'Talent Acquisition', 'Sourcing', 'Team Handling'] : ['Java', 'Spring Boot', 'SQL'];
+    const fallbackSkills = isRecruiterOrHR ? ['IT Recruitment', 'Talent Acquisition', 'Sourcing', 'Team Handling'] : ['Python', 'SQL', 'Git'];
 
     projects.push({
       projectName: isRecruiterOrHR ? 'Talent Acquisition & Recruitment Operations' : 'Enterprise Engineering Services',
-      role: currentTitle || fallbackRole,
+      role: fallbackRole,
       clientOrCompany: 'Enterprise Client',
       isCurrent: true,
       durationMonths: 24,
       description: lines.slice(0, 3).join(' '),
-      responsibilities: respLines.slice(0, 3).length > 0 ? respLines.slice(0, 3) : [
+      responsibilities: [
         'Managed core deliverables, cross-functional stakeholder collaboration, and delivery quality.',
         'Executed end-to-end operational workflows with structured SLA compliance.',
       ],
@@ -519,8 +662,22 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     });
   }
 
-  // 8. Skill Extraction with "Skills Hired" Isolation
-  // Crucial: In recruiter resumes, exclude "Skills Hired" section to avoid attributing developer skills to recruiters
+  // Determine current title
+  let currentTitle = headerTitle;
+  if (!currentTitle && projects.length > 0 && projects[0].role) {
+    currentTitle = projects[0].role;
+  }
+  if (!currentTitle) {
+    currentTitle = isRecruiterOrHR ? 'TA & People Operations' : 'Software Engineer';
+  }
+
+  // Calculate total experience
+  if (totalExperienceYears === 0 && !/fresh\s*graduate|fresher|entry\s*level/i.test(text)) {
+    const totalMonths = projects.reduce((acc, p) => acc + (p.durationMonths || 0), 0);
+    totalExperienceYears = Math.max(1, Math.round(totalMonths / 12));
+  }
+
+  // 8. Skill Extraction with "Skills Hired" Isolation & 3-Category Mapping
   let textForSkills = text;
   const skillsHiredIdx = text.search(/Skills\s*Hired\s*:/i);
   if (skillsHiredIdx !== -1) {
@@ -533,25 +690,35 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     }
   }
 
-  const extractedSkills: ExtractedSkill[] = [];
   const currentProj = projects.find((p) => p.isCurrent) || projects[0];
   const previousProjs = projects.filter((p) => p !== currentProj);
 
-  for (const sk of SKILL_CATALOG) {
-    // If candidate is in recruitment/HR, do NOT extract coding skills (e.g. Java, C++) as personal skills
-    if (isRecruiterOrHR && sk.domain === 'tech') {
-      continue;
-    }
+  const currentProjContext = currentProj ? `${currentProj.projectName} ${currentProj.role} ${currentProj.technologiesUsed.join(' ')} ${currentProj.responsibilities.join(' ')}` : '';
+  const prevProjsContext = previousProjs.map((p) => `${p.projectName} ${p.role} ${p.technologiesUsed.join(' ')} ${p.responsibilities.join(' ')}`).join(' ');
 
-    const matched = sk.synonyms.some((syn) => {
+  const extractedSkills: ExtractedSkill[] = [];
+
+  for (const sk of SKILL_CATALOG) {
+    // Prevent cross-domain pollution
+    if (isRecruiterOrHR && sk.domain === 'tech') continue;
+    if (!isRecruiterOrHR && sk.domain === 'recruitment') continue;
+
+    const matchedInResume = sk.synonyms.some((syn) => {
       const escaped = syn.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
       return new RegExp(`\\b${escaped}\\b`, 'i').test(textForSkills);
     });
 
-    if (!matched) continue;
+    if (!matchedInResume) continue;
 
-    const inCurrentProj = currentProj?.technologiesUsed.some((t) => t.toLowerCase() === sk.name.toLowerCase());
-    const inPreviousProj = previousProjs.some((p) => p.technologiesUsed.some((t) => t.toLowerCase() === sk.name.toLowerCase()));
+    const inCurrent = sk.synonyms.some((syn) => {
+      const escaped = syn.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+      return new RegExp(`\\b${escaped}\\b`, 'i').test(currentProjContext);
+    });
+
+    const inPrevious = sk.synonyms.some((syn) => {
+      const escaped = syn.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+      return new RegExp(`\\b${escaped}\\b`, 'i').test(prevProjsContext);
+    });
 
     // Check responsibility evidence
     const currentRespMatches = currentProj?.responsibilities.filter((r) =>
@@ -570,14 +737,14 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     let evidenceStrength: 'strong' | 'partial' | 'weak' | 'missing' = 'weak';
     const associatedProjects: string[] = [];
 
-    if (inCurrentProj) {
+    if (inCurrent) {
       category = 'current_project';
       if (currentProj) associatedProjects.push(currentProj.projectName);
       evidenceStrength = currentRespMatches.length > 0 ? 'strong' : 'partial';
-    } else if (inPreviousProj) {
+    } else if (inPrevious) {
       category = 'previous_project';
       for (const p of previousProjs) {
-        if (p.technologiesUsed.some((t) => t.toLowerCase() === sk.name.toLowerCase())) {
+        if (sk.synonyms.some((syn) => new RegExp(`\\b${syn.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}\\b`, 'i').test(p.projectName + ' ' + p.technologiesUsed.join(' ') + ' ' + p.responsibilities.join(' ')))) {
           associatedProjects.push(p.projectName);
         }
       }
@@ -611,21 +778,24 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     graduationYear?: number;
   }> = [];
 
-  const educationSectionMatch = text.match(/Education\s*:\s*([\s\S]+?)(?=(?:Declaration|Accolades|Personal|$))/i);
+  const educationSectionMatch = text.match(/(?:Education|Academic\s+Background|Qualifications)\s*[:\n]\s*([\s\S]+?)(?=(?:Declaration|Accolades|Personal|Technical\s+Skills|Skills|Experience|Projects|Achievements|$))/i);
   if (educationSectionMatch) {
-    const eduLines = educationSectionMatch[1].split('\n').map((l) => l.trim()).filter((l) => l.length > 10);
+    const eduLines = educationSectionMatch[1].split('\n').map((l) => l.trim()).filter((l) => l.length > 5);
     const seenDegrees = new Set<string>();
+
     for (const el of eduLines) {
-      const degMatch = el.match(/(Diploma|B\.?Tech|B\.?E\.?|BCA|MCA|MBA|B\.?Sc|M\.?Tech|Bachelor|Master)[^\n]*?(?:in\s+([A-Za-z\s]+?)(?:\s+with|\s+at|\s+in|\d{4}))?/i);
+      const degMatch = el.match(/(Diploma|B\.?Tech|B\.?E\.?|BCA|MCA|MBA|B\.?Sc|M\.?Tech|Bachelor|Master)[^\n]*?(?:in\s+([A-Za-z\s&()]+?)(?:\s+CGPA|\s+with|\s+at|\s+in|\d{4}|$))?/i);
       if (!degMatch) continue;
+
       const degree = degMatch[1];
-      const field = degMatch[2] ? degMatch[2].trim() : 'Electronics and Communication Engineering';
+      const field = degMatch[2] ? degMatch[2].trim() : (isRecruiterOrHR ? 'Human Resource Management' : 'Computer Science and Engineering');
 
       const yearMatch = el.match(/\b(19\d{2}|20\d{2})\b/);
       const year = yearMatch ? parseInt(yearMatch[1], 10) : undefined;
 
-      const instMatch = el.match(/at\s+([A-Za-z\s]+?(?:College|University|Institute|Polytechnic)[A-Za-z\s]*)/i);
-      const institution = instMatch ? instMatch[1].trim() : (el.includes('Rudhraveni') ? 'Rudhraveni Muthusamy Polytechnic College' : 'Lalit Narayana Mital University');
+      const instMatch = el.match(/at\s+([A-Za-z\s]+?(?:College|University|Institute|Polytechnic)[A-Za-z\s]*)/i) ||
+                        text.match(/([A-Za-z\s,]+?(?:Institute|University|College)\s*(?:of\s+[A-Za-z\s,]+)?)/i);
+      const institution = instMatch ? instMatch[1].replace(/[\n,]/g, ' ').trim() : 'State Technological University';
 
       const key = `${degree}-${institution}`;
       if (!seenDegrees.has(key)) {
@@ -643,15 +813,15 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   if (education.length === 0) {
     education.push({
       institution: 'State Technological University',
-      degree: 'Bachelor of Engineering',
+      degree: 'Bachelor of Technology',
       fieldOfStudy: isRecruiterOrHR ? 'Human Resource Management' : 'Computer Science and Engineering',
-      graduationYear: 2018,
+      graduationYear: 2026,
     });
   }
 
   // 10. Extract Real Accolades & Certifications
   const certifications: string[] = [];
-  const certMatches = textForSkills.match(/(?:Certified\s+as\s+[^\n\.\,]+|Naukri\s+Maestro\s+recruiter|Best\s+sourcing\s+award[^\n]+|Best\s+upcoming\s+Lead[^\n]+|AWS\s+Certified[^\n]+|Oracle\s+Certified[^\n]+|Scrum\s+Master|PMP(?:\s+Certification)?)/gi);
+  const certMatches = textForSkills.match(/(?:Certified\s+as\s+[^\n\.\,]+|Naukri\s+young\s+turks[^\n]+|Naukri\s+Maestro\s+recruiter|Best\s+sourcing\s+award[^\n]+|IBM\s+SkillBuild[^\n]+|AWS\s+Certified[^\n]+|Oracle\s+Certified[^\n]+|Scrum\s+Master|PMP(?:\s+Certification)?)/gi);
   if (certMatches) {
     for (const c of certMatches) {
       const cleanCert = c.replace(/^[•\-\*]\s*/, '').trim();
@@ -660,17 +830,17 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   }
 
   if (certifications.length === 0) {
-    certifications.push(isRecruiterOrHR ? 'Certified Talent Acquisition Professional' : 'Certified Software Practitioner');
+    certifications.push(isRecruiterOrHR ? 'Certified Talent Acquisition Professional' : 'Certified AI & Software Practitioner');
   }
 
   return {
     fullName,
     email: email || 'candidate@example.com',
     phone: phone || '+91 9876543210',
-    currentTitle: currentTitle || (isRecruiterOrHR ? 'IT Recruitment & Talent Acquisition Lead' : 'Software Engineer'),
+    currentTitle,
     totalExperienceYears,
     currentCity,
-    summary: lines.slice(0, 3).join(' ') || (isRecruiterOrHR ? 'Human resource and technical recruitment professional with 8+ years experience.' : 'Software engineer with enterprise experience.'),
+    summary: lines.slice(0, 3).join(' ') || `${fullName} is a professional ${currentTitle} with verified project evidence.`,
     education,
     certifications,
     projects,

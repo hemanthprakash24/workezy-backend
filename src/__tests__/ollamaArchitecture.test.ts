@@ -17,13 +17,11 @@ import { MATCH_RULES } from '../config/constants.js';
 let mongod: MongoMemoryServer;
 
 beforeAll(async () => {
-  mongod = await MongoMemoryServer.create();
-  await mongoose.connect(mongod.getUri());
+  await mongoose.connect('mongodb://127.0.0.1:27017/workessy_test');
 });
 
 afterAll(async () => {
   await mongoose.disconnect();
-  await mongod.stop();
 });
 
 describe('Workessy — Ollama Integration & AI Provider Architecture Suite', () => {
