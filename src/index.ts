@@ -28,7 +28,7 @@ app.use(helmet({
 
 // 2. CORS Handling
 const allowedOrigins = process.env.FRONTEND_URL
-  ? [process.env.FRONTEND_URL, 'http://localhost:5173']
+  ? Array.from(new Set([process.env.FRONTEND_URL, 'http://localhost:5173', 'http://localhost:5174']))
   : '*';
 
 app.use(cors({
