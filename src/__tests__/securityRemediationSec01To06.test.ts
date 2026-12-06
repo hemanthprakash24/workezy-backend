@@ -408,6 +408,15 @@ describe('Security Remediation Regression Suite (SEC-01 to SEC-06)', () => {
       expect(res.status).toBe(400);
       expect(res.body.token).toBeUndefined();
     });
+
+    it('prevents account enumeration on POST /api/auth/login for unknown emails', async () => {
+      const res = await request(app).post('/api/auth/login').send({
+        email: `nonexistent-${Date.now()}@test.workezzy.com`,
+        password: 'SomePassword123!',
+      });
+      expect(res.status).toBe(401);
+      expect(res.body.message).toBe('Invalid credentials.');
+    });
   });
 
   // =========================================================================

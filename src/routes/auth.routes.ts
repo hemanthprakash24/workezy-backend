@@ -371,7 +371,7 @@ router.post('/login', async (req, res, next) => {
 
     const user = await User.findOne({ email: email.toLowerCase() });
     if (!user) {
-      return res.status(404).json({ success: false, message: 'No account found with this email.' });
+      return res.status(401).json({ success: false, message: 'Invalid credentials.' });
     }
 
     if (user.status === 'suspended') {
