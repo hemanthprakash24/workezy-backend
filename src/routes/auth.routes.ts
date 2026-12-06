@@ -303,6 +303,13 @@ router.post('/register', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Email and full name are required.' });
     }
 
+    if (!phone || typeof phone !== 'string' || phone.replace(/\D/g, '').length < 10) {
+      return res.status(400).json({
+        success: false,
+        message: 'A valid contact number (at least 10 digits) is required.',
+      });
+    }
+
     const existingUser = await User.findOne({ email: email.toLowerCase() });
     if (existingUser) {
       return res.status(400).json({ success: false, message: 'A user with this email already exists.' });
