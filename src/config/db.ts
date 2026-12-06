@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { isStrictEnvironment, getTargetEnvironment } from './secrets.js';
 
 let mongoMemoryInstance: any = null;
 
@@ -26,14 +27,15 @@ export async function connectDB(uri?: string, options?: { forceReconnect?: boole
     return mongoose;
   }
 
-  const isProduction = process.env.NODE_ENV === 'production';
+  const isProduction = isStrictEnvironment();
+  const activeEnv = getTargetEnvironment();
   const targetDbName = process.env.MONGODB_DB_NAME || 'workessy';
   const explicitUri = uri || process.env.MONGODB_URI;
 
-  // 1. Strict Production Mode: MongoDB Atlas only
+  // 1. Strict Production/Staging Mode: MongoDB Atlas only
   if (isProduction) {
     if (!explicitUri) {
-      const errMsg = '[MongoDB] Fatal: MONGODB_URI environment variable is required in production mode.';
+      const errMsg = `[MongoDB] Fatal: MONGODB_URI environment variable is required in ${activeEnv} mode.`;
       console.error(errMsg);
       throw new Error(errMsg);
     }

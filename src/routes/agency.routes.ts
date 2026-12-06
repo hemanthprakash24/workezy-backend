@@ -6,6 +6,7 @@ import { Client } from '../models/Client.js';
 import { RequirementSlot } from '../models/RequirementSlot.js';
 import { WalletTransaction } from '../models/WalletTransaction.js';
 import { JobRequirement } from '../models/JobRequirement.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { requireAuth, AuthenticatedRequest, enforceAgencyIsolation, requireRole } from '../middleware/auth.js';
 import { BillingService } from '../services/billingService.js';
 import { generateToken } from '../utils/jwt.js';
@@ -55,6 +56,7 @@ router.post('/register', async (req, res, next) => {
       email: user.email,
       role: user.role,
       agencyId: agency._id.toString(),
+      tokenVersion: user.tokenVersion ?? 0,
     });
 
     res.status(201).json({
@@ -120,16 +122,33 @@ router.get('/clients', requireAuth, enforceAgencyIsolation, async (req: Authenti
 router.post('/clients', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
     const { clientName, industry, contactPerson, contactEmail, contactPhone, city, notes } = req.body;
-    if (!clientName) return res.status(400).json({ success: false, message: 'Client name is required.' });
+    if (!clientName || !clientName.trim()) {
+      return res.status(400).json({ success: false, message: 'Client name is required.' });
+    }
+
+    const trimmedName = clientName.trim();
+    // Validate duplicate client name within the agency's tenant (case-insensitive)
+    const existing = await Client.findOne({
+      agencyId: req.user?.agencyId,
+      clientName: { $regex: new RegExp(`^${trimmedName.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&')}$`, 'i') },
+    });
+
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: `A client named '${trimmedName}' already exists for your agency.`,
+        client: existing,
+      });
+    }
 
     const client = await Client.create({
       agencyId: req.user?.agencyId,
-      clientName,
-      industry,
-      contactPerson,
-      contactEmail,
-      contactPhone,
-      city,
+      clientName: trimmedName,
+      industry: (industry || '').trim(),
+      contactPerson: (contactPerson || '').trim(),
+      contactEmail: (contactEmail || '').trim(),
+      contactPhone: (contactPhone || '').trim(),
+      city: (city || '').trim(),
       notes,
     });
 
@@ -155,11 +174,45 @@ router.get('/clients/:id', requireAuth, enforceAgencyIsolation, async (req: Auth
   }
 });
 
+const ALLOWED_CLIENT_UPDATE_FIELDS = [
+  'clientName',
+  'industry',
+  'contactPerson',
+  'contactEmail',
+  'contactPhone',
+  'city',
+  'notes',
+] as const;
+
 router.put('/clients/:id', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const bodyKeys = Object.keys(body);
+    const disallowedKeys = bodyKeys.filter(
+      (k) => !(ALLOWED_CLIENT_UPDATE_FIELDS as readonly string[]).includes(k)
+    );
+
+    if (disallowedKeys.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Protected or unsupported field(s) cannot be modified: ${disallowedKeys.join(', ')}`,
+      });
+    }
+
+    const sanitizedUpdate: Record<string, string> = {};
+    for (const field of ALLOWED_CLIENT_UPDATE_FIELDS) {
+      if (body[field] !== undefined) {
+        sanitizedUpdate[field] = typeof body[field] === 'string' ? body[field].trim() : String(body[field]);
+      }
+    }
+
+    if (Object.keys(sanitizedUpdate).length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid editable client fields provided.' });
+    }
+
     const client = await Client.findOneAndUpdate(
       { _id: req.params.id, agencyId: req.user?.agencyId },
-      { $set: req.body },
+      { $set: sanitizedUpdate },
       { new: true }
     );
     if (!client) return res.status(404).json({ success: false, message: 'Client not found.' });
@@ -185,21 +238,35 @@ router.get('/slots', requireAuth, enforceAgencyIsolation, async (req: Authentica
 
 router.post('/slots/purchase', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
-    const { quantity = 1 } = req.body;
-    if (quantity < 1) return res.status(400).json({ success: false, message: 'Quantity must be at least 1.' });
+    const { quantity = 1, paymentMethod } = req.body;
+    const qty = Math.floor(Number(quantity));
+    if (!Number.isFinite(qty) || qty < 1 || qty > 100) {
+      return res.status(400).json({ success: false, message: 'Quantity must be an integer between 1 and 100.' });
+    }
+
+    if (paymentMethod !== 'wallet') {
+      return res.status(402).json({
+        success: false,
+        message: 'Payment verification is required. Use /api/payments/create-order or specify paymentMethod: "wallet" with sufficient balance.',
+      });
+    }
 
     const result = await BillingService.purchaseRequirementSlots(
       req.user!.agencyId!,
-      quantity,
-      req.user!.userId
+      qty,
+      req.user!.userId,
+      { paymentMethod: 'wallet' }
     );
 
     res.json({
       success: true,
-      message: `Successfully purchased ${quantity} requirement slot(s).`,
+      message: `Successfully purchased ${qty} requirement slot(s) via agency wallet.`,
       ...result,
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.message?.includes('Insufficient wallet balance')) {
+      return res.status(402).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
@@ -267,23 +334,47 @@ router.get('/wallet', requireAuth, enforceAgencyIsolation, async (req: Authentic
   }
 });
 
-router.post('/wallet/add-funds', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+// Super Admin only: Manual wallet adjustment with mandatory audit trail.
+// Agency users (recruiter / agency_admin) and candidates are strictly forbidden from direct wallet crediting.
+router.post('/wallet/add-funds', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req: AuthenticatedRequest, res, next) => {
   try {
-    const { amountRupees } = req.body;
-    if (!amountRupees || amountRupees <= 0) {
-      return res.status(400).json({ success: false, message: 'Please specify a valid amount in rupees.' });
+    const { agencyId, amountRupees, reason } = req.body;
+    const numericAmount = Number(amountRupees);
+    if (!agencyId || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid agencyId and positive amountRupees are required.' });
+    }
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ success: false, message: 'Administrative reason is required for wallet adjustment.' });
+    }
+
+    const agency = await Agency.findById(agencyId);
+    if (!agency) {
+      return res.status(404).json({ success: false, message: 'Target agency not found.' });
     }
 
     const result = await BillingService.creditWallet(
-      req.user!.agencyId!,
-      amountRupees,
-      'direct_topup',
-      `Manual wallet balance recharge of ₹${amountRupees}`
+      agencyId,
+      numericAmount,
+      'admin_adjustment',
+      `Super Admin wallet adjustment of ₹${numericAmount}: ${String(reason).trim()}`
     );
+
+    await AuditLog.create({
+      userId: req.user?.userId,
+      userRole: req.user?.role,
+      action: 'ADMIN_WALLET_CREDIT_ADJUSTMENT',
+      entityType: 'Agency',
+      entityId: agencyId,
+      details: {
+        amountRupees: numericAmount,
+        reason: String(reason).trim(),
+        newBalanceRupees: result.newBalance,
+      },
+    });
 
     res.json({
       success: true,
-      message: `Successfully credited ₹${amountRupees} to agency wallet.`,
+      message: `Successfully credited ₹${numericAmount} to agency wallet.`,
       ...result,
     });
   } catch (err) {

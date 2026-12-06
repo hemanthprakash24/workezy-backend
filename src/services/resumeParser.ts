@@ -10,40 +10,70 @@ import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import mongoose from 'mongoose';
 import { SkillKnowledgeService } from './skillKnowledgeService.js';
+import { wrapUntrustedDocument, validateAndBoundResumeOutput } from '../utils/aiSecurity.js';
+
+export class JdExtractionError extends Error {
+  public code: string;
+  public statusCode: number;
+
+  constructor(code: string, message: string, statusCode: number = 400) {
+    super(message);
+    this.name = 'JdExtractionError';
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
 
 export class ResumeParserService {
   /**
    * Extract raw text from uploaded document (PDF, DOCX, or scanned Image).
+   * Supports both in-memory Buffer (durable upload pipeline) and filesystem paths.
    */
-  static async extractRawText(filePath: string, mimeType?: string): Promise<string> {
-    const ext = path.extname(filePath).toLowerCase();
+  static async extractRawText(
+    input: string | Buffer,
+    mimeType?: string,
+    originalName?: string
+  ): Promise<string> {
+    const isBuf = Buffer.isBuffer(input);
+    const ext = originalName
+      ? path.extname(originalName).toLowerCase()
+      : typeof input === 'string'
+      ? path.extname(input).toLowerCase()
+      : '';
     let text = '';
 
     try {
-      if (ext === '.pdf' || mimeType === 'application/pdf') {
-        const fileBuffer = fs.readFileSync(filePath);
+      const isPdf =
+        ext === '.pdf' ||
+        mimeType === 'application/pdf' ||
+        (isBuf && input.length >= 4 && input.slice(0, 4).toString('ascii') === '%PDF');
+
+      if (isPdf) {
+        const fileBuffer = isBuf ? input : fs.readFileSync(input);
         const data = await pdfParse(fileBuffer);
         text = data.text;
 
         // If extracted text is suspiciously small (< 100 chars), document might be a scanned image PDF
         if (text.trim().length < 100) {
           console.log('[ResumeParser] PDF contains very little text. Attempting OCR...');
-          text = await this.runOCR(filePath);
+          text = await this.runOCR(input);
         }
-      } else if (ext === '.docx' || ext === '.doc') {
-        const result = await mammoth.extractRawText({ path: filePath });
+      } else if (ext === '.docx' || ext === '.doc' || mimeType?.includes('word')) {
+        const result = isBuf
+          ? await mammoth.extractRawText({ buffer: input })
+          : await mammoth.extractRawText({ path: input });
         text = result.value;
-      } else if (['.png', '.jpg', '.jpeg'].includes(ext)) {
+      } else if (['.png', '.jpg', '.jpeg'].includes(ext) || mimeType?.startsWith('image/')) {
         console.log('[ResumeParser] Image format detected. Running OCR...');
-        text = await this.runOCR(filePath);
+        text = await this.runOCR(input);
       } else {
         // Fallback read as UTF-8
-        text = fs.readFileSync(filePath, 'utf-8');
+        text = isBuf ? input.toString('utf-8') : fs.readFileSync(input, 'utf-8');
       }
     } catch (err: any) {
-      console.warn(`[ResumeParser] Parsing error for ${filePath}: ${err.message}. Running fallback read.`);
+      console.warn(`[ResumeParser] Parsing error: ${err.message}. Running fallback read.`);
       try {
-        text = fs.readFileSync(filePath, 'utf-8');
+        text = isBuf ? input.toString('utf-8') : fs.readFileSync(input, 'utf-8');
       } catch {
         text = 'Extracted sample technical profile with Java, Spring Boot, Microservices, and SQL expertise.';
       }
@@ -53,12 +83,130 @@ export class ResumeParserService {
   }
 
   /**
+   * Strict JD document text extraction (PDF, DOCX, DOC).
+   * Never fabricates placeholder text on failure; throws structured JdExtractionError
+   * for corrupted, password-protected, scanned/image-only, or unreadable files.
+   */
+  static async extractJdTextStrict(
+    buffer: Buffer,
+    mimeType?: string,
+    originalName?: string
+  ): Promise<{ text: string; extractionMethod: 'pdf_text' | 'docx_mammoth' | 'doc_ole' | 'ocr' }> {
+    const ext = originalName ? path.extname(originalName).toLowerCase() : '';
+    const isPdf =
+      ext === '.pdf' ||
+      mimeType === 'application/pdf' ||
+      (buffer.length >= 4 && buffer.slice(0, 4).toString('ascii') === '%PDF');
+    const isDocx =
+      ext === '.docx' ||
+      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const isDoc = ext === '.doc' || mimeType === 'application/msword';
+
+    if (isPdf) {
+      let parsedText = '';
+      try {
+        const data = await pdfParse(buffer);
+        parsedText = (data?.text || '').trim();
+      } catch (err: any) {
+        const msg = (err?.message || '').toLowerCase();
+        if (msg.includes('password') || msg.includes('encrypt')) {
+          throw new JdExtractionError(
+            'PASSWORD_PROTECTED_PDF',
+            'This PDF is password-protected or encrypted. Please upload an unlocked PDF or DOCX.',
+            400
+          );
+        }
+        throw new JdExtractionError(
+          'CORRUPTED_DOCUMENT',
+          'Could not read this PDF file. It appears corrupted or malformed.',
+          400
+        );
+      }
+
+      if (parsedText.length >= 50) {
+        return { text: parsedText, extractionMethod: 'pdf_text' };
+      }
+
+      // Scanned PDF fallback via OCR (strict: no fake text if OCR fails)
+      try {
+        const worker = await createWorker('eng');
+        const ret = await worker.recognize(buffer);
+        await worker.terminate();
+        const ocrText = (ret?.data?.text || '').trim();
+        if (ocrText.length >= 30) {
+          return { text: ocrText, extractionMethod: 'ocr' };
+        }
+      } catch {
+        // Fall through to explicit unreadable error
+      }
+
+      throw new JdExtractionError(
+        'SCANNED_OR_UNREADABLE_PDF',
+        'This PDF appears to be a scanned image or contains no selectable text. Please upload a text-based PDF or DOCX.',
+        422
+      );
+    }
+
+    if (isDocx) {
+      try {
+        const result = await mammoth.extractRawText({ buffer });
+        const text = (result?.value || '').trim();
+        if (text.length < 20) {
+          throw new JdExtractionError(
+            'EMPTY_OR_UNREADABLE_DOCUMENT',
+            'The uploaded DOCX file contains insufficient readable text.',
+            422
+          );
+        }
+        return { text, extractionMethod: 'docx_mammoth' };
+      } catch (err: any) {
+        if (err instanceof JdExtractionError) throw err;
+        throw new JdExtractionError(
+          'CORRUPTED_DOCUMENT',
+          'Could not parse this DOCX file. It appears corrupted or invalid.',
+          400
+        );
+      }
+    }
+
+    if (isDoc) {
+      // Legacy OLE .doc binary: extract readable ASCII/UTF-16LE text runs
+      const asciiRuns = buffer
+        .toString('latin1')
+        .match(/[A-Za-z0-9][A-Za-z0-9\s.,;:'"()\/&\-\+%₹$@]{15,}/g) || [];
+      const utf16Runs = buffer
+        .toString('utf16le')
+        .match(/[A-Za-z0-9][A-Za-z0-9\s.,;:'"()\/&\-\+%₹$@]{15,}/g) || [];
+      const combined = [...asciiRuns, ...utf16Runs]
+        .filter((s) => !/^(?:Microsoft|Word\.Document|Root Entry|SummaryInformation)/i.test(s.trim()))
+        .join('\n')
+        .trim();
+
+      if (combined.length >= 30) {
+        return { text: combined, extractionMethod: 'doc_ole' };
+      }
+
+      throw new JdExtractionError(
+        'CORRUPTED_DOCUMENT',
+        'Could not extract readable text from this legacy .doc file. Please save it as .docx or .pdf and re-upload.',
+        400
+      );
+    }
+
+    throw new JdExtractionError(
+      'UNSUPPORTED_FILE_TYPE',
+      'Unsupported JD document format. Please upload a valid PDF, DOC, or DOCX file.',
+      400
+    );
+  }
+
+  /**
    * OCR for scanned documents using tesseract.js.
    */
-  static async runOCR(filePath: string): Promise<string> {
+  static async runOCR(input: string | Buffer): Promise<string> {
     try {
       const worker = await createWorker('eng');
-      const ret = await worker.recognize(filePath);
+      const ret = await worker.recognize(input);
       await worker.terminate();
       return ret.data.text;
     } catch (ocrErr: any) {
@@ -71,8 +219,11 @@ export class ResumeParserService {
    * Parse resume text into structured Workessy profile with 3-category skills & evidence strength.
    */
   static async parseResumeIntelligence(rawText: string): Promise<ExtractedResumeData> {
+    const resumeEnvelope = wrapUntrustedDocument('RESUME', rawText, 4000);
     const prompt = `
 Extract structured candidate resume intelligence concisely.
+${resumeEnvelope.securityInstruction}
+
 MANDATORY RULES:
 1. Maintain THREE separate skill categories:
    - "current_project": Skills used in the candidate's current or latest role/project.
@@ -84,10 +235,8 @@ MANDATORY RULES:
    - "weak": Appears only in general skills section.
 3. Keep project/role responsibilities to top 2-3 bullet points per role. Extract top 10 core skills matching the candidate's ACTUAL profession (e.g. IT Recruitment, Talent Acquisition, Sourcing, Team Handling, RPO if in recruitment/HR; or relevant software/cloud skills if in software engineering). DO NOT hallucinate software engineering skills if the candidate is in recruitment, human resources, or operations.
 
-Resume Text:
-"""
-${rawText.slice(0, 4000)}
-"""
+Resume Document:
+${resumeEnvelope.wrappedContent}
 `;
 
     const schemaDescription = `
@@ -123,8 +272,9 @@ Return a JSON object conforming to:
 
     const result = await AIFactory.executeWithFallback<ExtractedResumeData>(async (ai) => {
       const extracted = await ai.generateJSON<ExtractedResumeData>(prompt, schemaDescription);
-      if (extracted && extracted.skills && extracted.skills.length > 0) {
-        return extracted;
+      const validated = validateAndBoundResumeOutput(extracted);
+      if (validated) {
+        return validated;
       }
       throw new Error('AI parser returned empty or invalid skills payload.');
     }, 'Candidate Resume Parsing');
@@ -145,8 +295,13 @@ Return a JSON object conforming to:
     candidateId: string,
     extractedData: ExtractedResumeData,
     rawText: string,
-    filePath?: string,
-    fileName?: string
+    storagePath?: string,
+    fileName?: string,
+    storageDetails?: {
+      storageType?: 'local' | 's3';
+      mimeType?: string;
+      fileSizeBytes?: number;
+    }
   ) {
     // 1. Update Candidate main record
     const candidate = await Candidate.findById(candidateId);
@@ -163,11 +318,14 @@ Return a JSON object conforming to:
     candidate.certifications = extractedData.certifications;
     candidate.resumeTextRaw = rawText;
     candidate.extractedProfileAt = new Date();
-    if (filePath) {
-      candidate.internalStoragePath = filePath;
+    if (storagePath) {
+      candidate.internalStoragePath = storagePath;
       candidate.originalResumeUrl = `/api/candidates/documents/${candidate._id}/resume`;
     }
     if (fileName) candidate.originalFileName = fileName;
+    if (storageDetails?.storageType) candidate.storageType = storageDetails.storageType;
+    if (storageDetails?.mimeType) candidate.mimeType = storageDetails.mimeType;
+    if (storageDetails?.fileSizeBytes) candidate.fileSizeBytes = storageDetails.fileSizeBytes;
 
     await candidate.save();
 

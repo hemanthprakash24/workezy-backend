@@ -9,6 +9,21 @@ export interface IJobRequirementSkill extends Document {
   matchRule: MatchRule;
   minYearsExperience?: number;
   weight: number; // 1-10 priority weighting
+  synonyms?: string[]; // Alternate keywords / synonyms for this skill
+  groupType?: 'single' | 'or_alternative' | 'and_composite';
+  groupId?: string;
+  acceptableAlternatives?: string[];
+  compositeSkills?: string[];
+  parentTechnology?: string;
+  category?: string;
+  skillCategory?: string;
+  confidence?: 'high' | 'medium' | 'low';
+  needsReview?: boolean;
+  recruiterModified?: boolean;
+  allowTechnicalEvidenceToSatisfyMandatory?: boolean;
+  rawSnippet?: string;
+  section?: string;
+  matchedAlternative?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,6 +63,69 @@ const JobRequirementSkillSchema = new Schema<IJobRequirementSkill>(
       default: 5,
       min: 1,
       max: 10,
+    },
+    synonyms: {
+      type: [String],
+      default: [],
+    },
+    groupType: {
+      type: String,
+      enum: ['single', 'or_alternative', 'and_composite'],
+      default: 'single',
+    },
+    groupId: {
+      type: String,
+      trim: true,
+    },
+    acceptableAlternatives: {
+      type: [String],
+      default: [],
+    },
+    compositeSkills: {
+      type: [String],
+      default: [],
+    },
+    parentTechnology: {
+      type: String,
+      trim: true,
+    },
+    category: {
+      type: String,
+      trim: true,
+    },
+    skillCategory: {
+      type: String,
+      trim: true,
+      default: 'general',
+    },
+    confidence: {
+      type: String,
+      enum: ['high', 'medium', 'low'],
+      default: 'medium',
+    },
+    needsReview: {
+      type: Boolean,
+      default: false,
+    },
+    recruiterModified: {
+      type: Boolean,
+      default: false,
+    },
+    allowTechnicalEvidenceToSatisfyMandatory: {
+      type: Boolean,
+      default: false,
+    },
+    rawSnippet: {
+      type: String,
+      trim: true,
+    },
+    section: {
+      type: String,
+      trim: true,
+    },
+    matchedAlternative: {
+      type: String,
+      trim: true,
     },
   },
   {

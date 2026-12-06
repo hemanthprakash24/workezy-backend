@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { requireAuth, AuthenticatedRequest, enforceAgencyIsolation } from '../middleware/auth.js';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { requireAuth, requireRole, AuthenticatedRequest, enforceAgencyIsolation } from '../middleware/auth.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
 import { RequirementSlot } from '../models/RequirementSlot.js';
@@ -8,24 +9,868 @@ import { CandidateMatch } from '../models/CandidateMatch.js';
 import { Candidate } from '../models/Candidate.js';
 import { ProfilePackage } from '../models/ProfilePackage.js';
 import { JobApplication } from '../models/JobApplication.js';
+import { AuditLog } from '../models/AuditLog.js';
+import { Client } from '../models/Client.js';
 import { JDIntelligenceService } from '../services/jdIntelligence.js';
 import { MatchingEngine } from '../services/matchingEngine.js';
 import { BillingService } from '../services/billingService.js';
-import { REQUIREMENT_STATUS, MATCH_RULES } from '../config/constants.js';
+import { ROLES, REQUIREMENT_STATUS, MATCH_RULES } from '../config/constants.js';
+import { upload } from '../middleware/upload.js';
+import { validateFileContent } from '../utils/fileValidation.js';
+import { ResumeParserService, JdExtractionError } from '../services/resumeParser.js';
+import { SkillKnowledgeService } from '../services/skillKnowledgeService.js';
+import { StorageServiceFactory } from '../services/storageService.js';
+import { UpstashRedisService, UpstashRateLimitStore } from '../services/upstashRedisService.js';
 
 const router = Router();
 
-// 1. Analyze Job Description with JD Intelligence
-router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
+const matchReadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.MATCH_READ_RATE_LIMIT_MAX) || 60,
+  keyGenerator: (req: AuthenticatedRequest) => `${req.user?.agencyId || 'no-agency'}:${req.user?.userId || ipKeyGenerator(req.ip || 'unknown')}`,
+  store: new UpstashRateLimitStore('rl:match-read') as any,
+  message: { success: false, message: 'Too many match listing requests. Please slow down.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test' && process.env.ENABLE_MATCH_RATE_LIMIT_IN_TEST !== 'true',
+});
+
+const matchScoringLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.MATCH_SCORING_RATE_LIMIT_MAX) || 30,
+  keyGenerator: (req: AuthenticatedRequest) => `${req.user?.agencyId || 'no-agency'}:${req.user?.userId || ipKeyGenerator(req.ip || 'unknown')}`,
+  store: new UpstashRateLimitStore('rl:match-score') as any,
+  message: { success: false, message: 'Scoring rate limit exceeded. Please wait before running additional matching passes.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test' && process.env.ENABLE_MATCH_RATE_LIMIT_IN_TEST !== 'true',
+});
+
+function formatExperienceBand(years?: number): string {
+  const y = Number(years || 0);
+  if (y < 1) return '0–1 yrs';
+  if (y <= 3) return '1–3 yrs';
+  if (y <= 6) return '3–6 yrs';
+  if (y <= 10) return '6–10 yrs';
+  return '10+ yrs';
+}
+
+function formatScoreBandLabel(scoreCategory?: string): string {
+  switch (scoreCategory) {
+    case '80_plus':
+      return '80%+ Strong Match';
+    case '70_to_79':
+      return '70–79% Good Match';
+    case '50_to_69':
+      return '50–69% Partial Match';
+    default:
+      return 'Below 50% Match';
+  }
+}
+
+// ==========================================
+// PUBLIC JOB DISCOVERY & CANDIDATE APPLICATION (P0)
+// ==========================================
+
+/**
+ * Public Job Discovery: Browse active and unexpired job opportunities with filters,
+ * pagination, and sanitized public DTO (no private agency or client notes exposed).
+ */
+router.get('/public', async (req, res, next) => {
   try {
-    const { title, description } = req.body;
-    if (!title || !description) {
-      return res.status(400).json({ success: false, message: 'Job title and description are required.' });
+    const {
+      search,
+      skills,
+      location,
+      remote,
+      employmentType,
+      minExp,
+      maxExp,
+      page = '1',
+      limit = '10',
+      sortBy = 'recent',
+    } = req.query;
+
+    const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
+    const limitNum = Math.min(50, Math.max(1, parseInt(limit as string, 10) || 10));
+    const skip = (pageNum - 1) * limitNum;
+
+    // Cache non-personalized public job listings in Upstash Redis (zero user PII)
+    const isCacheablePublic = sortBy !== 'relevant';
+    let publicCacheKey = '';
+    if (isCacheablePublic && UpstashRedisService.isEnabled()) {
+      const ver = await UpstashRedisService.getNamespaceVersion('jobs');
+      const querySig = UpstashRedisService.hashKeyPart(
+        JSON.stringify({ search, skills, location, remote, employmentType, minExp, maxExp, pageNum, limitNum, sortBy })
+      );
+      publicCacheKey = `jobs:public:v${ver}:${querySig}`;
+      const cached = await UpstashRedisService.get<any>(publicCacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
     }
 
-    const analyzed = await JDIntelligenceService.analyzeJobDescription(title, description);
+    const filter: any = {
+      status: REQUIREMENT_STATUS.ACTIVE,
+      $or: [
+        { expiresAt: { $exists: false } },
+        { expiresAt: { $gt: new Date() } },
+      ],
+    };
+
+    if (search && typeof search === 'string' && search.trim()) {
+      const searchRegex = new RegExp(search.trim(), 'i');
+      filter.$and = filter.$and || [];
+      filter.$and.push({
+        $or: [
+          { title: searchRegex },
+          { description: searchRegex },
+          { location: searchRegex },
+        ],
+      });
+    }
+
+    if (location && typeof location === 'string' && location.trim()) {
+      filter.location = new RegExp(location.trim(), 'i');
+    }
+
+    if (remote === 'true') {
+      filter.openToRemote = true;
+    }
+
+    if (employmentType && ['full_time', 'contract', 'any'].includes(employmentType as string)) {
+      filter.employmentType = employmentType;
+    }
+
+    if (minExp !== undefined && !isNaN(Number(minExp))) {
+      filter.maxExperienceYears = { $gte: Number(minExp) };
+    }
+    if (maxExp !== undefined && !isNaN(Number(maxExp))) {
+      filter.minExperienceYears = { $lte: Number(maxExp) };
+    }
+
+    // Filter by skills
+    if (skills && typeof skills === 'string' && skills.trim()) {
+      const skillList = skills.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (skillList.length > 0) {
+        const matchingSkillDocs = await JobRequirementSkill.find({
+          normalizedSkillName: { $in: skillList },
+        }).select('requirementId').lean();
+        const reqIdsFromSkills = matchingSkillDocs.map((s) => s.requirementId);
+        filter._id = { $in: reqIdsFromSkills };
+      }
+    }
+
+    // Sort order
+    let sortObj: any = { createdAt: -1 };
+    if (sortBy === 'salary') {
+      sortObj = { maxSalaryLPA: -1, createdAt: -1 };
+    } else if (sortBy === 'experience') {
+      sortObj = { minExperienceYears: 1, createdAt: -1 };
+    } else if (sortBy === 'openings') {
+      sortObj = { openingsCount: -1, createdAt: -1 };
+    }
+
+    const [total, requirements] = await Promise.all([
+      JobRequirement.countDocuments(filter),
+      JobRequirement.find(filter)
+        .sort(sortObj)
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+    ]);
+
+    // Fetch skills for these requirements
+    const reqIds = requirements.map((r) => r._id);
+    const allSkills = await JobRequirementSkill.find({ requirementId: { $in: reqIds } }).lean();
+    const skillsByReq = new Map<string, any[]>();
+    for (const s of allSkills) {
+      const rId = s.requirementId.toString();
+      if (!skillsByReq.has(rId)) skillsByReq.set(rId, []);
+      skillsByReq.get(rId)!.push({
+        skillName: s.skillName,
+        matchRule: s.matchRule,
+        minYearsExperience: s.minYearsExperience,
+        weight: s.weight,
+      });
+    }
+
+    // Fetch agencies and clients to resolve public-safe display names defensively
+    const agencyIds = Array.from(new Set(requirements.map((r) => r.agencyId?.toString()).filter(Boolean)));
+    const clientIds = Array.from(new Set(requirements.map((r) => r.clientId?.toString()).filter(Boolean)));
+    const [agencies, clients] = await Promise.all([
+      Agency.find({ _id: { $in: agencyIds } }).select('_id name').lean(),
+      Client.find({ _id: { $in: clientIds } }).select('_id clientName').lean(),
+    ]);
+    const agencyMap = new Map(agencies.map((a: any) => [a._id.toString(), a.name]));
+    const clientMap = new Map(clients.map((c: any) => [c._id.toString(), c.clientName]));
+
+    // Sanitize into clean Public DTO
+    const jobs = requirements.map((r) => {
+      const isConfidential = Boolean(r.isConfidential || r.clientDisclosureMode === 'confidential');
+      const agencyName = (r.agencyId && agencyMap.get(r.agencyId.toString())) || 'Recruitment Agency';
+      const realClientName = r.clientId ? clientMap.get(r.clientId.toString()) : undefined;
+
+      // STRICT PRIVACY: For confidential jobs, ALWAYS show agency name. Never leak internal client!
+      const companyName = isConfidential
+        ? agencyName
+        : (r.clientDisplayName || realClientName || agencyName);
+
+      return {
+        id: r._id,
+        _id: r._id,
+        title: r.title,
+        companyName,
+        isConfidential,
+        description: r.description,
+        location: r.location,
+        openToRemote: r.openToRemote,
+        employmentType: r.employmentType,
+        minExperienceYears: r.minExperienceYears,
+        maxExperienceYears: r.maxExperienceYears,
+        minSalaryLPA: r.minSalaryLPA,
+        maxSalaryLPA: r.maxSalaryLPA,
+        noticePeriodDaysMax: r.noticePeriodDaysMax,
+        openingsCount: r.openingsCount,
+        postedAt: r.createdAt,
+        expiresAt: r.expiresAt,
+        domain: r.domain,
+        postingType: r.postingType || 'requirement',
+        externalApplyUrl: r.externalApplyUrl,
+        skills: skillsByReq.get(r._id.toString()) || [],
+      };
+    });
+
+    const responsePayload = {
+      success: true,
+      total,
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
+      limit: limitNum,
+      jobs,
+    };
+
+    if (publicCacheKey) {
+      const ttlSec = Math.max(10, Number(process.env.CACHE_TTL_PUBLIC_JOBS_SEC) || 60);
+      await UpstashRedisService.set(publicCacheKey, responsePayload, ttlSec);
+    }
+
+    res.json(responsePayload);
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    next(err);
+  }
+});
+
+/**
+ * Public Job Detail: Get single job requirements with public skill criteria
+ */
+router.get('/public/:id', async (req, res, next) => {
+  try {
+    const requirement = await JobRequirement.findOne({
+      _id: req.params.id,
+      status: REQUIREMENT_STATUS.ACTIVE,
+      $or: [
+        { expiresAt: { $exists: false } },
+        { expiresAt: { $gt: new Date() } },
+      ],
+    }).lean();
+
+    if (!requirement) {
+      return res.status(404).json({ success: false, message: 'Job listing not found or is no longer active.' });
+    }
+
+    const skills = await JobRequirementSkill.find({ requirementId: requirement._id }).lean();
+    const publicSkills = skills.map((s) => ({
+      skillName: s.skillName,
+      matchRule: s.matchRule,
+      minYearsExperience: s.minYearsExperience,
+      weight: s.weight,
+    }));
+
+    const isConfidential = Boolean(requirement.isConfidential || requirement.clientDisclosureMode === 'confidential');
+    let companyName = 'Recruitment Agency';
+    if (isConfidential) {
+      const agency = await Agency.findById(requirement.agencyId).select('name').lean();
+      companyName = agency?.name || 'Recruitment Agency';
+    } else {
+      if (requirement.clientDisplayName) {
+        companyName = requirement.clientDisplayName;
+      } else if (requirement.clientId) {
+        const client = await Client.findById(requirement.clientId).select('clientName').lean();
+        companyName = client?.clientName || 'Hiring Organization';
+      }
+    }
+
+    const job = {
+      id: requirement._id,
+      _id: requirement._id,
+      title: requirement.title,
+      companyName,
+      isConfidential,
+      description: requirement.description,
+      location: requirement.location,
+      openToRemote: requirement.openToRemote,
+      employmentType: requirement.employmentType,
+      minExperienceYears: requirement.minExperienceYears,
+      maxExperienceYears: requirement.maxExperienceYears,
+      minSalaryLPA: requirement.minSalaryLPA,
+      maxSalaryLPA: requirement.maxSalaryLPA,
+      noticePeriodDaysMax: requirement.noticePeriodDaysMax,
+      openingsCount: requirement.openingsCount,
+      postedAt: requirement.createdAt,
+      expiresAt: requirement.expiresAt,
+      domain: requirement.domain,
+      postingType: requirement.postingType || 'requirement',
+      externalApplyUrl: requirement.externalApplyUrl,
+      skills: publicSkills,
+    };
+
+    res.json({ success: true, job });
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    next(err);
+  }
+});
+
+/**
+ * Direct Candidate Manual Application:
+ * Validates active candidate, unexpired active job, checks deduplication,
+ * runs deterministic matching calculation, and records JobApplication.
+ */
+async function handleCandidateApply(req: AuthenticatedRequest, res: any, next: any) {
+  try {
+    const jobId = req.params.id;
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Authentication required to apply.' });
+    }
+
+    const candidate = await Candidate.findOne({ userId: req.user.userId });
+    if (!candidate) {
+      return res.status(404).json({ success: false, message: 'Candidate profile not found. Please complete your profile before applying.' });
+    }
+
+    const requirement = await JobRequirement.findById(jobId);
+    if (!requirement || requirement.status !== REQUIREMENT_STATUS.ACTIVE) {
+      return res.status(400).json({ success: false, message: 'This job requirement is closed or no longer accepting applications.' });
+    }
+
+    if (requirement.expiresAt && requirement.expiresAt < new Date()) {
+      return res.status(400).json({ success: false, message: 'This job listing has expired.' });
+    }
+
+    // Duplicate check
+    const existingApplication = await JobApplication.findOne({
+      requirementId: requirement._id,
+      candidateId: candidate._id,
+    });
+
+    if (existingApplication) {
+      return res.status(409).json({
+        success: false,
+        message: 'You have already applied for this opening.',
+        application: existingApplication,
+      });
+    }
+
+    // Deterministic match score evaluation
+    const reqSkills = await JobRequirementSkill.find({ requirementId: requirement._id });
+    const matchEvaluation = await MatchingEngine.evaluateCandidate(requirement, candidate, reqSkills);
+
+    const application = await JobApplication.create({
+      requirementId: requirement._id,
+      candidateId: candidate._id,
+      source: 'candidate_manual',
+      status: 'submitted',
+      matchScore: matchEvaluation.overallScore,
+      matchExplanation: matchEvaluation.matchingExplanation,
+      isEligible: matchEvaluation.mandatoryPassed,
+      notes: req.body?.notes || 'Direct candidate application from job discovery',
+      appliedAt: new Date(),
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Application submitted successfully! Recruiter has received your profile.',
+      application,
+    });
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    next(err);
+  }
+}
+
+router.post('/public/:id/apply', requireAuth, requireRole(ROLES.CANDIDATE), handleCandidateApply);
+router.post('/:id/apply', requireAuth, requireRole(ROLES.CANDIDATE), handleCandidateApply);
+
+// 1a. Upload Job Description Document (PDF, DOC, DOCX) - Strict Validation, Durable Storage & Optional Analysis
+router.post(
+  '/upload-jd',
+  requireAuth,
+  enforceAgencyIsolation,
+  upload.single('jdFile'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      if (!req.file || !req.file.buffer) {
+        return res.status(400).json({ success: false, message: 'Please select a JD document to upload.' });
+      }
+
+      // Binary magic byte validation (PDF, DOC, DOCX only)
+      const validation = validateFileContent(req.file.buffer, req.file.originalname, req.file.mimetype);
+      if (!validation.isValid || !['pdf', 'doc', 'docx'].includes(validation.detectedType || '')) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_FILE_TYPE',
+          message: validation.error || 'Invalid document format. Only PDF, DOC, and DOCX files are supported.',
+        });
+      }
+
+      // Strict text extraction (no silent placeholder text on corrupted/encrypted/scanned files)
+      let rawText = '';
+      let extractionMethod: 'pdf_text' | 'docx_mammoth' | 'doc_ole' | 'ocr' = 'pdf_text';
+      try {
+        const extracted = await ResumeParserService.extractJdTextStrict(
+          req.file.buffer,
+          validation.detectedMime || req.file.mimetype,
+          req.file.originalname
+        );
+        rawText = extracted.text;
+        extractionMethod = extracted.extractionMethod;
+      } catch (err: any) {
+        if (err instanceof JdExtractionError) {
+          return res.status(err.statusCode).json({
+            success: false,
+            code: err.code,
+            message: err.message,
+          });
+        }
+        throw err;
+      }
+
+      if (!rawText || rawText.trim().length < 20) {
+        return res.status(422).json({
+          success: false,
+          code: 'EMPTY_OR_UNREADABLE_DOCUMENT',
+          message: 'Could not extract sufficient text from the uploaded JD document. Please ensure it contains readable text.',
+        });
+      }
+
+      // Store securely in private JD storage (never exposed publicly)
+      const storageService = StorageServiceFactory.getStorageService();
+      const stored = await storageService.uploadFile(
+        req.file.buffer,
+        req.file.originalname,
+        validation.detectedMime || req.file.mimetype,
+        'jds'
+      );
+
+      const jdDocument = {
+        filename: req.file.originalname,
+        mimeType: validation.detectedMime || req.file.mimetype,
+        fileSize: req.file.size,
+        storageType: stored.storageType,
+        storagePath: stored.storagePath,
+        extractionMethod,
+        uploadedAt: new Date(),
+        uploadedById: req.user?.userId,
+      };
+
+      const analyzeNow = req.body?.analyzeNow !== 'false';
+      const inputTitle = (req.body.title || '').trim();
+      const analyzed = analyzeNow
+        ? await JDIntelligenceService.analyzeJobDescription(inputTitle, rawText, {
+            preserveManualTitle: Boolean(inputTitle),
+          })
+        : null;
+
+      res.json({
+        success: true,
+        filename: req.file.originalname,
+        fileSize: req.file.size,
+        extractedText: rawText,
+        jdDocument,
+        analysis: analyzed,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// 1b. Analyze Job Description Text with Designation-Led AI Intelligence
+router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
+  try {
+    const { title, description, preserveManualTitle } = req.body;
+    if (preserveManualTitle && (!title || !String(title).trim())) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_DESIGNATION',
+        message: 'Primary Job Designation is required before running AI analysis.',
+      });
+    }
+    if (!description || description.trim().length === 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_JD_TEXT',
+        message: 'Job description text is required for analysis.',
+      });
+    }
+
+    const analyzed = await JDIntelligenceService.analyzeJobDescription(title || '', description, {
+      preserveManualTitle: Boolean(preserveManualTitle),
+    });
     res.json({ success: true, analysis: analyzed });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    next(err);
+  }
+});
+
+// 1b-download. Securely retrieve uploaded JD document (Agency-isolated, never public)
+router.get('/:id/jd-document', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const requirement = await JobRequirement.findById(req.params.id);
+    if (!requirement) {
+      return res.status(404).json({ success: false, message: 'Requirement not found.' });
+    }
+    if (requirement.agencyId.toString() !== req.user?.agencyId) {
+      return res.status(403).json({ success: false, message: 'Access denied: cross-agency JD retrieval is forbidden.' });
+    }
+    if (!requirement.jdDocument?.storagePath) {
+      return res.status(404).json({ success: false, message: 'No JD document attached to this requirement.' });
+    }
+
+    const storageService = StorageServiceFactory.getStorageService();
+    if (requirement.jdDocument.storageType === 's3') {
+      try {
+        const signedUrl = await storageService.getDownloadUrl(
+          requirement.jdDocument.storagePath,
+          requirement.jdDocument.filename
+        );
+        return res.json({ success: true, downloadUrl: signedUrl, filename: requirement.jdDocument.filename });
+      } catch (primaryErr) {
+        const legacyS3 = StorageServiceFactory.getLegacyS3FallbackService();
+        if (legacyS3) {
+          const fallbackUrl = await legacyS3.getDownloadUrl(
+            requirement.jdDocument.storagePath,
+            requirement.jdDocument.filename
+          );
+          return res.json({ success: true, downloadUrl: fallbackUrl, filename: requirement.jdDocument.filename });
+        }
+        throw primaryErr;
+      }
+    }
+
+    const fileInfo = await storageService.getFileStreamOrPath(requirement.jdDocument.storagePath);
+    if (fileInfo.isLocal && fileInfo.localPath) {
+      return res.download(fileInfo.localPath, requirement.jdDocument.filename);
+    }
+
+    return res.status(404).json({ success: false, message: 'Stored JD file could not be located.' });
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    next(err);
+  }
+});
+
+// 1c. Resolve Alternate Keywords (Synonyms), Designations and Typo Suggestions for Recruiter UI
+router.get('/resolve-synonyms', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
+  try {
+    const skill = ((req.query.skill as string) || '').trim();
+    const title = ((req.query.title as string) || '').trim();
+
+    let taxCacheKey = '';
+    if (UpstashRedisService.isEnabled()) {
+      const ver = await UpstashRedisService.getNamespaceVersion('tax');
+      taxCacheKey = `tax:syn:v${ver}:${UpstashRedisService.hashKeyPart(`${skill.toLowerCase()}|${title.toLowerCase()}`)}`;
+      const cached = await UpstashRedisService.get<any>(taxCacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
+    }
+
+    const canonical = skill ? SkillKnowledgeService.resolveCanonicalSkill(skill) : null;
+    const typoSuggestion = skill && !canonical ? SkillKnowledgeService.suggestTypoCorrection(skill) : null;
+    const skillSynonyms = skill ? SkillKnowledgeService.getSynonyms(skill) : [];
+    const designationSynonyms = title ? SkillKnowledgeService.getDesignationSynonyms(title) : [];
+    const alternatives = skill ? SkillKnowledgeService.getAcceptableAlternatives(skill) : [];
+    const parentTechnology = skill ? SkillKnowledgeService.getParentTechnology(skill) : null;
+
+    const payload = {
+      success: true,
+      skill,
+      canonicalSkill: canonical
+        ? {
+            id: canonical.id,
+            canonicalName: canonical.canonicalName,
+            domain: canonical.domain,
+            jobFamily: canonical.jobFamily,
+            officialName: canonical.officialName,
+            exactSynonyms: canonical.exactSynonyms,
+            spacingVariants: canonical.spacingVariants,
+            abbreviationVariants: canonical.abbreviationVariants,
+            relatedTechnologies: canonical.relatedTechnologies,
+          }
+        : null,
+      typoSuggestion,
+      skillSynonyms,
+      alternatives,
+      parentTechnology,
+      title,
+      designationSynonyms,
+    };
+
+    if (taxCacheKey) {
+      const ttlSec = Math.max(60, Number(process.env.CACHE_TTL_TAXONOMY_SEC) || 3600);
+      await UpstashRedisService.set(taxCacheKey, payload, ttlSec);
+    }
+
+    res.json(payload);
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    next(err);
+  }
+});
+
+// 1d. Universal Batch Skill Normalization & Quoted Phrase Tokenizer
+router.post('/normalize-skills', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
+  try {
+    const { rawText, skills: rawSkillsList } = req.body;
+    let tokens: string[] = [];
+
+    if (rawText && typeof rawText === 'string') {
+      tokens = SkillKnowledgeService.parseRecruiterKeywordInput(rawText);
+    } else if (Array.isArray(rawSkillsList)) {
+      tokens = rawSkillsList.map((s) => String(s).trim()).filter((s) => s.length >= 2);
+    }
+
+    // Decompose any combined tokens if present (e.g. Amazon ECS / EKS, Amazon RDS / Aurora / DynamoDB)
+    const expandedTokens: string[] = [];
+    for (const token of tokens) {
+      const lower = token.toLowerCase();
+      if (/\b(ecs\s*[\/\&]\s*eks|amazon\s+ecs\s*[\/\&]\s*eks)\b/i.test(lower)) {
+        expandedTokens.push('Amazon ECS', 'Amazon EKS');
+      } else if (/\brds\b/i.test(lower) && (/\baurora\b/i.test(lower) || /\bdynamodb\b/i.test(lower))) {
+        expandedTokens.push('Amazon RDS', 'Amazon Aurora', 'Amazon DynamoDB');
+      } else if (/\b(ebs\s*[\/\&]\s*efs|amazon\s+ebs\s*[\/\&]\s*efs)\b/i.test(lower)) {
+        expandedTokens.push('Amazon EBS', 'Amazon EFS');
+      } else if (/\bvpc\b/i.test(lower) && /\bdirect\s*connect\b/i.test(lower)) {
+        expandedTokens.push('Amazon VPC', 'VPN', 'AWS Direct Connect');
+      } else if (/\biam\b/i.test(lower) && /\bkms\b/i.test(lower)) {
+        expandedTokens.push('AWS IAM', 'AWS KMS', 'AWS Secrets Manager');
+      } else if (/\brehost\b/i.test(lower) && /\breplatform\b/i.test(lower)) {
+        expandedTokens.push('Rehost', 'Replatform', 'Refactor');
+      } else if (token.includes(' / ') || token.includes('/')) {
+        const parts = token.split(/\s*\/\s*/).map((p) => p.trim()).filter((p) => p.length >= 2);
+        const resolvedParts = parts.map((part) => SkillKnowledgeService.resolveCanonicalSkill(part));
+        if (resolvedParts.length > 1 && resolvedParts.every((r) => r !== null)) {
+          for (const r of resolvedParts) {
+            if (r) expandedTokens.push(r.canonicalName);
+          }
+        } else {
+          expandedTokens.push(token);
+        }
+      } else {
+        expandedTokens.push(token);
+      }
+    }
+
+    const normalizedResults = expandedTokens.map((token) => {
+      const canonical = SkillKnowledgeService.resolveCanonicalSkill(token);
+      const typo = !canonical ? SkillKnowledgeService.suggestTypoCorrection(token) : null;
+      let alternatives = SkillKnowledgeService.getAcceptableAlternatives(canonical ? canonical.canonicalName : token);
+      const parentTech = SkillKnowledgeService.getParentTechnology(canonical ? canonical.canonicalName : token);
+      const synonyms = SkillKnowledgeService.getSynonyms(canonical ? canonical.canonicalName : token);
+      const classification = SkillKnowledgeService.classifySkillKeyword(token);
+
+      // Safeguard: AWS Cloud Architecture must not have multi-cloud alternatives automatically approved
+      if (token.toLowerCase().includes('aws cloud architecture') || (canonical && canonical.id === 'aws-cloud-architecture')) {
+        alternatives = alternatives.filter((a) => !/\b(azure|microsoft\s*azure|gcp|google\s*cloud)\b/i.test(a));
+      }
+
+      return {
+        originalInput: token,
+        canonicalName: canonical ? canonical.canonicalName : token,
+        isCanonical: Boolean(canonical),
+        domain: canonical?.domain,
+        jobFamily: canonical?.jobFamily,
+        synonyms: canonical ? canonical.exactSynonyms : synonyms,
+        spacingVariants: canonical?.spacingVariants || [],
+        abbreviationVariants: canonical?.abbreviationVariants || [],
+        acceptableAlternatives: alternatives,
+        parentTechnology: parentTech,
+        typoSuggestion: typo,
+        classification,
+      };
+    });
+
+    res.json({
+      success: true,
+      tokens: expandedTokens,
+      normalizedSkills: normalizedResults,
+    });
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    next(err);
+  }
+});
+
+// 1d. Create Free Agency Job Posting (No Slot Consumed, No Profile/Keyword Matching Search)
+router.post('/free-posting', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const agencyId = req.user?.agencyId;
+    const {
+      clientId,
+      clientDisclosureMode,
+      isConfidential,
+      companyName,
+      title,
+      description,
+      location,
+      openToRemote,
+      workMode,
+      minExperienceYears,
+      maxExperienceYears,
+      minSalaryLPA,
+      maxSalaryLPA,
+      noticePeriodDaysMax,
+      employmentType,
+      openingsCount,
+      shiftRequirements,
+      workingDays,
+      languageRequirements,
+      externalApplyUrl,
+    } = req.body;
+
+    const agency = await Agency.findById(agencyId);
+    if (!agency) return res.status(404).json({ success: false, message: 'Agency not found.' });
+
+    if (!title || !String(title).trim() || !description || !String(description).trim()) {
+      return res.status(400).json({ success: false, message: 'Job title and job description are required.' });
+    }
+
+    const cleanUrl = externalApplyUrl ? String(externalApplyUrl).trim() : '';
+    if (cleanUrl && !/^https?:\/\/\S+/i.test(cleanUrl)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Career website link must be a valid http:// or https:// URL.',
+      });
+    }
+
+    let resolvedClientId = null;
+    let resolvedClientDisplayName = (companyName || agency.name || 'Hiring Agency').trim();
+    let resolvedDisclosureMode: 'named' | 'confidential' = isConfidential || clientDisclosureMode === 'confidential' ? 'confidential' : 'named';
+    let resolvedIsConfidential = resolvedDisclosureMode === 'confidential';
+
+    if (!resolvedIsConfidential && clientId) {
+      const client = await Client.findOne({ _id: clientId, agencyId });
+      if (client) {
+        resolvedClientId = client._id;
+        resolvedClientDisplayName = client.clientName;
+      }
+    } else if (resolvedIsConfidential) {
+      resolvedClientDisplayName = agency.name || 'Hiring Agency';
+    }
+
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const minExp = minExperienceYears !== undefined && minExperienceYears !== null && minExperienceYears !== '' ? Number(minExperienceYears) : null;
+    const maxExp = maxExperienceYears !== undefined && maxExperienceYears !== null && maxExperienceYears !== '' ? Number(maxExperienceYears) : null;
+
+    const posting = await JobRequirement.create({
+      agencyId,
+      clientId: resolvedClientId,
+      clientDisclosureMode: resolvedDisclosureMode,
+      isConfidential: resolvedIsConfidential,
+      clientDisplayName: resolvedClientDisplayName,
+      createdById: req.user?.userId,
+      title: String(title).trim(),
+      originalTitle: String(title).trim(),
+      description: String(description).trim(),
+      minExperienceYears: minExp,
+      maxExperienceYears: maxExp,
+      isExperienceUnspecified: minExp === null && maxExp === null,
+      location: (location || '').trim(),
+      openToRemote: Boolean(openToRemote || workMode === 'remote' || workMode === 'hybrid'),
+      workMode: workMode || 'unspecified',
+      minSalaryLPA: minSalaryLPA !== undefined && minSalaryLPA !== null && minSalaryLPA !== '' ? Number(minSalaryLPA) : undefined,
+      maxSalaryLPA: maxSalaryLPA !== undefined && maxSalaryLPA !== null && maxSalaryLPA !== '' ? Number(maxSalaryLPA) : undefined,
+      noticePeriodDaysMax: noticePeriodDaysMax !== undefined && noticePeriodDaysMax !== null && noticePeriodDaysMax !== '' ? Number(noticePeriodDaysMax) : undefined,
+      employmentType: employmentType || 'full_time',
+      openingsCount: openingsCount ? Number(openingsCount) : 1,
+      shiftRequirements: shiftRequirements ? String(shiftRequirements).trim() : undefined,
+      workingDays: workingDays ? String(workingDays).trim() : undefined,
+      languageRequirements: Array.isArray(languageRequirements) ? languageRequirements : [],
+      postingType: 'free_job_posting',
+      externalApplyUrl: cleanUrl || undefined,
+      status: REQUIREMENT_STATUS.ACTIVE,
+      expiresAt,
+    });
+
+    await UpstashRedisService.bumpNamespaceVersion('jobs');
+
+    res.status(201).json({
+      success: true,
+      message: 'Free job posting published! Candidates can now view it and apply.',
+      requirement: posting,
+    });
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
@@ -36,26 +881,95 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
     const agencyId = req.user?.agencyId;
     const {
       clientId,
+      clientDisclosureMode,
+      isConfidential,
+      clientDisplayName,
       title,
+      originalTitle,
+      domain,
+      jobFamily,
+      alternateDesignations,
       description,
       minExperienceYears,
       maxExperienceYears,
+      relevantExperienceYears,
+      isExperienceUnspecified,
+      educationRequirements,
+      certificationRequirements,
+      extractionConfidence,
       location,
       openToRemote,
+      workMode,
+      shiftRequirements,
+      workingDays,
+      languageRequirements,
+      isFresherEligible,
+      designationConfidence,
+      designationDiscrepancy,
+      conflictWarnings,
+      jdDocument,
+      analysisMetadata,
       minSalaryLPA,
       maxSalaryLPA,
       noticePeriodDaysMax,
+      diversityPreference,
+      targetCompanies,
+      targetProjectNames,
       employmentType,
       openingsCount,
       skills,
     } = req.body;
 
-    if (!clientId || !title || !description) {
-      return res.status(400).json({ success: false, message: 'Client, title, and description are required.' });
-    }
-
     const agency = await Agency.findById(agencyId);
     if (!agency) return res.status(404).json({ success: false, message: 'Agency not found.' });
+
+    // Client disclosure & confidentiality resolution
+    const isConfidentialReq = Boolean(
+      isConfidential === true ||
+      clientDisclosureMode === 'confidential' ||
+      clientId === 'confidential' ||
+      clientId === null ||
+      clientId === '' ||
+      !clientId
+    );
+
+    let resolvedClientId = null;
+    let resolvedClientDisplayName = agency.name || 'Hiring Agency';
+    let resolvedDisclosureMode: 'named' | 'confidential' = 'confidential';
+    let resolvedIsConfidential = true;
+
+    if (!isConfidentialReq) {
+      if (!clientId) {
+        return res.status(400).json({ success: false, message: 'Client selection is required for non-confidential requirements.' });
+      }
+      const client = await Client.findOne({ _id: clientId, agencyId });
+      if (!client) {
+        return res.status(400).json({ success: false, message: 'Selected client does not exist or does not belong to your agency.' });
+      }
+      resolvedClientId = client._id;
+      resolvedClientDisplayName = client.clientName;
+      resolvedDisclosureMode = 'named';
+      resolvedIsConfidential = false;
+    } else {
+      resolvedClientDisplayName = (agency.name || 'Hiring Agency').trim();
+    }
+
+    if (!title || !title.trim() || !description || !description.trim()) {
+      return res.status(400).json({ success: false, message: 'Job title and description are required.' });
+    }
+
+    // Enforce recruiter approval gate when AI analysis flagged items for review
+    if (
+      extractionConfidence?.requiresRecruiterReview &&
+      analysisMetadata &&
+      analysisMetadata.recruiterApproved === false
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: 'RECRUITER_APPROVAL_REQUIRED',
+        message: 'Recruiter review and approval is required before activating this requirement.',
+      });
+    }
 
     // Check available slot
     let availableSlot = await RequirementSlot.findOne({ agencyId, status: 'available' });
@@ -81,19 +995,62 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
     const validityDays = pricing.defaultSlotValidityDays || 30;
     const expiresAt = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000);
 
+    const isExpUnspecified = Boolean(
+      isExperienceUnspecified ||
+      (minExperienceYears === null && maxExperienceYears === null) ||
+      (minExperienceYears === undefined && maxExperienceYears === undefined)
+    );
+
     const requirement = await JobRequirement.create({
       agencyId,
-      clientId,
+      clientId: resolvedClientId,
+      clientDisclosureMode: resolvedDisclosureMode,
+      isConfidential: resolvedIsConfidential,
+      clientDisplayName: resolvedClientDisplayName,
       createdById: req.user?.userId,
-      title,
-      description,
-      minExperienceYears: minExperienceYears || 0,
-      maxExperienceYears: maxExperienceYears || 30,
-      location: location || 'Bengaluru',
+      title: title.trim(),
+      originalTitle: (originalTitle || title).trim(),
+      domain,
+      jobFamily,
+      alternateDesignations: Array.isArray(alternateDesignations) ? alternateDesignations : [],
+      description: description.trim(),
+      minExperienceYears: minExperienceYears !== undefined && minExperienceYears !== null ? Number(minExperienceYears) : null,
+      maxExperienceYears: maxExperienceYears !== undefined && maxExperienceYears !== null ? Number(maxExperienceYears) : null,
+      relevantExperienceYears: relevantExperienceYears !== undefined && relevantExperienceYears !== null ? Number(relevantExperienceYears) : null,
+      isExperienceUnspecified: isExpUnspecified,
+      educationRequirements: Array.isArray(educationRequirements) ? educationRequirements : [],
+      certificationRequirements: Array.isArray(certificationRequirements) ? certificationRequirements : [],
+      extractionConfidence,
+      location: (location || '').trim(),
       openToRemote: Boolean(openToRemote),
+      workMode: workMode || 'unspecified',
+      shiftRequirements: shiftRequirements ? String(shiftRequirements).trim() : undefined,
+      workingDays: workingDays ? String(workingDays).trim() : undefined,
+      languageRequirements: Array.isArray(languageRequirements) ? languageRequirements : [],
+      isFresherEligible: Boolean(isFresherEligible),
+      designationConfidence: designationConfidence || undefined,
+      designationDiscrepancy: designationDiscrepancy || undefined,
+      conflictWarnings: Array.isArray(conflictWarnings) ? conflictWarnings : [],
+      jdDocument: jdDocument
+        ? {
+            ...jdDocument,
+            uploadedById: req.user?.userId,
+          }
+        : undefined,
+      analysisMetadata: analysisMetadata
+        ? {
+            ...analysisMetadata,
+            approvedAt: analysisMetadata.recruiterApproved ? new Date() : undefined,
+            approvedById: analysisMetadata.recruiterApproved ? req.user?.userId : undefined,
+          }
+        : undefined,
+      allowTechnicalEvidenceToSatisfyMandatory: Boolean(req.body.allowTechnicalEvidenceToSatisfyMandatory),
       minSalaryLPA,
       maxSalaryLPA,
       noticePeriodDaysMax,
+      diversityPreference: diversityPreference === 'women' ? 'women' : 'open',
+      targetCompanies: Array.isArray(targetCompanies) ? targetCompanies.map((c: string) => String(c).trim()).filter(Boolean) : [],
+      targetProjectNames: Array.isArray(targetProjectNames) ? targetProjectNames.map((p: string) => String(p).trim()).filter(Boolean) : [],
       employmentType: employmentType || 'full_time',
       openingsCount: openingsCount || 1,
       status: REQUIREMENT_STATUS.ACTIVE,
@@ -112,18 +1069,47 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
     agency.availableSlots = Math.max(0, agency.availableSlots - 1);
     await agency.save();
 
-    // Save requirement skills with recruiter-controlled match rules
+    // Save requirement skills with recruiter-controlled match rules and finalized alternate keywords (synonyms)
     if (skills && Array.isArray(skills)) {
       for (const sk of skills) {
+        if (!sk.skillName || !sk.skillName.trim()) continue;
         await JobRequirementSkill.create({
           requirementId: requirement._id,
-          skillName: sk.skillName,
-          normalizedSkillName: sk.skillName.toLowerCase(),
+          skillName: sk.skillName.trim(),
+          normalizedSkillName: sk.skillName.trim().toLowerCase(),
           matchRule: sk.matchRule || MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
           minYearsExperience: sk.minYearsExperience || 0,
           weight: sk.weight || 5,
+          synonyms: Array.isArray(sk.synonyms) ? sk.synonyms.filter(Boolean).map((s: string) => s.trim()) : [],
+          groupType: sk.groupType || (sk.acceptableAlternatives && sk.acceptableAlternatives.length > 0 ? 'or_alternative' : 'single'),
+          groupId: sk.groupId,
+          acceptableAlternatives: Array.isArray(sk.acceptableAlternatives) ? sk.acceptableAlternatives.filter(Boolean) : [],
+          compositeSkills: Array.isArray(sk.compositeSkills) ? sk.compositeSkills.filter(Boolean) : [],
+          parentTechnology: sk.parentTechnology,
+          category: sk.category,
+          skillCategory: sk.skillCategory || 'general',
+          confidence: sk.confidence || 'medium',
+          needsReview: Boolean(sk.needsReview),
+          recruiterModified: Boolean(sk.recruiterModified),
+          allowTechnicalEvidenceToSatisfyMandatory: Boolean(sk.allowTechnicalEvidenceToSatisfyMandatory),
+          rawSnippet: sk.rawSnippet,
+          section: sk.section,
         });
       }
+
+      // Autonomous Knowledge Base Learning: Register recruiter-finalized skills and their alternate keywords
+      SkillKnowledgeService.learnSkills(
+        skills
+          .filter((s) => s.skillName && s.skillName.trim())
+          .map((s) => ({
+            name: s.skillName.trim(),
+            domain: 'tech',
+            aliases: Array.isArray(s.synonyms) ? s.synonyms : [],
+          })),
+        'jd_learning'
+      ).catch((err) => {
+        console.warn('[Skill Learning Error]', err.message);
+      });
     }
 
     // Automatically run initial matching pass
@@ -131,12 +1117,22 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       console.error('[Initial Match Pass Error]', e)
     );
 
+    await UpstashRedisService.bumpNamespaceVersion('jobs');
+
     res.status(201).json({
       success: true,
       message: 'Job requirement created and slot activated successfully.',
       requirement,
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
@@ -151,7 +1147,15 @@ router.get('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRe
       .sort({ createdAt: -1 });
 
     res.json({ success: true, requirements });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
@@ -191,7 +1195,15 @@ router.get('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
       activePackage,
       distribution,
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
@@ -238,7 +1250,13 @@ router.put('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
       }
     }
 
-    if (minExperienceYears !== undefined && Math.abs(minExperienceYears - requirement.minExperienceYears) > 2) {
+    if (
+      minExperienceYears !== undefined &&
+      minExperienceYears !== null &&
+      requirement.minExperienceYears !== null &&
+      requirement.minExperienceYears !== undefined &&
+      Math.abs(minExperienceYears - requirement.minExperienceYears) > 2
+    ) {
       return res.status(400).json({
         success: false,
         message: 'Experience requirement changed drastically (> 2 years difference). A new requirement slot is required for this role level.',
@@ -255,6 +1273,9 @@ router.put('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
     if (minSalaryLPA !== undefined) requirement.minSalaryLPA = minSalaryLPA;
     if (maxSalaryLPA !== undefined) requirement.maxSalaryLPA = maxSalaryLPA;
     if (noticePeriodDaysMax !== undefined) requirement.noticePeriodDaysMax = noticePeriodDaysMax;
+    if (req.body.allowTechnicalEvidenceToSatisfyMandatory !== undefined) {
+      requirement.allowTechnicalEvidenceToSatisfyMandatory = Boolean(req.body.allowTechnicalEvidenceToSatisfyMandatory);
+    }
 
     await requirement.save();
 
@@ -262,13 +1283,28 @@ router.put('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
     if (skills && Array.isArray(skills)) {
       await JobRequirementSkill.deleteMany({ requirementId: requirement._id });
       for (const sk of skills) {
+        if (!sk.skillName || !sk.skillName.trim()) continue;
         await JobRequirementSkill.create({
           requirementId: requirement._id,
-          skillName: sk.skillName,
-          normalizedSkillName: sk.skillName.toLowerCase(),
+          skillName: sk.skillName.trim(),
+          normalizedSkillName: sk.skillName.trim().toLowerCase(),
           matchRule: sk.matchRule || MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
           minYearsExperience: sk.minYearsExperience || 0,
           weight: sk.weight || 5,
+          synonyms: Array.isArray(sk.synonyms) ? sk.synonyms.filter(Boolean).map((s: string) => s.trim()) : [],
+          groupType: sk.groupType || (sk.acceptableAlternatives && sk.acceptableAlternatives.length > 0 ? 'or_alternative' : 'single'),
+          groupId: sk.groupId,
+          acceptableAlternatives: Array.isArray(sk.acceptableAlternatives) ? sk.acceptableAlternatives.filter(Boolean) : [],
+          compositeSkills: Array.isArray(sk.compositeSkills) ? sk.compositeSkills.filter(Boolean) : [],
+          parentTechnology: sk.parentTechnology,
+          category: sk.category,
+          skillCategory: sk.skillCategory || 'general',
+          confidence: sk.confidence || 'medium',
+          needsReview: Boolean(sk.needsReview),
+          recruiterModified: Boolean(sk.recruiterModified),
+          allowTechnicalEvidenceToSatisfyMandatory: Boolean(sk.allowTechnicalEvidenceToSatisfyMandatory),
+          rawSnippet: sk.rawSnippet,
+          section: sk.section,
         });
       }
     }
@@ -278,18 +1314,28 @@ router.put('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
       console.error('[Requirement Update Re-match Error]', e)
     );
 
+    await UpstashRedisService.bumpNamespaceVersion('jobs');
+
     res.json({
       success: true,
       message: 'Requirement updated successfully.',
       requirement,
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
 
 // 5. Trigger Project-to-Requirement Intelligence Matching
-router.post('/:id/match', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+router.post('/:id/match', requireAuth, enforceAgencyIsolation, matchScoringLimiter, async (req: AuthenticatedRequest, res, next) => {
   try {
     const reqId = req.params.id as string;
     const requirement = await JobRequirement.findOne({
@@ -298,6 +1344,12 @@ router.post('/:id/match', requireAuth, enforceAgencyIsolation, async (req: Authe
     });
     if (!requirement) {
       return res.status(404).json({ success: false, message: 'Requirement not found or access denied.' });
+    }
+    if (requirement.postingType === 'free_job_posting') {
+      return res.status(400).json({
+        success: false,
+        message: 'Free job postings do not run AI profile or keyword matching search.',
+      });
     }
 
     const result = await MatchingEngine.runMatchingForRequirement(reqId);
@@ -306,13 +1358,21 @@ router.post('/:id/match', requireAuth, enforceAgencyIsolation, async (req: Authe
       message: 'Candidate matching intelligence pass completed.',
       ...result,
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
 
-// 6. Get Matched Candidates (With tier filters & privacy masking)
-router.get('/:id/matches', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+// 6. Get Matched Candidates (Paginated, privacy-masked, opaque matchId before reveal)
+router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter, async (req: AuthenticatedRequest, res, next) => {
   try {
     const reqId = req.params.id as string;
     const requirement = await JobRequirement.findOne({
@@ -322,57 +1382,105 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, async (req: Auth
     if (!requirement) {
       return res.status(404).json({ success: false, message: 'Requirement not found or access denied.' });
     }
+    if (requirement.postingType === 'free_job_posting') {
+      return res.status(400).json({
+        success: false,
+        message: 'Free job postings do not run AI profile or keyword matching search.',
+      });
+    }
 
     const { tier } = req.query;
-    const query: any = { requirementId: reqId };
+    const pageNum = Math.max(1, parseInt((req.query.page as string) || '1', 10) || 1);
+    const limitNum = Math.min(25, Math.max(1, parseInt((req.query.limit as string) || '20', 10) || 20));
+    const maxUnrevealedCap = Math.max(25, Number(process.env.MAX_UNREVEALED_MATCHES) || 100);
+    const skip = (pageNum - 1) * limitNum;
 
+    const query: any = { requirementId: reqId };
     if (tier && ['80_plus', '70_to_79', '50_to_69', 'below_50'].includes(tier as string)) {
       query.scoreCategory = tier;
     }
 
-    const matches = await CandidateMatch.find(query)
-      .populate('candidateId')
-      .sort({ overallScore: -1 });
+    const totalRaw = await CandidateMatch.countDocuments(query);
+    const effectiveTotal = Math.min(totalRaw, maxUnrevealedCap);
+    const remainingCap = Math.max(0, effectiveTotal - skip);
+    const cappedLimit = Math.min(limitNum, remainingCap);
+
+    const matches = cappedLimit > 0
+      ? await CandidateMatch.find(query)
+          .populate('candidateId')
+          .sort({ overallScore: -1 })
+          .skip(skip)
+          .limit(cappedLimit)
+      : [];
 
     // Fetch applications for this requirement to unlock profiles submitted via Job Assist
     const appliedApps = await JobApplication.find({ requirementId: reqId }).select('candidateId source').lean();
     const appliedCandidateMap = new Map(appliedApps.map((a) => [a.candidateId.toString(), a.source]));
 
-    // Format profiles: Mask private contact details UNLESS revealed or candidate applied!
-    const formatted = matches.map((m) => {
+    // Format profiles: Omit raw candidateId, granular scores & PII until revealed or applied!
+    const formatted = matches.map((m, idx) => {
       const cand: any = m.candidateId;
       const appliedSource = cand ? appliedCandidateMap.get(cand._id.toString()) : undefined;
-      const isRevealed = m.isRevealed || Boolean(appliedSource);
+      const isRevealed = Boolean(m.isRevealed || appliedSource);
+
+      if (!isRevealed) {
+        const displayCode = String(m._id || idx).slice(-4).toUpperCase();
+        return {
+          matchId: m._id,
+          candidateName: `Candidate #${displayCode}`,
+          experienceBand: formatExperienceBand(cand?.totalExperienceYears),
+          scoreCategory: m.scoreCategory,
+          scoreBandLabel: formatScoreBandLabel(m.scoreCategory),
+          matchedSkillCount: Array.isArray(m.skillMatches) ? m.skillMatches.filter((s: any) => s.matched).length : 0,
+          isRevealed: false,
+          appliedViaJobAssist: false,
+        };
+      }
 
       return {
         matchId: m._id,
         candidateId: cand?._id,
-        // Anonymous masking if not revealed
-        candidateName: isRevealed ? cand?.fullName : `Candidate #${cand?._id.toString().slice(-4).toUpperCase()}`,
-        email: isRevealed ? cand?.email : '***@***.com (Reveal to view)',
-        phone: isRevealed ? cand?.phone : '********** (Reveal to view)',
-        resumeUrl: isRevealed ? cand?.originalResumeUrl : undefined,
+        candidateName: cand?.fullName,
+        email: cand?.email,
+        phone: cand?.phone,
+        resumeUrl: cand?.originalResumeUrl,
         currentTitle: cand?.currentTitle,
         totalExperienceYears: cand?.totalExperienceYears,
         currentCity: cand?.currentCity,
         overallScore: m.overallScore,
         mandatoryPassed: m.mandatoryPassed,
         scoreCategory: m.scoreCategory,
+        scoreBandLabel: formatScoreBandLabel(m.scoreCategory),
         skillMatches: m.skillMatches,
         matchingExplanation: m.matchingExplanation,
-        isRevealed,
+        isRevealed: true,
         revealedAt: m.revealedAt,
         appliedViaJobAssist: appliedSource === 'job_assist_auto',
       };
     });
 
-    res.json({ success: true, matches: formatted });
-  } catch (err) {
+    res.json({
+      success: true,
+      total: effectiveTotal,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(effectiveTotal / limitNum) || 1,
+      matches: formatted,
+    });
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
 
-// 7. Purchase Profile Package (₹999 / ₹1260)
+// 7. Purchase Profile Package (Requires verified Razorpay payment or atomic wallet debit)
 router.post('/:id/purchase-package', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
     const reqId = req.params.id as string;
@@ -383,13 +1491,27 @@ router.post('/:id/purchase-package', requireAuth, enforceAgencyIsolation, async 
     if (!requirement) {
       return res.status(404).json({ success: false, message: 'Requirement not found or access denied.' });
     }
+    if (requirement.postingType === 'free_job_posting') {
+      return res.status(400).json({
+        success: false,
+        message: 'Free job postings do not run AI profile or keyword matching search.',
+      });
+    }
 
-    const { packageType = 'pkg_30' } = req.body;
+    const { packageType = 'pkg_30', paymentMethod } = req.body;
+    if (paymentMethod !== 'wallet') {
+      return res.status(402).json({
+        success: false,
+        message: 'Payment verification is required. Use /api/payments/create-order or specify paymentMethod: "wallet" with sufficient balance.',
+      });
+    }
+
     const result = await BillingService.purchaseProfilePackage(
       req.user!.agencyId!,
       reqId,
       packageType,
-      req.user!.userId
+      req.user!.userId,
+      { paymentMethod: 'wallet' }
     );
 
     // Link active package to requirement
@@ -399,15 +1521,18 @@ router.post('/:id/purchase-package', requireAuth, enforceAgencyIsolation, async 
 
     res.json({
       success: true,
-      message: `Profile package (${packageType === 'pkg_30' ? '30 profiles' : '50 profiles'}) purchased successfully.`,
+      message: `Profile package (${packageType === 'pkg_30' ? '30 profiles' : '50 profiles'}) purchased via agency wallet.`,
       ...result,
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.message?.includes('Insufficient wallet balance')) {
+      return res.status(402).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
 
-// 8. Reveal Profiles (Deducts from package allowance, prevents duplicate billing)
+// 8. Reveal Profiles (Accepts opaque matchIds or candidateIds; deducts atomically)
 router.post('/:id/reveal-profiles', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
     const reqId = req.params.id as string;
@@ -418,16 +1543,24 @@ router.post('/:id/reveal-profiles', requireAuth, enforceAgencyIsolation, async (
     if (!requirement) {
       return res.status(404).json({ success: false, message: 'Requirement not found or access denied.' });
     }
+    if (requirement.postingType === 'free_job_posting') {
+      return res.status(400).json({
+        success: false,
+        message: 'Free job postings do not run AI profile or keyword matching search.',
+      });
+    }
 
-    const { candidateIds } = req.body;
-    if (!candidateIds || !Array.isArray(candidateIds) || candidateIds.length === 0) {
-      return res.status(400).json({ success: false, message: 'Please provide at least one candidate ID to reveal.' });
+    const targetIds = Array.isArray(req.body.matchIds) && req.body.matchIds.length > 0
+      ? req.body.matchIds
+      : req.body.candidateIds;
+    if (!targetIds || !Array.isArray(targetIds) || targetIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'Please provide at least one matchId or candidateId to reveal.' });
     }
 
     const result = await BillingService.revealCandidateProfiles(
       req.user!.agencyId!,
       reqId,
-      candidateIds,
+      targetIds,
       req.user!.userId
     );
 
@@ -436,7 +1569,15 @@ router.post('/:id/reveal-profiles', requireAuth, enforceAgencyIsolation, async (
       message: `Revealed ${result.newlyRevealedCount} candidate profile(s). Remaining package allowance: ${result.remainingPackageAllowance}.`,
       ...result,
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
@@ -452,16 +1593,144 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
     if (!requirement) {
       return res.status(404).json({ success: false, message: 'Requirement not found or access denied.' });
     }
+    if (requirement.postingType === 'free_job_posting') {
+      return res.status(400).json({
+        success: false,
+        message: 'Free job postings do not run AI profile or keyword matching search.',
+      });
+    }
 
     const applications = await JobApplication.find({ requirementId: reqId })
       .populate('candidateId')
       .sort({ appliedAt: -1 });
 
     res.json({ success: true, applications });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });
+
+// 9b. Update Application Status & History (Recruiter Workflow)
+router.patch(
+  '/:id/applications/:appId/status',
+  requireAuth,
+  enforceAgencyIsolation,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const { id: reqId, appId } = req.params;
+      const { status, notes } = req.body;
+
+      const VALID_RECRUITER_STATUSES = ['under_review', 'shortlisted', 'interview', 'hired', 'rejected'];
+
+      if (!status || !VALID_RECRUITER_STATUSES.includes(status)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid application status '${status}'. Allowed statuses are: ${VALID_RECRUITER_STATUSES.join(', ')}.`,
+        });
+      }
+
+      // 1. Enforce agency tenant ownership of the requirement
+      const requirement = await JobRequirement.findOne({
+        _id: reqId,
+        agencyId: req.user?.agencyId,
+      });
+
+      if (!requirement) {
+        return res.status(404).json({
+          success: false,
+          message: 'Job requirement not found or access denied for this agency.',
+        });
+      }
+
+      // 2. Verify application belongs to this specific requirement
+      const application = await JobApplication.findOne({
+        _id: appId,
+        requirementId: reqId,
+      });
+
+      if (!application) {
+        return res.status(404).json({
+          success: false,
+          message: 'Application not found under this requirement.',
+        });
+      }
+
+      const previousStatus = application.status;
+
+      // 3. Prevent duplicate same-status updates
+      if (previousStatus === status) {
+        return res.status(400).json({
+          success: false,
+          message: `Application is already in '${status}' status.`,
+        });
+      }
+
+      // 4. Validate authorized status transitions
+      // Hired is a terminal state (cannot transition away from hired without super_admin)
+      if (previousStatus === 'hired' && req.user?.role !== 'super_admin') {
+        return res.status(400).json({
+          success: false,
+          message: 'Application has already reached terminal status "hired" and cannot be modified.',
+        });
+      }
+
+      // 5. Append status history entry with timestamp, actor ID and actor role
+      if (!application.statusHistory) {
+        application.statusHistory = [];
+      }
+
+      const historyEntry = {
+        status: status as any,
+        changedBy: req.user?.userId as any,
+        changedByRole: req.user?.role || 'agency_recruiter',
+        changedAt: new Date(),
+        notes: notes ? String(notes).trim() : undefined,
+      };
+
+      application.statusHistory.push(historyEntry);
+      application.status = status as any;
+      if (notes) {
+        application.notes = String(notes).trim();
+      }
+
+      await application.save();
+
+      // 6. Log audit event
+      await AuditLog.create({
+        userId: req.user?.userId,
+        userRole: req.user?.role,
+        agencyId: req.user?.agencyId,
+        action: 'APPLICATION_STATUS_UPDATED',
+        entityType: 'JobApplication',
+        entityId: application._id.toString(),
+        details: {
+          requirementId: reqId,
+          candidateId: application.candidateId.toString(),
+          previousStatus,
+          newStatus: status,
+          notes: notes || null,
+          timestamp: new Date(),
+        },
+      });
+
+      res.json({
+        success: true,
+        message: `Application status successfully updated to '${status}'.`,
+        application,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // 10. Close Requirement (Frees slot for reuse if completed/closed)
 router.post('/:id/close', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
@@ -478,6 +1747,7 @@ router.post('/:id/close', requireAuth, enforceAgencyIsolation, async (req: Authe
     requirement.status = REQUIREMENT_STATUS.CLOSED;
     requirement.closureReason = reason;
     await requirement.save();
+    await UpstashRedisService.bumpNamespaceVersion('jobs');
 
     // Release the requirement slot back to available state for genuine reuse
     if (requirement.slotId) {
@@ -499,7 +1769,15 @@ router.post('/:id/close', requireAuth, enforceAgencyIsolation, async (req: Authe
       message: 'Job requirement closed and requirement slot freed for reuse.',
       requirement,
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message?.includes('matchIds are invalid') ||
+      err?.message?.includes('Please provide at least one valid') ||
+      err?.message?.includes('quota exhausted') ||
+      err?.message?.includes('No active profile package')
+    ) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     next(err);
   }
 });

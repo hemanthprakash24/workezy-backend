@@ -141,6 +141,7 @@ export class OllamaProvider implements IAIProvider {
           options: {
             temperature: options?.temperature ?? 0.1,
             num_predict: options?.maxTokens ?? (options?.jsonMode ? 600 : 1024),
+            num_ctx: 2048,
           },
         };
 

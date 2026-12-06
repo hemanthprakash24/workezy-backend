@@ -33,6 +33,7 @@ export interface ICandidate extends Document {
   fullName: string;
   email: string;
   phone: string;
+  gender?: 'female' | 'male' | 'other' | 'prefer_not_to_say';
   currentTitle?: string;
   totalExperienceYears: number;
   currentCity?: string;
@@ -48,6 +49,8 @@ export interface ICandidate extends Document {
   internalStoragePath?: string;
   originalFileName?: string;
   mimeType?: string;
+  storageType?: 'local' | 's3';
+  fileSizeBytes?: number;
   resumeTextRaw?: string;
   extractedProfileAt?: Date;
   isProfileConfirmed: boolean;
@@ -88,6 +91,11 @@ const CandidateSchema = new Schema<ICandidate>(
       type: String,
       trim: true,
     },
+    gender: {
+      type: String,
+      enum: ['female', 'male', 'other', 'prefer_not_to_say'],
+      default: 'prefer_not_to_say',
+    },
     currentTitle: {
       type: String,
       trim: true,
@@ -123,6 +131,14 @@ const CandidateSchema = new Schema<ICandidate>(
     },
     mimeType: {
       type: String,
+    },
+    storageType: {
+      type: String,
+      enum: ['local', 's3'],
+      default: 'local',
+    },
+    fileSizeBytes: {
+      type: Number,
     },
     resumeTextRaw: {
       type: String,

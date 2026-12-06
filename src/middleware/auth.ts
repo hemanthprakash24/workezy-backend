@@ -1,13 +1,67 @@
 import { Request, Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
+import { ROLES } from '../config/constants.js';
 import { verifyToken, TokenPayload } from '../utils/jwt.js';
+import { User } from '../models/User.js';
 import { CandidateMatch } from '../models/CandidateMatch.js';
 import { JobApplication } from '../models/JobApplication.js';
+import { JobRequirement } from '../models/JobRequirement.js';
+import { UpstashRedisService } from '../services/upstashRedisService.js';
+import { getTargetEnvironment } from '../config/secrets.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: TokenPayload;
 }
 
-export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+const revokedJtiMemory = new Map<string, number>();
+
+export async function revokeSingleToken(jti?: string, expSeconds?: number, userId?: string): Promise<void> {
+  if (!jti) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ttlSeconds = expSeconds ? Math.max(1, expSeconds - nowSec) : 7 * 24 * 60 * 60;
+  const env = getTargetEnvironment();
+
+  const storedInRedis = await UpstashRedisService.set(`jwt:revoked:${jti}`, 1, ttlSeconds);
+  if (env === 'production') {
+    if (!storedInRedis) {
+      // Fallback to shared MongoDB tokenVersion increment across all instances; never rely on process-local memory in prod
+      const newVersion = userId ? await revokeUserTokens(userId) : null;
+      if (newVersion === null) {
+        const err: any = new Error('Distributed session revocation unavailable.');
+        err.statusCode = 503;
+        throw err;
+      }
+    }
+    return;
+  }
+
+  revokedJtiMemory.set(jti, Date.now() + ttlSeconds * 1000);
+}
+
+export async function isTokenRevoked(jti?: string): Promise<boolean> {
+  if (!jti) return false;
+  const memExpiry = revokedJtiMemory.get(jti);
+  if (memExpiry) {
+    if (Date.now() < memExpiry) {
+      return true;
+    }
+    revokedJtiMemory.delete(jti);
+  }
+  const redisFlag = await UpstashRedisService.get<number>(`jwt:revoked:${jti}`);
+  return redisFlag === 1;
+}
+
+export async function revokeUserTokens(userId: string): Promise<number | null> {
+  if (!mongoose.Types.ObjectId.isValid(userId)) return null;
+  const updated = await User.findByIdAndUpdate(
+    userId,
+    { $inc: { tokenVersion: 1 } },
+    { new: true }
+  ).select('tokenVersion');
+  return updated ? updated.tokenVersion : null;
+}
+
+export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -16,6 +70,47 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
 
     const token = authHeader.split(' ')[1];
     const payload = verifyToken(token);
+
+    if (payload.jti) {
+      if (getTargetEnvironment() === 'production') {
+        const revStatus = await UpstashRedisService.checkRevokedKeyStrict(`jwt:revoked:${payload.jti}`);
+        if (revStatus === 'revoked') {
+          return res.status(401).json({ success: false, message: 'Session has been revoked. Please sign in again.' });
+        }
+        if (revStatus === 'unavailable') {
+          return res.status(503).json({
+            success: false,
+            message: 'Distributed session revocation service is temporarily unavailable.',
+          });
+        }
+      } else if (await isTokenRevoked(payload.jti)) {
+        return res.status(401).json({ success: false, message: 'Session has been revoked. Please sign in again.' });
+      }
+    }
+
+    if (mongoose.Types.ObjectId.isValid(payload.userId)) {
+      if (mongoose.connection.readyState === 1) {
+        const user = await User.findById(payload.userId)
+          .select('status role tokenVersion')
+          .lean();
+
+        if (user) {
+          if (user.status === 'suspended') {
+            return res.status(401).json({ success: false, message: 'Account is suspended. Please sign in again.' });
+          }
+          const currentVersion = typeof user.tokenVersion === 'number' ? user.tokenVersion : 0;
+          if (typeof payload.tokenVersion === 'number' && currentVersion !== payload.tokenVersion) {
+            return res.status(401).json({ success: false, message: 'Session invalidated. Please sign in again.' });
+          }
+          if (user.role && payload.role && user.role !== payload.role) {
+            return res.status(401).json({ success: false, message: 'Account role changed. Please sign in again.' });
+          }
+        }
+      } else if (process.env.NODE_ENV === 'production') {
+        return res.status(503).json({ success: false, message: 'Authentication service temporarily unavailable.' });
+      }
+    }
+
     req.user = payload;
     next();
   } catch (error: any) {
@@ -50,8 +145,12 @@ export function enforceAgencyIsolation(req: AuthenticatedRequest, res: Response,
   }
 
   // Super admin has global platform oversight
-  if (req.user.role === 'super_admin') {
+  if (req.user.role === ROLES.SUPER_ADMIN) {
     return next();
+  }
+
+  if (req.user.role !== ROLES.AGENCY_ADMIN && req.user.role !== ROLES.RECRUITER) {
+    return res.status(403).json({ success: false, message: 'Forbidden: Agency role required.' });
   }
 
   if (!req.user.agencyId) {
@@ -73,7 +172,10 @@ export async function canRevealCandidateDetails(
   candidateId: string,
   requirementId?: string
 ): Promise<boolean> {
-  if (!requirementId) return false;
+  if (!requirementId || !agencyId || !mongoose.Types.ObjectId.isValid(requirementId)) return false;
+
+  const ownsRequirement = await JobRequirement.exists({ _id: requirementId, agencyId });
+  if (!ownsRequirement) return false;
 
   const [hasReveal, hasApplication] = await Promise.all([
     CandidateMatch.findOne({

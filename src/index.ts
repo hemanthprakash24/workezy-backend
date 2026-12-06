@@ -4,8 +4,11 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import path from 'path';
+import mongoose from 'mongoose';
 import { connectDB, sanitizeMongoError } from './config/db.js';
+import { validateEnvironmentConfig, isStrictEnvironment, printSafeEnvironmentDiagnostics } from './config/secrets.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { sanitizeNoSqlInput } from './middleware/sanitizeInput.js';
 import authRoutes from './routes/auth.routes.js';
 import candidateRoutes from './routes/candidate.routes.js';
 import agencyRoutes from './routes/agency.routes.js';
@@ -15,8 +18,35 @@ import paymentRoutes from './routes/payment.routes.js';
 import { seedInitialData } from './utils/seed.js';
 import { BackgroundProcessingEngine } from './services/queueService.js';
 import { SkillKnowledgeService } from './services/skillKnowledgeService.js';
+import { UpstashRedisService, UpstashRateLimitStore } from './services/upstashRedisService.js';
 
+const hadUpstashEnvBeforeDotenv = Boolean(process.env.UPSTASH_REDIS_REST_URL || process.env.UPSTASH_REDIS_REST_TOKEN);
+const hadB2EnvBeforeDotenv = Boolean(process.env.B2_KEY_ID || process.env.B2_APPLICATION_KEY);
+const hadMongoEnvBeforeDotenv = Boolean(process.env.MONGODB_URI || process.env.MONGODB_DB_NAME);
+const hadRazorpayEnvBeforeDotenv = Boolean(process.env.RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_SECRET);
 dotenv.config();
+if (process.env.NODE_ENV === 'test' && process.env.RUN_LIVE_UPSTASH_TESTS !== 'true' && !hadUpstashEnvBeforeDotenv) {
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
+}
+if (process.env.NODE_ENV === 'test' && process.env.RUN_LIVE_B2_TESTS !== 'true' && !hadB2EnvBeforeDotenv) {
+  delete process.env.STORAGE_PROVIDER;
+  delete process.env.B2_BUCKET_NAME;
+  delete process.env.B2_BUCKET_ID;
+  delete process.env.B2_ENDPOINT;
+  delete process.env.B2_REGION;
+  delete process.env.B2_KEY_ID;
+  delete process.env.B2_APPLICATION_KEY;
+}
+if (process.env.NODE_ENV === 'test' && !hadMongoEnvBeforeDotenv) {
+  delete process.env.MONGODB_URI;
+  delete process.env.MONGODB_DB_NAME;
+}
+if (process.env.NODE_ENV === 'test' && process.env.RUN_LIVE_RAZORPAY_TESTS !== 'true' && !hadRazorpayEnvBeforeDotenv) {
+  delete process.env.RAZORPAY_KEY_ID;
+  delete process.env.RAZORPAY_KEY_SECRET;
+  delete process.env.RAZORPAY_WEBHOOK_SECRET;
+}
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -27,22 +57,49 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
 }));
 
-// 2. CORS Handling
-const allowedOrigins = process.env.FRONTEND_URL
-  ? Array.from(new Set([process.env.FRONTEND_URL, 'http://localhost:5173', 'http://localhost:5174']))
-  : '*';
+// 2. CORS Handling (Explicit Allowlist - never wildcard with credentials)
+export function isOriginAllowed(origin?: string): boolean {
+  // Non-browser server-to-server requests (e.g., Razorpay webhooks, curl, healthchecks) omit Origin header
+  if (!origin) return true;
+
+  const configured = [
+    process.env.FRONTEND_URL,
+    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : []),
+  ]
+    .map((o) => o?.trim())
+    .filter((o): o is string => Boolean(o));
+
+  const devOrigins = process.env.NODE_ENV === 'production'
+    ? []
+    : ['http://localhost:5173', 'http://localhost:5174', 'http://127.0.0.1:5173'];
+
+  const allowlist = new Set([...configured, ...devOrigins]);
+  if (allowlist.has(origin)) return true;
+
+  if (process.env.ALLOW_VERCEL_PREVIEWS === 'true' && /^https:\/\/[a-z0-9-]+(-[a-z0-9-]+)*\.vercel\.app$/i.test(origin)) {
+    return true;
+  }
+
+  return false;
+}
 
 app.use(cors({
-  origin: allowedOrigins,
+  origin: (origin, callback) => {
+    if (isOriginAllowed(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`Origin '${origin}' is not allowed by CORS policy.`));
+  },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
 }));
 
-// 3. Rate Limiting Protection (Anti-Brute Force & Anti-DDoS)
+// 3. Rate Limiting Protection (Distributed via Upstash Redis REST with Safe In-Memory Fallback)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 40, // 40 attempts per 15 min per IP
+  store: new UpstashRateLimitStore('rl:auth') as any,
   message: { success: false, message: 'Too many authentication attempts. Please try again after 15 minutes.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -52,6 +109,7 @@ const authLimiter = rateLimit({
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 600,
+  store: new UpstashRateLimitStore('rl:api') as any,
   message: { success: false, message: 'API rate limit exceeded. Please slow down.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -61,8 +119,14 @@ const apiLimiter = rateLimit({
 app.use('/api/', apiLimiter);
 app.use('/api/auth/', authLimiter);
 
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({
+  limit: '15mb',
+  verify: (req: any, _res, buf) => {
+    req.rawBody = buf;
+  },
+}));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+app.use(sanitizeNoSqlInput);
 
 // Protected uploads: direct unauthenticated access is forbidden for privacy & security
 app.use('/uploads', (req, res) => {
@@ -72,12 +136,21 @@ app.use('/uploads', (req, res) => {
   });
 });
 
-// Health check endpoint
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'healthy',
+// Health check endpoint (uses 30s cached Redis health check to protect Free Plan commands)
+app.get('/api/health', async (req, res) => {
+  const redisHealth = await UpstashRedisService.checkHealth(false);
+  const dbConnected = mongoose.connection.readyState === 1;
+  const redisOk = !redisHealth.configured || redisHealth.healthy;
+  const isRealRuntime = process.env.VITEST !== 'true' && process.env.NODE_ENV !== 'test';
+  const isHealthy = isRealRuntime ? dbConnected && redisOk : redisOk;
+  const statusCode = isStrictEnvironment() && isRealRuntime && !isHealthy ? 503 : 200;
+
+  res.status(statusCode).json({
+    status: isHealthy ? 'healthy' : 'degraded',
     platform: 'Workessy Recruitment Intelligence & Automation',
     version: '1.0.0',
+    database: dbConnected ? 'connected' : 'disconnected',
+    redis: redisHealth.configured ? (redisHealth.healthy ? 'connected' : 'degraded') : 'disabled',
     timestamp: new Date().toISOString(),
   });
 });
@@ -87,6 +160,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/candidates', candidateRoutes);
 app.use('/api/agency', agencyRoutes);
 app.use('/api/requirements', requirementsRoutes);
+app.use('/api/jobs', requirementsRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/payments', paymentRoutes);
 
@@ -97,7 +171,17 @@ app.use(errorHandler);
 async function startServer() {
   const PORT = Number(process.env.PORT) || 5000;
   const HOST = '0.0.0.0';
-  const isProduction = process.env.NODE_ENV === 'production';
+  const isProduction = isStrictEnvironment();
+
+  if (isProduction) {
+    try {
+      validateEnvironmentConfig();
+      printSafeEnvironmentDiagnostics();
+    } catch (configErr: any) {
+      console.error(`[Workessy Server] ${configErr.message}`);
+      process.exit(1);
+    }
+  }
 
   console.log(`[Workessy Server] Initializing platform server (NODE_ENV: ${process.env.NODE_ENV || 'development'}, PORT: ${PORT}, HOST: ${HOST})...`);
 
@@ -128,10 +212,22 @@ async function startServer() {
     console.warn('[Workessy Server] Non-production environment: Server starting in standalone mode for local UI verification.');
   }
 
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`[Workessy Server] Server running on http://${HOST}:${PORT}`);
     console.log(`[Workessy Server] Health endpoint: http://${HOST}:${PORT}/api/health`);
   });
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`[Workessy Server] Received ${signal}. Shutting down gracefully...`);
+    BackgroundProcessingEngine.stop();
+    UpstashRedisService.shutdown();
+    server.close(() => {
+      mongoose.connection.close(false).finally(() => process.exit(0));
+    });
+  };
+
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 // Only start when not imported as a test module

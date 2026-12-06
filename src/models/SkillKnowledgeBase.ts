@@ -1,13 +1,42 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+export type UniversalDomain =
+  | 'it_software'
+  | 'cloud_devops'
+  | 'data_ai'
+  | 'cybersecurity'
+  | 'hr_recruitment'
+  | 'sales_marketing'
+  | 'finance_accounting'
+  | 'healthcare_lifesciences'
+  | 'engineering_manufacturing'
+  | 'operations_supplychain'
+  | 'general_professional'
+  | 'tech'
+  | 'recruitment'
+  | 'management'
+  | 'general';
+
 export interface ISkillKnowledgeBase extends Document {
   _id: mongoose.Types.ObjectId;
   canonicalName: string;
   normalizedName: string;
+  compactKey: string;
+  officialName?: string;
+  domain: string;
+  jobFamily?: string;
   aliases: string[];
-  domain: 'tech' | 'recruitment' | 'data_ai' | 'cloud_devops' | 'management' | 'general';
+  exactSynonyms?: string[];
+  spacingVariants?: string[];
+  abbreviationVariants?: string[];
+  commonSpellingVariants?: string[];
+  relatedTechnologies?: string[];
+  parentTechnology?: string;
+  isParentPlatform?: boolean;
+  isVerified: boolean;
+  confidence: number;
   frequency: number;
-  source: 'seed' | 'resume_learning' | 'jd_learning' | 'ai_discovery';
+  source: 'seed' | 'resume_learning' | 'jd_learning' | 'ai_discovery' | 'recruiter_verified';
   firstSeenAt: Date;
   lastSeenAt: Date;
   createdAt: Date;
@@ -29,6 +58,26 @@ const SkillKnowledgeBaseSchema = new Schema<ISkillKnowledgeBase>(
       unique: true,
       index: true,
     },
+    compactKey: {
+      type: String,
+      required: true,
+      trim: true,
+      lowercase: true,
+      index: true,
+    },
+    officialName: {
+      type: String,
+      trim: true,
+    },
+    domain: {
+      type: String,
+      default: 'it_software',
+      index: true,
+    },
+    jobFamily: {
+      type: String,
+      trim: true,
+    },
     aliases: [
       {
         type: String,
@@ -36,11 +85,53 @@ const SkillKnowledgeBaseSchema = new Schema<ISkillKnowledgeBase>(
         lowercase: true,
       },
     ],
-    domain: {
+    exactSynonyms: [
+      {
+        type: String,
+        trim: true,
+      },
+    ],
+    spacingVariants: [
+      {
+        type: String,
+        trim: true,
+      },
+    ],
+    abbreviationVariants: [
+      {
+        type: String,
+        trim: true,
+      },
+    ],
+    commonSpellingVariants: [
+      {
+        type: String,
+        trim: true,
+      },
+    ],
+    relatedTechnologies: [
+      {
+        type: String,
+        trim: true,
+      },
+    ],
+    parentTechnology: {
       type: String,
-      enum: ['tech', 'recruitment', 'data_ai', 'cloud_devops', 'management', 'general'],
-      default: 'tech',
-      index: true,
+      trim: true,
+    },
+    isParentPlatform: {
+      type: Boolean,
+      default: false,
+    },
+    isVerified: {
+      type: Boolean,
+      default: true,
+    },
+    confidence: {
+      type: Number,
+      default: 1.0,
+      min: 0.0,
+      max: 1.0,
     },
     frequency: {
       type: Number,
@@ -49,7 +140,7 @@ const SkillKnowledgeBaseSchema = new Schema<ISkillKnowledgeBase>(
     },
     source: {
       type: String,
-      enum: ['seed', 'resume_learning', 'jd_learning', 'ai_discovery'],
+      enum: ['seed', 'resume_learning', 'jd_learning', 'ai_discovery', 'recruiter_verified'],
       default: 'resume_learning',
     },
     firstSeenAt: {

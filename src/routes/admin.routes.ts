@@ -14,6 +14,8 @@ import { JobAssistService } from '../services/jobAssistService.js';
 import { BillingService } from '../services/billingService.js';
 import { AIFactory } from '../services/ai/aiFactory.js';
 import { ROLES } from '../config/constants.js';
+import { MonitoringService } from '../services/monitoringService.js';
+import { UpstashRedisService } from '../services/upstashRedisService.js';
 
 const router = Router();
 
@@ -122,7 +124,13 @@ router.put('/users/:id/status', async (req: AuthenticatedRequest, res, next) => 
       return res.status(400).json({ success: false, message: 'Invalid status value.' });
     }
 
-    const user = await User.findByIdAndUpdate(req.params.id, { status }, { new: true }).select('-passwordHash');
+    const updatePayload: Record<string, unknown> = { status };
+    const updateQuery =
+      status === 'suspended'
+        ? { $set: updatePayload, $inc: { tokenVersion: 1 } }
+        : { $set: updatePayload };
+
+    const user = await User.findByIdAndUpdate(req.params.id, updateQuery, { new: true }).select('-passwordHash');
     if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
 
     await AuditLog.create({
@@ -226,6 +234,7 @@ router.put('/pricing-settings', async (req: AuthenticatedRequest, res, next) => 
     settings.lastUpdatedBy = req.user?.userId as any;
 
     await settings.save();
+    await BillingService.invalidatePricingCache();
 
     await AuditLog.create({
       userId: req.user?.userId,
@@ -325,6 +334,233 @@ router.post('/trigger-job-assist-cycle', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// 7. Admin Candidate Management & Oversight
+router.get('/candidates', async (req, res, next) => {
+  try {
+    const { search, isConfirmed, hasJobAssist, page = '1', limit = '20' } = req.query;
+    const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit as string, 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
+
+    const query: any = {};
+    if (search && typeof search === 'string' && search.trim()) {
+      const searchRegex = new RegExp(search.trim(), 'i');
+      query.$or = [
+        { fullName: searchRegex },
+        { email: searchRegex },
+        { currentTitle: searchRegex },
+        { currentCity: searchRegex },
+      ];
+    }
+
+    if (isConfirmed !== undefined) {
+      query.isProfileConfirmed = isConfirmed === 'true';
+    }
+    if (hasJobAssist !== undefined) {
+      query.hasActiveJobAssist = hasJobAssist === 'true';
+    }
+
+    const [total, candidates] = await Promise.all([
+      Candidate.countDocuments(query),
+      Candidate.find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+    ]);
+
+    res.json({
+      success: true,
+      total,
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
+      candidates,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 8. Admin Requirement Management (Cross-Agency Oversight)
+router.get('/requirements', async (req, res, next) => {
+  try {
+    const { search, status, agencyId, page = '1', limit = '20' } = req.query;
+    const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit as string, 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
+
+    const query: any = {};
+    if (search && typeof search === 'string' && search.trim()) {
+      const searchRegex = new RegExp(search.trim(), 'i');
+      query.$or = [{ title: searchRegex }, { location: searchRegex }];
+    }
+    if (status) query.status = status;
+    if (agencyId) query.agencyId = agencyId;
+
+    const [total, requirements] = await Promise.all([
+      JobRequirement.countDocuments(query),
+      JobRequirement.find(query)
+        .populate('agencyId', 'name email verificationStatus')
+        .populate('clientId', 'clientName')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+    ]);
+
+    res.json({
+      success: true,
+      total,
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
+      requirements,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 9. Admin Applications Oversight (All candidate submissions)
+router.get('/applications', async (req, res, next) => {
+  try {
+    const { source, status, page = '1', limit = '20' } = req.query;
+    const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit as string, 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
+
+    const query: any = {};
+    if (source) query.source = source;
+    if (status) query.status = status;
+
+    const [total, applications] = await Promise.all([
+      JobApplication.countDocuments(query),
+      JobApplication.find(query)
+        .populate('candidateId', 'fullName email currentTitle totalExperienceYears')
+        .populate('requirementId', 'title location openingsCount status')
+        .sort({ appliedAt: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+    ]);
+
+    res.json({
+      success: true,
+      total,
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
+      applications,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 10. Admin Financial Transaction Logs & Revenue Auditing
+router.get('/payments', async (req, res, next) => {
+  try {
+    const { status, itemType, page = '1', limit = '20' } = req.query;
+    const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit as string, 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
+
+    const query: any = {};
+    if (status) query.status = status;
+    if (itemType) query.itemType = itemType;
+
+    const [total, payments, summary] = await Promise.all([
+      Payment.countDocuments(query),
+      Payment.find(query)
+        .populate('userId', 'fullName email role')
+        .populate('agencyId', 'name')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+      Payment.aggregate([
+        { $match: { status: 'paid' } },
+        {
+          $group: {
+            _id: null,
+            totalBase: { $sum: '$amountRupees' },
+            totalGst: { $sum: '$gstAmountRupees' },
+            totalCollected: { $sum: '$totalAmountRupees' },
+            paidCount: { $sum: 1 },
+          },
+        },
+      ]),
+    ]);
+
+    res.json({
+      success: true,
+      total,
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
+      revenueSummary: summary[0] || { totalBase: 0, totalGst: 0, totalCollected: 0, paidCount: 0 },
+      payments,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 8. Super Admin Complimentary Entitlement Grant (Audited)
+router.post('/grant-entitlement', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { agencyId, grantType, quantity = 1, requirementId, packageType = 'pkg_30', reason } = req.body;
+    if (!agencyId || !grantType || !reason || !String(reason).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'agencyId, grantType, and an administrative reason are required.',
+      });
+    }
+
+    let result: any;
+    if (grantType === 'requirement_slots') {
+      result = await BillingService.purchaseRequirementSlots(agencyId, quantity, req.user!.userId, {
+        paymentMethod: 'admin_grant',
+        skipLedger: true,
+      });
+    } else if (grantType === 'profile_package') {
+      if (!requirementId) {
+        return res.status(400).json({ success: false, message: 'requirementId is required for profile_package grant.' });
+      }
+      result = await BillingService.purchaseProfilePackage(agencyId, requirementId, packageType, req.user!.userId, {
+        paymentMethod: 'admin_grant',
+        skipLedger: true,
+      });
+      await JobRequirement.findByIdAndUpdate(requirementId, { activePackageId: result.profilePackage._id });
+    } else {
+      return res.status(400).json({ success: false, message: 'Invalid grantType.' });
+    }
+
+    await AuditLog.create({
+      userId: req.user?.userId,
+      userRole: req.user?.role,
+      action: 'ADMIN_COMPLIMENTARY_ENTITLEMENT_GRANT',
+      entityType: grantType === 'requirement_slots' ? 'Agency' : 'ProfilePackage',
+      entityId: agencyId,
+      details: { grantType, quantity, requirementId, packageType, reason: String(reason).trim() },
+    });
+
+    res.json({
+      success: true,
+      message: `Complimentary ${grantType} granted and audited.`,
+      ...result,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Operational & Security Monitoring Snapshot
+router.get('/system-metrics', async (_req: AuthenticatedRequest, res) => {
+  res.json({
+    success: true,
+    monitoring: MonitoringService.getSnapshot(),
+    redis: UpstashRedisService.getMetrics(),
+  });
 });
 
 export default router;

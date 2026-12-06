@@ -11,6 +11,8 @@ export interface ISkillMatchItem {
   demonstratedResponsibilities: string[];
   scoreContribution: number;
   reason: string;
+  matchedAlternative?: string;
+  groupType?: 'single' | 'or_alternative' | 'and_composite';
 }
 
 export interface ICandidateMatch extends Document {
@@ -77,6 +79,8 @@ const CandidateMatchSchema = new Schema<ICandidateMatch>(
         demonstratedResponsibilities: [String],
         scoreContribution: Number,
         reason: String,
+        matchedAlternative: String,
+        groupType: String,
       },
     ],
     matchingExplanation: {
@@ -124,6 +128,10 @@ const CandidateMatchSchema = new Schema<ICandidateMatch>(
 CandidateMatchSchema.index(
   { requirementId: 1, candidateId: 1 },
   { unique: true }
+);
+
+CandidateMatchSchema.index(
+  { requirementId: 1, overallScore: -1 }
 );
 
 export const CandidateMatch = mongoose.model<ICandidateMatch>(

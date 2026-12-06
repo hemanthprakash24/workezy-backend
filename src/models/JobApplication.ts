@@ -1,11 +1,20 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+export interface IStatusHistoryItem {
+  status: 'submitted' | 'under_review' | 'shortlisted' | 'interview' | 'rejected' | 'hired';
+  changedBy: mongoose.Types.ObjectId;
+  changedByRole: string;
+  changedAt: Date;
+  notes?: string;
+}
+
 export interface IJobApplication extends Document {
   _id: mongoose.Types.ObjectId;
   requirementId: mongoose.Types.ObjectId;
   candidateId: mongoose.Types.ObjectId;
   source: 'job_assist_auto' | 'candidate_manual' | 'recruiter_sourced';
   status: 'submitted' | 'under_review' | 'shortlisted' | 'interview' | 'rejected' | 'hired';
+  statusHistory: IStatusHistoryItem[];
   matchScore: number;
   matchExplanation: string;
   isEligible: boolean;
@@ -40,6 +49,31 @@ const JobApplicationSchema = new Schema<IJobApplication>(
       default: 'submitted',
       index: true,
     },
+    statusHistory: [
+      {
+        status: {
+          type: String,
+          enum: ['submitted', 'under_review', 'shortlisted', 'interview', 'rejected', 'hired'],
+          required: true,
+        },
+        changedBy: {
+          type: Schema.Types.ObjectId,
+          ref: 'User',
+          required: true,
+        },
+        changedByRole: {
+          type: String,
+          required: true,
+        },
+        changedAt: {
+          type: Date,
+          default: Date.now,
+        },
+        notes: {
+          type: String,
+        },
+      },
+    ],
     matchScore: {
       type: Number,
       required: true,

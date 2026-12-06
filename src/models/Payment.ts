@@ -13,9 +13,15 @@ export interface IPayment extends Document {
   amountRupees: number;
   gstAmountRupees: number;
   totalAmountRupees: number;
-  status: 'created' | 'paid' | 'failed' | 'refunded';
+  status: 'created' | 'authorized' | 'paid' | 'failed' | 'refunded';
+  currency?: string;
+  expiresAt?: Date;
+  fulfillmentStatus?: 'pending' | 'fulfilled' | 'failed';
+  fulfillmentError?: string;
+  fulfilledAt?: Date;
   paymentMethod?: string;
   invoiceNumber: string;
+  processedWebhookEvents?: string[];
   metadata?: Record<string, any>;
   createdAt: Date;
   updatedAt: Date;
@@ -32,6 +38,8 @@ const PaymentSchema = new Schema<IPayment>(
     paymentId: {
       type: String,
       index: true,
+      unique: true,
+      sparse: true,
     },
     signature: {
       type: String,
@@ -75,9 +83,28 @@ const PaymentSchema = new Schema<IPayment>(
     },
     status: {
       type: String,
-      enum: ['created', 'paid', 'failed', 'refunded'],
+      enum: ['created', 'authorized', 'paid', 'failed', 'refunded'],
       default: 'created',
       index: true,
+    },
+    currency: {
+      type: String,
+      default: 'INR',
+    },
+    expiresAt: {
+      type: Date,
+    },
+    fulfillmentStatus: {
+      type: String,
+      enum: ['pending', 'fulfilled', 'failed'],
+      default: 'pending',
+      index: true,
+    },
+    fulfillmentError: {
+      type: String,
+    },
+    fulfilledAt: {
+      type: Date,
     },
     paymentMethod: {
       type: String,
@@ -87,6 +114,10 @@ const PaymentSchema = new Schema<IPayment>(
       required: true,
       unique: true,
       index: true,
+    },
+    processedWebhookEvents: {
+      type: [String],
+      default: [],
     },
     metadata: {
       type: Schema.Types.Mixed,

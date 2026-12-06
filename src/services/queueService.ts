@@ -4,6 +4,15 @@ import { BillingService } from './billingService.js';
 import { JobAssistService } from './jobAssistService.js';
 import { JobExecutionLock } from '../models/JobExecutionLock.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { getTargetEnvironment } from '../config/secrets.js';
+
+export function getEnvironmentQueueName(baseName: string = 'workessy-scheduled-tasks'): string {
+  return `${getTargetEnvironment()}-${baseName}`;
+}
+
+export function getRedisKeyPrefix(): string {
+  return `${getTargetEnvironment()}:bull`;
+}
 
 export interface JobExecutionResult {
   executed: boolean;
@@ -163,7 +172,7 @@ export class BackgroundProcessingEngine {
 
   static async runDailyWalletExpiry(dateStr?: string): Promise<JobExecutionResult> {
     const dateKey = dateStr || new Date().toISOString().slice(0, 10);
-    const executionKey = `wallet_expiry_${dateKey}`;
+    const executionKey = `${getTargetEnvironment()}:wallet_expiry_${dateKey}`;
 
     return this.executeWithLock('wallet_expiry', executionKey, async () => {
       return await BillingService.expireOverdueCreditLots();
@@ -172,7 +181,7 @@ export class BackgroundProcessingEngine {
 
   static async runSlotLifecycleReminders(dateStr?: string): Promise<JobExecutionResult> {
     const dateKey = dateStr || new Date().toISOString().slice(0, 10);
-    const executionKey = `slot_reminders_${dateKey}`;
+    const executionKey = `${getTargetEnvironment()}:slot_reminders_${dateKey}`;
 
     return this.executeWithLock('slot_reminders', executionKey, async () => {
       return await BillingService.checkRequirementSlotReminders();
@@ -184,7 +193,7 @@ export class BackgroundProcessingEngine {
     const now = new Date();
     const hourBlock = Math.floor(now.getHours() / 4) * 4;
     const defaultKey = `${now.toISOString().slice(0, 10)}T${String(hourBlock).padStart(2, '0')}`;
-    const executionKey = cycleKey || `job_assist_${defaultKey}`;
+    const executionKey = `${getTargetEnvironment()}:${cycleKey || `job_assist_${defaultKey}`}`;
 
     return this.executeWithLock('job_assist_cycle', executionKey, async () => {
       return await JobAssistService.processAutomatedApplications();
@@ -215,9 +224,9 @@ export class BackgroundProcessingEngine {
   private static setupBullMQWorkers() {
     if (!this.redisClient) return;
 
-    // Worker for background tasks
+    // Worker for background tasks (environment-isolated queue & Redis prefix)
     const worker = new Worker(
-      'workessy-scheduled-tasks',
+      getEnvironmentQueueName('workessy-scheduled-tasks'),
       async (job: Job) => {
         switch (job.name) {
           case 'wallet-expiry':
@@ -230,7 +239,7 @@ export class BackgroundProcessingEngine {
             throw new Error(`Unknown job type: ${job.name}`);
         }
       },
-      { connection: this.redisClient }
+      { connection: this.redisClient, prefix: getRedisKeyPrefix() }
     );
 
     worker.on('failed', (job, err) => {

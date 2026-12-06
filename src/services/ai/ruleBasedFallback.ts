@@ -293,6 +293,24 @@ const SKILL_CATALOG: SkillDefinition[] = [
   { name: 'Selenium', categoryHint: 'previous_project', domain: 'tech', synonyms: ['selenium', 'selenium webdriver'] },
   { name: 'Automation Testing', categoryHint: 'previous_project', domain: 'tech', synonyms: ['automation testing', 'test automation', 'sdet'] },
 
+  // --- Multi-Domain Professional & Enterprise Skills ---
+  { name: 'Blue Prism', categoryHint: 'current_project', domain: 'tech', synonyms: ['blue prism', 'blueprism'] },
+  { name: 'UiPath', categoryHint: 'current_project', domain: 'tech', synonyms: ['uipath', 'ui path'] },
+  { name: 'Automation Anywhere', categoryHint: 'current_project', domain: 'tech', synonyms: ['automation anywhere', 'aa rpa'] },
+  { name: 'Amazon DynamoDB', categoryHint: 'current_project', domain: 'tech', synonyms: ['dynamodb', 'dynamo db', 'dynamo database', 'dynamo data base', 'amazon dynamodb'] },
+  { name: 'Power BI', categoryHint: 'current_project', domain: 'tech', synonyms: ['power bi', 'powerbi', 'ms power bi'] },
+  { name: 'Supply Chain Management', categoryHint: 'current_project', domain: 'management', synonyms: ['supply chain management', 'scm', 'supply chain'] },
+  { name: 'Financial Planning and Analysis', categoryHint: 'current_project', domain: 'management', synonyms: ['financial planning and analysis', 'fp&a', 'fp & a'] },
+  { name: 'Generally Accepted Accounting Principles', categoryHint: 'current_project', domain: 'management', synonyms: ['generally accepted accounting principles', 'gaap'] },
+  { name: 'QuickBooks', categoryHint: 'current_project', domain: 'management', synonyms: ['quickbooks', 'quick books'] },
+  { name: 'AutoCAD', categoryHint: 'current_project', domain: 'tech', synonyms: ['autocad', 'auto cad'] },
+  { name: 'SolidWorks', categoryHint: 'current_project', domain: 'tech', synonyms: ['solidworks', 'solid works'] },
+  { name: 'Human Resource Management', categoryHint: 'current_project', domain: 'recruitment', synonyms: ['human resource management', 'hrm'] },
+  { name: 'Applicant Tracking System', categoryHint: 'current_project', domain: 'recruitment', synonyms: ['applicant tracking system', 'ats'] },
+  { name: 'Electronic Health Records', categoryHint: 'current_project', domain: 'management', synonyms: ['electronic health records', 'ehr', 'electronic medical records', 'emr'] },
+  { name: 'HIPAA Compliance', categoryHint: 'current_project', domain: 'management', synonyms: ['hipaa compliance', 'hipaa'] },
+  { name: 'Quality Assurance', categoryHint: 'current_project', domain: 'management', synonyms: ['quality assurance', 'qa'] },
+
   // --- Management & Agile ---
   { name: 'Project Management', categoryHint: 'general', domain: 'management', synonyms: ['project management', 'project roadmap'] },
   { name: 'Agile / Scrum', categoryHint: 'general', domain: 'management', synonyms: ['agile', 'scrum', 'sprint planning'] },

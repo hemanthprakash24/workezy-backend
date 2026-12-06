@@ -1,7 +1,6 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'workessy_super_secure_jwt_secret_key_2026_production';
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
+import { getJwtSecret } from '../config/secrets.js';
 
 export interface TokenPayload {
   userId: string;
@@ -9,12 +8,26 @@ export interface TokenPayload {
   role: string;
   agencyId?: string;
   candidateId?: string;
+  jti?: string;
+  tokenVersion?: number;
+  exp?: number;
+  iat?: number;
 }
 
 export function generateToken(payload: TokenPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN as any });
+  const defaultSuperAdminTtl = process.env.SUPER_ADMIN_JWT_EXPIRES_IN || '30m';
+  const defaultStandardTtl = process.env.JWT_EXPIRES_IN || '7d';
+  const expiresIn = payload.role === 'super_admin' ? defaultSuperAdminTtl : defaultStandardTtl;
+
+  const claims: TokenPayload = {
+    ...payload,
+    jti: payload.jti || crypto.randomUUID(),
+    tokenVersion: typeof payload.tokenVersion === 'number' ? payload.tokenVersion : 0,
+  };
+
+  return jwt.sign(claims, getJwtSecret(), { expiresIn: expiresIn as any });
 }
 
 export function verifyToken(token: string): TokenPayload {
-  return jwt.verify(token, JWT_SECRET) as TokenPayload;
+  return jwt.verify(token, getJwtSecret()) as TokenPayload;
 }

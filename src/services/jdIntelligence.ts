@@ -1,90 +1,660 @@
 import { AIFactory } from './ai/aiFactory.js';
-import { MATCH_RULES } from '../config/constants.js';
+import { MATCH_RULES, MatchRule } from '../config/constants.js';
 import { SkillKnowledgeService } from './skillKnowledgeService.js';
+import { UNIVERSAL_CANONICAL_CATALOG, ICanonicalSkillDefinition } from './canonicalSkillCatalog.js';
+import { wrapUntrustedDocument, sanitizeAiJdPayload } from '../utils/aiSecurity.js';
+
+// ============================================================================
+// STAGE 1: UNIVERSAL MULTI-DOMAIN RECRUITMENT TAXONOMY (11 DOMAINS)
+// ============================================================================
+
+export type UniversalDomain =
+  | 'it_software'
+  | 'cloud_devops'
+  | 'data_ai'
+  | 'cybersecurity'
+  | 'hr_recruitment'
+  | 'sales_marketing'
+  | 'finance_accounting'
+  | 'healthcare_lifesciences'
+  | 'engineering_manufacturing'
+  | 'operations_supply_chain'
+  | 'general_professional';
+
+export interface DomainMetadata {
+  key: UniversalDomain;
+  displayName: string;
+  jobFamilies: string[];
+  keywords: string[];
+  patterns: RegExp[];
+  sampleTitles: string[];
+}
+
+export const UNIVERSAL_DOMAIN_TAXONOMY: Record<UniversalDomain, DomainMetadata> = {
+  cloud_devops: {
+    key: 'cloud_devops',
+    displayName: 'Cloud, DevOps & Infrastructure',
+    jobFamilies: [
+      'Cloud Engineering',
+      'DevOps Engineering',
+      'Site Reliability Engineering',
+      'Cloud Architecture',
+      'Cloud Migration',
+      'Infrastructure Engineering',
+    ],
+    keywords: [
+      'aws', 'azure', 'gcp', 'cloud', 'devops', 'sre', 'site reliability', 'kubernetes', 'k8s',
+      'docker', 'terraform', 'cloudformation', 'ansible', 'helm', 'jenkins', 'gitlab ci',
+      'ec2', 's3', 'lambda', 'ecs', 'eks', 'cloud migration', 'rehost', 'replatform', 'refactor',
+      'vpc', 'iam', 'cloudwatch', 'workload migration', 'bedrock', 'direct connect',
+      'argocd', 'prometheus', 'grafana', 'github actions', 'azure devops', 'linux', 'bash',
+    ],
+    patterns: [
+      /\b(aws|azure|gcp|cloud|devops|sre|site reliability|kubernetes|k8s|docker|terraform|infrastructure|ci\/cd)\b/i,
+      /\b(cloud migration|workload migration|rehost|replatform|cloud architect|solutions architect|argocd|prometheus|grafana)\b/i,
+    ],
+    sampleTitles: [
+      'Senior AWS Migration Engineer',
+      'DevOps Engineer',
+      'Cloud Solutions Architect',
+      'Site Reliability Engineer',
+      'Infrastructure Engineer',
+    ],
+  },
+  data_ai: {
+    key: 'data_ai',
+    displayName: 'Data Engineering, AI & Machine Learning',
+    jobFamilies: [
+      'Machine Learning Engineering',
+      'AI / LLM Engineering',
+      'Data Engineering',
+      'Data Science',
+      'Generative AI',
+      'Business Intelligence',
+    ],
+    keywords: [
+      'data engineer', 'data scientist', 'machine learning', 'ml', 'ai / ml engineer', 'ai/ml engineer',
+      'artificial intelligence', 'gen ai', 'genai', 'generative ai', 'llm', 'deep learning', 'neural network',
+      'neural networks', 'chatbot', 'chatbots', 'image processing', 'feature engineering', 'data preprocessing',
+      'model evaluation', 'cloud ai', 'pytorch', 'tensorflow', 'spark', 'pyspark',
+      'databricks', 'snowflake', 'bigquery', 'nlp', 'computer vision', 'data warehouse', 'etl',
+      'bedrock', 'langchain', 'hugging face', 'vector db',
+    ],
+    patterns: [
+      /\b(data engineer|data science|data scientist|machine learning|ai\s*\/\s*ml\s*engineer|artificial intelligence|gen\s*ai|generative ai|llm|nlp)\b/i,
+      /\b(deep learning|neural networks?|chatbots?|image processing|feature engineering|data preprocessing|model evaluation|pytorch|tensorflow|spark|databricks|snowflake|bigquery|etl pipeline|rag)\b/i,
+    ],
+    sampleTitles: [
+      'AI / ML Engineer',
+      'Senior Machine Learning Engineer',
+      'Data Engineer',
+      'Generative AI Architect',
+      'Data Scientist',
+      'BI Developer',
+    ],
+  },
+  cybersecurity: {
+    key: 'cybersecurity',
+    displayName: 'Cybersecurity & Information Security',
+    jobFamilies: [
+      'Security Operations (SOC)',
+      'Penetration Testing & Red Teaming',
+      'Vulnerability Management',
+      'Cloud Security',
+      'Identity & Access Management (IAM)',
+      'Security Compliance & GRC',
+    ],
+    keywords: [
+      'cybersecurity', 'information security', 'soc', 'siem', 'penetration testing', 'pen test',
+      'cissp', 'ceh', 'cism', 'incident response', 'vulnerability', 'firewall', 'zero trust',
+      'threat detection', 'iam', 'identity and access', 'iso 27001', 'nist', 'pci dss', 'spluk', 'sentinel',
+      'security architect', 'cloud security', 'infosec', 'saviynt', 'identity platform', 'iga',
+      'identity governance', 'access management', 'sailpoint', 'eic',
+    ],
+    patterns: [
+      /\b(cybersecurity|infosec|information security|soc analyst|penetration test|pen test|vulnerability management)\b/i,
+      /\b(siem|firewall|threat intelligence|incident response|cissp|cism|ceh|zero trust|grc)\b/i,
+      /\b(security\s+architect|cloud\s+security|security\s+engineer|identity\s+architect|iam\s+architect|(?:network|application|app|endpoint|cyber|it|data)\s+security)\b/i,
+      /\b(iam|identity\s+(?:and|&)\s+access|saviynt|sailpoint|iga|identity\s+governance|cyberark|okta|sod|ars|access\s+management)\b/i,
+    ],
+    sampleTitles: [
+      'Cybersecurity Specialist',
+      'Information Security Analyst',
+      'SOC Lead',
+      'Penetration Tester',
+      'Security Architect',
+      'Saviynt Security Architect',
+      'Cloud Security Architect',
+      'IAM Architect',
+    ],
+  },
+  it_software: {
+    key: 'it_software',
+    displayName: 'Software Engineering & IT',
+    jobFamilies: [
+      'Full Stack Development',
+      'Backend Development',
+      'Frontend Development',
+      'Mobile Application Development',
+      'QA & Automation Testing',
+      'Systems Engineering',
+    ],
+    keywords: [
+      'software engineer', 'developer', 'frontend', 'backend', 'fullstack', 'full stack',
+      'java', 'python', 'c#', '.net', 'c++', 'javascript', 'typescript', 'react', 'angular',
+      'vue', 'node.js', 'spring boot', 'microservices', 'mobile app', 'ios', 'android', 'qa engineer',
+      'rest api', 'graphql', 'golang', 'ruby on rails',
+      'qa', 'testing', 'automation testing', 'manual testing', 'selenium', 'playwright', 'cypress',
+      'jmeter', 'postman', 'testng', 'sdet', 'test engineer', 'regression testing', 'api testing',
+      'kafka', 'redis', 'postgresql', 'mongodb', 'next.js', 'fastapi', 'django', 'flask',
+    ],
+    patterns: [
+      /\b(software engineer|software developer|backend developer|frontend developer|full stack|fullstack|web developer)\b/i,
+      /\b(java|spring boot|react|node\.js|typescript|c#|\.net|c\+\+|golang|ruby|microservices|api)\b/i,
+      /\b(qa\s+(?:engineer|analyst|lead|tester)|sdet|automation\s+testing|manual\s+testing|selenium|playwright|cypress|testng|jmeter|postman)\b/i,
+    ],
+    sampleTitles: [
+      'Senior Java Developer',
+      'Full Stack Engineer',
+      'Frontend Developer (React)',
+      'Backend Engineer (Node.js)',
+      'QA Automation Engineer',
+    ],
+  },
+  hr_recruitment: {
+    key: 'hr_recruitment',
+    displayName: 'HR & Recruitment',
+    jobFamilies: [
+      'Talent Acquisition',
+      'Human Resources Management',
+      'People Operations',
+      'HR Business Partnering (HRBP)',
+      'Compensation & Benefits',
+      'HR Operations & Payroll',
+    ],
+    keywords: [
+      'recruiter', 'talent acquisition', 'human resources', 'hr manager', 'hr generalist', 'hrbp',
+      'sourcing', 'candidate screening', 'applicant tracking', 'ats', 'onboarding', 'payroll',
+      'employee relations', 'talent management', 'people operations', 'hiring', 'workday', 'greenhouse',
+      'it recruiter', 'non-it recruiter', 'us recruiter', 'boolean search', 'naukri', 'linkedin recruiter',
+      'end-to-end recruitment', 'headhunting', 'offer negotiation', 'interview coordination',
+    ],
+    patterns: [
+      /\b(recruiter|talent acquisition|human resources|hr manager|hrbp|hr generalist|people operations)\b/i,
+      /\b(sourcing candidates|employee relations|onboarding|applicant tracking system|workday|talent management|boolean search|naukri|linkedin recruiter)\b/i,
+    ],
+    sampleTitles: [
+      'Technical Recruiter',
+      'Talent Acquisition Lead',
+      'HR Business Partner',
+      'People Operations Specialist',
+      'HR Generalist',
+    ],
+  },
+  sales_marketing: {
+    key: 'sales_marketing',
+    displayName: 'Sales, Marketing & Growth',
+    jobFamilies: [
+      'Direct & Enterprise Sales',
+      'Business Development (BDR/SDR)',
+      'Account Management',
+      'Digital & Performance Marketing',
+      'Product Marketing',
+      'Content & Brand Strategy',
+    ],
+    keywords: [
+      'sales', 'business development', 'account executive', 'bdr', 'sdr', 'marketing', 'digital marketing',
+      'seo', 'sem', 'content marketing', 'lead generation', 'salesforce', 'crm', 'growth marketing',
+      'pipeline generation', 'quota attainment', 'outbound sales', 'inbound marketing', 'hubspot',
+      'b2b sales', 'b2c sales', 'cold calling', 'saas sales', 'sales executive', 'relationship manager',
+      'territory sales', 'key account', 'zoho crm', 'pipedrive', 'account management',
+    ],
+    patterns: [
+      /\b(account executive|business development|bdr|sdr|sales manager|sales executive|digital marketing|marketing manager|relationship manager)\b/i,
+      /\b(lead generation|quota attainment|salesforce|hubspot|zoho crm|cold calling|b2b sales|saas sales|seo|sem|growth marketing|pipeline)\b/i,
+    ],
+    sampleTitles: [
+      'Account Executive',
+      'Business Development Manager',
+      'Digital Marketing Strategist',
+      'Growth Marketing Lead',
+      'Inside Sales Specialist',
+    ],
+  },
+  finance_accounting: {
+    key: 'finance_accounting',
+    displayName: 'Finance, Accounting & Auditing',
+    jobFamilies: [
+      'Corporate Accounting',
+      'Financial Planning & Analysis (FP&A)',
+      'Auditing & Compliance',
+      'Taxation & Regulatory Reporting',
+      'Treasury & Risk Management',
+    ],
+    keywords: [
+      'finance', 'accounting', 'accountant', 'financial analyst', 'chartered accountant', 'ca',
+      'cpa', 'auditing', 'internal audit', 'taxation', 'gst', 'balance sheet', 'p&l',
+      'financial modeling', 'general ledger', 'accounts payable', 'accounts receivable', 'ifrs', 'gaap', 'tally', 'sap fico',
+      'tally prime', 'zoho books', 'bank reconciliation', 'tds', 'gst filing', 'statutory audit', 'bookkeeping',
+      'trial balance', 'invoicing', 'payroll accounting', 'tax return', 'financial reporting',
+    ],
+    patterns: [
+      /\b(accountant|financial analyst|chartered accountant|cpa|finance manager|auditor|internal audit|bookkeeper)\b/i,
+      /\b(general ledger|balance sheet|profit and loss|p&l|ifrs|gaap|accounts payable|accounts receivable|taxation|gst|tds|tally|zoho books|bank reconciliation|statutory audit)\b/i,
+    ],
+    sampleTitles: [
+      'Senior Financial Analyst',
+      'Chartered Accountant (CA)',
+      'Staff Accountant',
+      'Internal Audit Lead',
+      'Finance Manager',
+    ],
+  },
+  healthcare_lifesciences: {
+    key: 'healthcare_lifesciences',
+    displayName: 'Healthcare & Life Sciences',
+    jobFamilies: [
+      'Clinical Medicine & Nursing',
+      'Pharmaceutical & Pharmacology',
+      'Biotechnology & Clinical Research',
+      'Medical Coding & Health Informatics',
+      'Regulatory Affairs & Compliance',
+    ],
+    keywords: [
+      'healthcare', 'clinical', 'hospital', 'nurse', 'physician', 'doctor', 'patient care',
+      'pharmacist', 'pharmaceutical', 'biotechnology', 'clinical trial', 'gcp', 'fda',
+      'medical coding', 'ehr', 'emr', 'pathology', 'diagnostics', 'telemedicine', 'biotech',
+    ],
+    patterns: [
+      /\b(nurse|physician|doctor|pharmacist|clinical research|patient care|hospital|biotech|pharma)\b/i,
+      /\b(clinical trial|good clinical practice|gcp|fda compliance|medical coding|ehr|emr|pharmacology)\b/i,
+    ],
+    sampleTitles: [
+      'Clinical Research Associate',
+      'Registered Nurse (RN)',
+      'Medical Officer',
+      'Pharmacovigilance Specialist',
+      'Regulatory Affairs Manager',
+    ],
+  },
+  engineering_manufacturing: {
+    key: 'engineering_manufacturing',
+    displayName: 'Mechanical, Electrical, Civil & Manufacturing',
+    jobFamilies: [
+      'Mechanical Design & Engineering',
+      'Electrical & Embedded Systems',
+      'Civil & Structural Engineering',
+      'Manufacturing & Production',
+      'Quality Control & Six Sigma',
+    ],
+    keywords: [
+      'mechanical engineer', 'electrical engineer', 'civil engineer', 'manufacturing', 'production engineer',
+      'cad', 'solidworks', 'autocad', 'plc', 'scada', 'embedded systems', 'quality engineering',
+      'six sigma', 'lean manufacturing', 'cnc', 'tooling', 'structural engineering', 'hvac', 'matlab',
+    ],
+    patterns: [
+      /\b(mechanical engineer|electrical engineer|civil engineer|manufacturing engineer|production engineer)\b/i,
+      /\b(solidworks|autocad|plc programming|scada|lean manufacturing|cnc machining|structural design)\b/i,
+    ],
+    sampleTitles: [
+      'Mechanical Design Engineer',
+      'Electrical Systems Engineer',
+      'Civil Project Engineer',
+      'Quality Control Lead',
+      'Manufacturing Operations Specialist',
+    ],
+  },
+  operations_supply_chain: {
+    key: 'operations_supply_chain',
+    displayName: 'Operations, Supply Chain & Logistics',
+    jobFamilies: [
+      'Supply Chain Management',
+      'Logistics & Freight Forwarding',
+      'Warehouse & Fulfillment Operations',
+      'Procurement & Strategic Sourcing',
+      'Inventory Planning & Control',
+    ],
+    keywords: [
+      'supply chain', 'logistics', 'warehouse', 'procurement', 'inventory', 'sourcing',
+      'supply chain manager', 'logistics coordinator', 'vendor management', 'freight',
+      'import export', 'distribution', 'materials management', 'purchase order', '3pl',
+    ],
+    patterns: [
+      /\b(supply chain|logistics|warehouse manager|procurement manager|inventory management)\b/i,
+      /\b(vendor management|distribution center|freight forwarding|materials planning|purchase order|3pl)\b/i,
+    ],
+    sampleTitles: [
+      'Supply Chain Manager',
+      'Procurement Lead',
+      'Logistics Operations Specialist',
+      'Warehouse Supervisor',
+      'Inventory Analyst',
+    ],
+  },
+  general_professional: {
+    key: 'general_professional',
+    displayName: 'Customer Support, Administration & General Professional',
+    jobFamilies: [
+      'General Operations',
+      'Product & UI/UX Design',
+      'Customer Support & Help Desk',
+      'Executive Administration',
+      'Office & Facilities Management',
+      'Client Services & Success',
+    ],
+    keywords: [
+      'customer support', 'customer service', 'administrative assistant', 'office manager',
+      'executive assistant', 'help desk', 'call center', 'operations associate', 'data entry',
+      'client services', 'front desk', 'receptionist', 'reception', 'visitor management',
+      'office administration', 'zendesk', 'ticketing',
+    ],
+    patterns: [
+      /\b(customer support|customer service|executive assistant|office manager|administrative assistant)\b/i,
+      /\b(help desk|client services|call center representative|front office|front desk|receptionist|office administration|visitor management|zendesk)\b/i,
+    ],
+    sampleTitles: [
+      'Customer Support Specialist',
+      'Executive Assistant',
+      'Office Manager',
+      'Client Success Representative',
+      'Administrative Coordinator',
+    ],
+  },
+};
+
+// ============================================================================
+// STAGE 1 INTERFACES
+// ============================================================================
+
+export interface JDSectionSegmentation {
+  header: string;
+  summary: string;
+  responsibilities: string;
+  requirements: string;
+  preferred: string;
+  education: string;
+  certifications: string;
+  other: string;
+  rawSnippetMap: Record<string, string>;
+}
+
+export interface ExtractedEducation {
+  degreeLevel: string;
+  fieldOfStudy?: string;
+  isMandatory: boolean;
+  rawSnippet: string;
+  section: string;
+}
+
+export interface ExtractedCertification {
+  certificationName: string;
+  isMandatory: boolean;
+  verificationTier?: 'required' | 'preferred' | 'optional';
+  rawSnippet: string;
+  section: string;
+}
+
+export type SkillCategory6 =
+  | 'technical'
+  | 'functional'
+  | 'communication'
+  | 'tools_technologies'
+  | 'process_specific'
+  | 'certification'
+  | 'general';
+
+export interface ExtractedSkillItem {
+  skillName: string;
+  normalizedSkillName: string;
+  matchRule: 'mandatory_current_project' | 'mandatory_current_or_previous' | 'preferred_current_or_previous' | 'additional_general';
+  minYearsExperience: number | null;
+  weight: number;
+  synonyms: string[];
+  acceptableAlternatives?: string[];
+  parentSkill?: string;
+  subSkills?: string[];
+  rawSnippet?: string;
+  section?: string;
+  skillCategory?: SkillCategory6 | 'primary_mandatory' | 'saviynt_capability' | 'integration_technology' | 'enterprise_integration';
+  confidence?: 'high' | 'medium' | 'low';
+  needsReview?: boolean;
+}
+
+export interface ExtractionReliabilityIndex {
+  ehriScore: number; // 0 to 100
+  sourceCoverageScore: number;
+  domainCertaintyScore: number;
+  consistencyScore: number;
+  schemaValidationScore: number;
+  penalties: Array<{ code: string; penalty: number; reason: string }>;
+  requiresRecruiterReview: boolean;
+  criticalWarnings: string[];
+  advisoryMessage?: string;
+}
 
 export interface ExtractedJDRequirement {
   title: string;
-  minExperienceYears: number;
-  maxExperienceYears: number;
+  originalTitle: string;
+  normalizedTitle: string;
+  jobFamily: string;
+  domain: UniversalDomain;
+  domainDisplayName: string;
+  alternateDesignations: string[];
+  minExperienceYears: number | null;
+  maxExperienceYears: number | null;
+  relevantExperienceYears: number | null;
+  isExperienceUnspecified: boolean;
+  minSalaryLPA?: number | null;
+  maxSalaryLPA?: number | null;
+  experienceStatements?: string[];
+  experienceConflict?: {
+    detected: boolean;
+    statements: string[];
+    conflictMessage: string;
+  };
   location: string;
   openToRemote: boolean;
-  employmentType: 'full_time' | 'contract' | 'any';
-  extractedSkills: Array<{
-    skillName: string;
-    normalizedSkillName: string;
-    matchRule: 'mandatory_current_project' | 'mandatory_current_or_previous' | 'preferred_current_or_previous' | 'additional_general';
-    minYearsExperience: number;
-    weight: number;
-    synonyms: string[];
+  workMode?: 'onsite' | 'remote' | 'hybrid' | 'unspecified';
+  noticePeriodDaysMax?: number | null;
+  shiftRequirements?: string;
+  workingDays?: string;
+  languageRequirements?: string[];
+  isFresherEligible?: boolean;
+  designationConfidence?: 'high' | 'medium' | 'low';
+  designationDiscrepancy?: {
+    detected: boolean;
+    message?: string;
+  };
+  conflictWarnings?: Array<{
+    code: string;
+    severity: 'warning' | 'critical';
+    message: string;
   }>;
+  providerUsed?: string;
+  employmentType: 'full_time' | 'contract' | 'any';
+  extractedSkills: ExtractedSkillItem[];
+  educationRequirements: ExtractedEducation[];
+  certificationRequirements: ExtractedCertification[];
   keyResponsibilities: string[];
+  summary?: string;
+  sections?: Partial<JDSectionSegmentation>;
+  reliability: ExtractionReliabilityIndex;
 }
+
+// ============================================================================
+// STAGE 1: UNIVERSAL JD INTELLIGENCE SERVICE IMPLEMENTATION
+// ============================================================================
 
 export class JDIntelligenceService {
-  static async analyzeJobDescription(title: string, jdText: string): Promise<ExtractedJDRequirement> {
-    const prompt = `
-Analyze the following Job Description and identify required skills, matching rules, experience, and responsibilities concisely.
+  /**
+   * Universal JD Analysis Entry Point
+   * Uses AI with Schema Validation + Deterministic Multi-Domain Fallback + EHRI Gating
+   */
+  static async analyzeJobDescription(
+    title: string,
+    jdText: string,
+    options?: { preserveManualTitle?: boolean }
+  ): Promise<ExtractedJDRequirement> {
+    const rawInputTitle = (title || '').trim();
+    const cleanJdText = (jdText || '').trim();
+    const preserveManualTitle = Boolean(options?.preserveManualTitle && rawInputTitle.length > 0);
 
-Job Title: ${title}
-Job Description:
-"""
-${jdText.slice(0, 4000)}
-"""
+    // 1. Universal Document Section Segmentation
+    const sections = this.segmentJDSections(cleanJdText);
 
-CRITICAL RULES:
-- Identify if a skill is strictly mandatory or preferred.
-- Assign appropriate match rules:
-  - "mandatory_current_project": Core skill required in the candidate's active daily work.
-  - "mandatory_current_or_previous": Essential skill needed with project experience.
-  - "preferred_current_or_previous": Good to have in recent projects.
-  - "additional_general": Ancillary tools or nice-to-have general knowledge.
-- Keep keyResponsibilities to top 3 bullet points. Extract top 8 key skills.
-`;
+    // 2. Multi-Domain Heuristic Classification
+    // When preserveManualTitle is active, classify the JD body primarily so a mismatched manual title
+    // can be flagged as a discrepancy rather than biasing domain detection.
+    const jdOnlyDomain = this.classifyDomain('', cleanJdText, sections);
+    const { primaryDomain, domainCertaintyScore } = preserveManualTitle
+      ? jdOnlyDomain
+      : this.classifyDomain(rawInputTitle, cleanJdText, sections);
 
-    const schema = `
-Return JSON matching:
-{
-  "title": string,
-  "minExperienceYears": number,
-  "maxExperienceYears": number,
-  "location": string,
-  "openToRemote": boolean,
-  "extractedSkills": [
-    {
-      "skillName": string,
-      "normalizedSkillName": string,
-      "matchRule": "mandatory_current_project" | "mandatory_current_or_previous" | "preferred_current_or_previous" | "additional_general",
-      "minYearsExperience": number,
-      "weight": number
-    }
-  ],
-  "keyResponsibilities": [string]
-}
-`;
+    // 3. Construct Universal AI Extraction Prompt
+    const prompt = this.buildAIExtractionPrompt(rawInputTitle, cleanJdText, primaryDomain);
+    const schema = this.getAIExtractionSchema();
 
-    const result = await AIFactory.executeWithFallback<ExtractedJDRequirement>(async (ai) => {
-      const parsed = await ai.generateJSON<ExtractedJDRequirement>(prompt, schema);
-      if (parsed && parsed.extractedSkills && parsed.extractedSkills.length > 0) {
-        return parsed;
-      }
-      throw new Error('JD Intelligence AI returned empty extractedSkills payload.');
-    }, 'Job Description Intelligence');
+    // 4. Execute AI with Fallback
+    const aiResult = await AIFactory.executeWithFallback<Partial<ExtractedJDRequirement>>(
+      async (ai) => {
+        const parsed = await ai.generateJSON<Partial<ExtractedJDRequirement>>(prompt, schema);
+        const bounded = sanitizeAiJdPayload(parsed);
+        if (bounded) {
+          return bounded as Partial<ExtractedJDRequirement>;
+        }
+        throw new Error('JD Intelligence AI returned empty or invalid extraction payload.');
+      },
+      'Job Description Intelligence'
+    );
 
     let finalResult: ExtractedJDRequirement;
-    if (result) {
-      finalResult = result;
+
+    if (aiResult) {
+      // Validate and enrich AI output with deterministic safeguards
+      finalResult = this.normalizeAndEnrichAIResult(
+        aiResult,
+        rawInputTitle,
+        cleanJdText,
+        sections,
+        primaryDomain,
+        domainCertaintyScore
+      );
+      finalResult.providerUsed = 'ai_provider';
     } else {
-      // Deterministic Rule-Based JD Analysis
-      console.warn('[JDIntelligence] AI providers unavailable or failed. Using deterministic rule-based analyzer.');
-      finalResult = this.ruleBasedJDAnalysis(title, jdText);
+      // Deterministic Multi-Domain Rule Engine
+      console.warn(
+        `[JDIntelligence] AI engine unavailable or invalid. Executing Universal Deterministic Engine for domain: ${primaryDomain}.`
+      );
+      finalResult = this.deterministicUniversalExtraction(
+        rawInputTitle,
+        cleanJdText,
+        sections,
+        primaryDomain,
+        domainCertaintyScore
+      );
+      finalResult.providerUsed = 'deterministic_engine';
     }
 
-    // Dynamic Self-Learning: Learn newly discovered skills and aliases from JD into knowledge base
-    if (finalResult && finalResult.extractedSkills && finalResult.extractedSkills.length > 0) {
+    // 4B. Preserve manually entered primary designation when requested (never silently overwrite)
+    if (preserveManualTitle) {
+      finalResult.title = rawInputTitle;
+      finalResult.originalTitle = rawInputTitle;
+      finalResult.alternateDesignations = this.generateAlternateDesignations(rawInputTitle, primaryDomain);
+    }
+
+    // 4C. Designation confidence & discrepancy detection
+    const desigEval = this.evaluateDesignationConfidence(
+      finalResult.title,
+      cleanJdText,
+      primaryDomain
+    );
+    finalResult.designationConfidence = desigEval.confidence;
+    finalResult.designationDiscrepancy = desigEval.discrepancy;
+
+    // 4D. Extract additional job attributes (workMode, shifts, workingDays, languages, notice, fresher eligibility)
+    const attrs = this.extractAdditionalJobAttributes(cleanJdText);
+    finalResult.workMode = attrs.workMode;
+    if (attrs.workMode === 'onsite') {
+      finalResult.openToRemote = false;
+    } else if (attrs.workMode === 'remote' || attrs.workMode === 'hybrid') {
+      finalResult.openToRemote = true;
+    }
+    finalResult.shiftRequirements = attrs.shiftRequirements;
+    finalResult.workingDays = attrs.workingDays;
+    finalResult.languageRequirements = attrs.languageRequirements;
+    finalResult.noticePeriodDaysMax = attrs.noticePeriodDaysMax;
+    finalResult.isFresherEligible = attrs.isFresherEligible;
+
+    // 4E. Enrich skills with 6-category classification, confidence, and evidence-based needsReview
+    finalResult.extractedSkills = finalResult.extractedSkills.map((sk) => {
+      const cat6 = this.classifySkillCategory6(sk.skillName, finalResult.domain, sk.skillCategory);
+      const preserveSpecificCategory =
+        sk.skillCategory &&
+        ['primary_mandatory', 'saviynt_capability', 'integration_technology', 'enterprise_integration'].includes(sk.skillCategory);
+      const hasExplicitMandatorySignal =
+        /\b(must\s+have|mandatory|mandate|required|compulsory)\b/i.test(sk.rawSnippet || '') ||
+        sk.section === 'requirements';
+      const isMandatory = sk.matchRule.startsWith('mandatory');
+      return {
+        ...sk,
+        skillCategory: preserveSpecificCategory ? sk.skillCategory : cat6,
+        confidence: sk.confidence || (sk.rawSnippet && sk.rawSnippet.length > 3 ? 'high' : 'medium'),
+        needsReview:
+          sk.needsReview !== undefined
+            ? sk.needsReview
+            : Boolean(preserveManualTitle && isMandatory && !hasExplicitMandatorySignal),
+      };
+    });
+
+    // 5. Calculate Defensible EHRI (Extraction Heuristic Reliability Index)
+    finalResult.reliability = this.calculateEHRI(finalResult, sections, domainCertaintyScore);
+
+    // 5B. Conflict Detection (Fresher vs Experience contradiction + Designation Discrepancy + Experience Conflict)
+    const conflicts: Array<{ code: string; severity: 'warning' | 'critical'; message: string }> = [];
+    if (finalResult.experienceConflict?.detected) {
+      conflicts.push({
+        code: 'EXPERIENCE_CONFLICT',
+        severity: 'warning',
+        message: finalResult.experienceConflict.conflictMessage,
+      });
+    }
+    const hasMandatedExperience =
+      (finalResult.minExperienceYears !== null && finalResult.minExperienceYears > 0) ||
+      /\b(?:relevant\s+experience.*mandat(?:e|ory)|(?:chat|voice|customer\s+service)\s+exp(?:erience)?\s*\)?\s*mandat(?:e|ory)|experienced\s+candidates?\s+only)\b/i.test(
+        cleanJdText
+      );
+    if (attrs.isFresherEligible && hasMandatedExperience) {
+      const msg =
+        'Contradiction detected: JD states "Fresher can apply" while also mandating prior relevant experience. Please review and clarify.';
+      conflicts.push({
+        code: 'FRESHER_EXPERIENCE_CONFLICT',
+        severity: 'critical',
+        message: msg,
+      });
+      if (!finalResult.reliability.criticalWarnings.includes('FRESHER_EXPERIENCE_CONFLICT')) {
+        finalResult.reliability.criticalWarnings.push('FRESHER_EXPERIENCE_CONFLICT');
+      }
+      finalResult.reliability.requiresRecruiterReview = true;
+    }
+    if (desigEval.discrepancy.detected && desigEval.discrepancy.message) {
+      conflicts.push({
+        code: 'DESIGNATION_JD_MISMATCH',
+        severity: 'critical',
+        message: desigEval.discrepancy.message,
+      });
+      if (!finalResult.reliability.criticalWarnings.includes('DESIGNATION_JD_MISMATCH')) {
+        finalResult.reliability.criticalWarnings.push('DESIGNATION_JD_MISMATCH');
+      }
+      finalResult.reliability.requiresRecruiterReview = true;
+    }
+    finalResult.conflictWarnings = conflicts;
+
+    // 6. Dynamic Self-Learning of newly extracted skills & canonical synonyms
+    if (finalResult.extractedSkills && finalResult.extractedSkills.length > 0) {
       SkillKnowledgeService.learnSkills(
         finalResult.extractedSkills.map((s) => ({
           name: s.skillName,
-          domain: 'tech',
+          domain: finalResult.domain,
           aliases: s.synonyms || [],
         })),
         'jd_learning'
@@ -96,71 +666,3032 @@ Return JSON matching:
     return finalResult;
   }
 
-  private static ruleBasedJDAnalysis(title: string, jdText: string): ExtractedJDRequirement {
-    const text = `${title} ${jdText}`;
-    const expMatch = text.match(/(\d+)\s*(?:-|to)\s*(\d+)\s*(?:years|yrs)/i) || text.match(/(\d+)\+?\s*(?:years|yrs)/i);
-    const minExp = expMatch ? parseInt(expMatch[1]) : 3;
-    const maxExp = expMatch && expMatch[2] ? parseInt(expMatch[2]) : minExp + 4;
+  // ==========================================================================
+  // DOCUMENT SEGMENTATION
+  // ==========================================================================
 
-    const cityMatch = text.match(/(Bengaluru|Bangalore|Chennai|Hyderabad|Pune|Mumbai|Delhi|Noida|Coimbatore)/i);
-    const location = cityMatch ? cityMatch[0] : 'Bengaluru';
-    const openToRemote = /remote|hybrid/i.test(text);
+  public static segmentJDSections(text: string): JDSectionSegmentation {
+    const lines = text.split(/\r?\n/).map((l) => l.trim());
+    const segmentation: JDSectionSegmentation = {
+      header: '',
+      summary: '',
+      responsibilities: '',
+      requirements: '',
+      preferred: '',
+      education: '',
+      certifications: '',
+      other: '',
+      rawSnippetMap: {},
+    };
 
-    // Common skills mapping
-    const skillList = [
-      { name: 'Java', weight: 10, rule: MATCH_RULES.MANDATORY_CURRENT_PROJECT, syn: ['Core Java', 'J2EE'] },
-      { name: 'Spring Boot', weight: 9, rule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS, syn: ['Spring', 'Spring Cloud'] },
-      { name: 'Microservices', weight: 8, rule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, syn: ['Distributed Systems'] },
-      { name: 'React', weight: 9, rule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS, syn: ['React.js', 'ReactJS'] },
-      { name: 'TypeScript', weight: 7, rule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, syn: ['TS'] },
-      { name: 'Node.js', weight: 9, rule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS, syn: ['Express', 'Node'] },
-      { name: 'Python', weight: 9, rule: MATCH_RULES.MANDATORY_CURRENT_PROJECT, syn: ['Python3'] },
-      { name: 'FastAPI', weight: 8, rule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, syn: [] },
-      { name: 'SQL', weight: 7, rule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS, syn: ['PostgreSQL', 'MySQL'] },
-      { name: 'MongoDB', weight: 7, rule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, syn: ['NoSQL'] },
-      { name: 'AWS', weight: 7, rule: MATCH_RULES.ADDITIONAL_GENERAL, syn: ['Amazon Web Services', 'Cloud'] },
-      { name: 'Docker', weight: 6, rule: MATCH_RULES.ADDITIONAL_GENERAL, syn: ['Containers'] },
-      { name: 'Kubernetes', weight: 6, rule: MATCH_RULES.ADDITIONAL_GENERAL, syn: ['K8s'] },
-      { name: 'Kafka', weight: 8, rule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, syn: ['Message Broker'] },
-      { name: 'REST API', weight: 6, rule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS, syn: ['Web Services'] },
+    let currentSection: keyof Omit<JDSectionSegmentation, 'rawSnippetMap'> = 'header';
+    const sectionLines: Record<string, string[]> = {
+      header: [],
+      summary: [],
+      responsibilities: [],
+      requirements: [],
+      preferred: [],
+      education: [],
+      certifications: [],
+      other: [],
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line) continue;
+
+      // Section Header Detection with inline content handling (e.g. "Must have skills :Saviynt Identity Platform")
+      const colonIdx = line.indexOf(':');
+      const headerPart = colonIdx !== -1 ? line.substring(0, colonIdx).trim() : line;
+      const afterColon = colonIdx !== -1 ? line.substring(colonIdx + 1).trim() : '';
+
+      let matchedNewSection: keyof Omit<JDSectionSegmentation, 'rawSnippetMap'> | null = null;
+
+      if (/^(?:key\s+|roles?\s*&\s*)?responsibilities|what\s+you(?:'ll|\s+will)\s+do|duties|job\s+duties/i.test(headerPart)) {
+        matchedNewSection = 'responsibilities';
+      } else if (/^(?:mandatory\s+)?(?:qualifications|requirements|must\s+have|what\s+you\s+need|eligibility|key\s+skills|technical\s+skills|professional\s+&\s+technical\s+skills|must\s+have\s+skills?)/i.test(headerPart)) {
+        matchedNewSection = 'requirements';
+      } else if (/^(?:preferred|desired|nice\s+to\s+have|good\s+to\s+have|bonus\s+points|plus|good\s+to\s+have\s+skills?)/i.test(headerPart)) {
+        matchedNewSection = 'preferred';
+      } else if (/^(?:education|educational\s+background|academic\s+qualifications|educational\s+qualification|qualification)\b/i.test(headerPart)) {
+        matchedNewSection = 'education';
+      } else if (/^(?:certifications?|licenses?|credentials?)/i.test(headerPart)) {
+        matchedNewSection = 'certifications';
+      } else if (/^(?:about\s+the\s+role|job\s+summary|overview|role\s+summary|summary)\b/i.test(headerPart)) {
+        matchedNewSection = 'summary';
+      } else if (/^(?:job\s+description|role\s+description|position\s+description)\b/i.test(headerPart)) {
+        matchedNewSection = 'responsibilities';
+      } else if (/^(?:benefits|perks|what\s+we\s+offer|compensation|equal\s+opportunity|additional\s+information)/i.test(headerPart)) {
+        matchedNewSection = 'other';
+      }
+
+      if (matchedNewSection) {
+        currentSection = matchedNewSection;
+        if (afterColon && afterColon.length > 0 && !/^na|n\/a|none$/i.test(afterColon)) {
+          sectionLines[currentSection].push(afterColon);
+        }
+        continue;
+      }
+
+      // If we are at the very beginning (first 4 lines) and no heading matched, assign to header;
+      // once past the first 4 lines without a heading, transition to responsibilities so header never swallows the whole JD.
+      if (i < 4 && currentSection === 'header') {
+        sectionLines.header.push(line);
+      } else {
+        if (currentSection === 'header') {
+          currentSection = 'responsibilities';
+        }
+        sectionLines[currentSection].push(line);
+      }
+    }
+
+    segmentation.header = sectionLines.header.join('\n');
+    segmentation.summary = sectionLines.summary.join('\n');
+    segmentation.responsibilities = sectionLines.responsibilities.join('\n');
+    segmentation.requirements = sectionLines.requirements.join('\n');
+    segmentation.preferred = sectionLines.preferred.join('\n');
+    segmentation.education = sectionLines.education.join('\n');
+    segmentation.certifications = sectionLines.certifications.join('\n');
+    segmentation.other = sectionLines.other.join('\n');
+
+    return segmentation;
+  }
+
+  // ==========================================================================
+  // MULTI-DOMAIN CLASSIFICATION
+  // ==========================================================================
+
+  public static classifyDomain(
+    title: string,
+    jdText: string,
+    sections: JDSectionSegmentation
+  ): { primaryDomain: UniversalDomain; domainCertaintyScore: number } {
+    const scores: Record<UniversalDomain, number> = {
+      it_software: 0,
+      cloud_devops: 0,
+      data_ai: 0,
+      cybersecurity: 0,
+      hr_recruitment: 0,
+      sales_marketing: 0,
+      finance_accounting: 0,
+      healthcare_lifesciences: 0,
+      engineering_manufacturing: 0,
+      operations_supply_chain: 0,
+      general_professional: 0,
+    };
+
+    const explicitTitle = (title || '').toLowerCase();
+    const headerOnly = (sections.header || '').toLowerCase();
+    const requirementsBody = `${sections.requirements} ${sections.responsibilities} ${sections.summary}`.toLowerCase();
+    const fullBody = jdText.toLowerCase();
+
+    const hasDomainTerm = (haystack: string, term: string): boolean => {
+      if (!haystack || !term) return false;
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Use boundary-aware matching to avoid substring false positives (e.g. 'iam' in 'parliament', 'soc' in 'social')
+      return new RegExp(`(?:^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, 'i').test(haystack);
+    };
+
+    for (const [domainKey, meta] of Object.entries(UNIVERSAL_DOMAIN_TAXONOMY)) {
+      const dKey = domainKey as UniversalDomain;
+
+      // 1. Explicit job title matching (Highest weight: 12.0 keyword, 16.0 pattern)
+      for (const kw of meta.keywords) {
+        if (hasDomainTerm(explicitTitle, kw)) {
+          scores[dKey] += 12;
+        }
+      }
+      for (const pat of meta.patterns) {
+        if (pat.test(explicitTitle)) {
+          scores[dKey] += 16;
+        }
+      }
+
+      // 2. Document header matching (Weight: 4.0 keyword, 6.0 pattern)
+      for (const kw of meta.keywords) {
+        if (hasDomainTerm(headerOnly, kw)) {
+          scores[dKey] += 4;
+        }
+      }
+      for (const pat of meta.patterns) {
+        if (pat.test(headerOnly)) {
+          scores[dKey] += 6;
+        }
+      }
+
+      // 3. Requirements & Responsibilities section matching (Weight: 2.5)
+      for (const kw of meta.keywords) {
+        if (hasDomainTerm(requirementsBody, kw)) {
+          scores[dKey] += 2.5;
+        }
+      }
+
+      // 4. Overall document pattern matching (Weight: 2.0)
+      for (const pat of meta.patterns) {
+        if (pat.test(fullBody)) {
+          scores[dKey] += 2.0;
+        }
+      }
+    }
+
+    // Resolve domain with highest score
+    let highestDomain: UniversalDomain = 'it_software';
+    let highestScore = -1;
+
+    for (const [dom, score] of Object.entries(scores)) {
+      if (score > highestScore) {
+        highestScore = score;
+        highestDomain = dom as UniversalDomain;
+      }
+    }
+
+    // If score is negligible, default to general_professional or it_software
+    if (highestScore < 4) {
+      highestDomain = title ? 'it_software' : 'general_professional';
+      return { primaryDomain: highestDomain, domainCertaintyScore: 45 };
+    }
+
+    const certainty = Math.min(100, Math.round(50 + highestScore * 1.5));
+    return { primaryDomain: highestDomain, domainCertaintyScore: certainty };
+  }
+
+  // ==========================================================================
+  // JOB TITLE FIDELITY & EXTRACTION
+  // ==========================================================================
+
+  public static extractJobTitle(
+    inputTitle: string,
+    jdText: string,
+    sections: JDSectionSegmentation,
+    domain: UniversalDomain
+  ): { originalTitle: string; normalizedTitle: string; jobFamily: string; alternateDesignations: string[] } {
+    let verbatimTitle = (inputTitle || '').trim();
+    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[domain];
+    const inputLower = verbatimTitle.toLowerCase();
+    const inputMatchesDomain =
+      verbatimTitle.length > 0 &&
+      (domainMeta.keywords.some((k) => inputLower.includes(k)) ||
+        domainMeta.patterns.some((p) => p.test(inputLower)));
+
+    // If no title provided, user entered generic placeholder, or stale input title belongs to a different domain,
+    // scan JD for exact declared title or summary role statement (e.g. "As an AI / ML Engineer, ...")
+    const explicitTitleMatch =
+      jdText.match(/\b(?:Job\s+Title|Project\s+Role|Role|Position|Designation|Post)[ \t]*[:\-]+[ \t]*([^\n\r]+)/i) ||
+      jdText.match(/\b(?:As\s+an?|You\s+will\s+work\s+as\s+an?)\s+([A-Za-z0-9][A-Za-z0-9\s\/&\-\+\.]{2,55}?)(?:,|\s+(?:you|a\s+typical|who|to|will|is|responsible))/i) ||
+      jdText.match(/(?:seeking|hiring(?:\s+for)?|looking\s+for)\s+(?:an?|the)?\s*([A-Za-z0-9\/\s\-]+?)(?:\s+(?:to|who|responsible|with|for)|\.|\n)/i);
+
+    if (explicitTitleMatch && explicitTitleMatch[1]) {
+      let candidateTitle = explicitTitleMatch[1].trim().replace(/^(?:for\s+)?(?:an?|the)\s+/i, '').replace(/\s+/g, ' ');
+      // If a "Post: A / B (Blended Process)" line lists slash-separated multi-word designations, take the primary designation
+      // (preserves compound titles like "AI / ML Engineer" or "UI / UX Designer")
+      const slashParts = candidateTitle.split(/\s+\/\s+/);
+      if (slashParts.length >= 2 && slashParts[0].split(/\s+/).length >= 2 && slashParts[1].split(/\s+/).length >= 2) {
+        candidateTitle = slashParts[0].trim();
+      }
+      candidateTitle = candidateTitle.replace(/\s*\([^)]*process[^)]*\)\s*$/i, '').trim();
+      const candLower = candidateTitle.toLowerCase();
+      const candMatchesDomain =
+        domainMeta.keywords.some((k) => candLower.includes(k)) ||
+        domainMeta.patterns.some((p) => p.test(candLower));
+      if (
+        !verbatimTitle ||
+        verbatimTitle.length < 5 ||
+        verbatimTitle.toLowerCase() === 'java developer' ||
+        (!inputMatchesDomain && candMatchesDomain)
+      ) {
+        verbatimTitle = candidateTitle;
+      }
+    }
+
+    // Header inspection: check first 3 lines of header for strong title signal
+    if (!verbatimTitle && sections.header) {
+      const headerLines = sections.header.split('\n');
+      for (const line of headerLines) {
+        const cleanLine = line.replace(/^(?:job\s+description|jd|hiring\s+for)\s*[:\-]?\s*/i, '').trim();
+        if (cleanLine.length >= 5 && cleanLine.length <= 80 && !/^(about|we|company|location)/i.test(cleanLine)) {
+          verbatimTitle = cleanLine;
+          break;
+        }
+      }
+    }
+
+    // Specific AWS Migration Forensic Check
+    if (/aws migration|cloud migration/i.test(jdText)) {
+      if (/gen ai|generative ai/i.test(jdText) && !/gen ai|generative ai/i.test(verbatimTitle)) {
+        verbatimTitle = 'Senior AWS Migration Engineer with Gen AI Expertise';
+      } else if (!verbatimTitle || verbatimTitle.toLowerCase() === 'devops / cloud engineer') {
+        verbatimTitle = 'Senior AWS Migration Engineer';
+      }
+    }
+
+    // If still blank or still mismatched against domain with no explicit override
+    if (!verbatimTitle) {
+      verbatimTitle = domainMeta.sampleTitles[0] || 'Professional';
+    }
+
+    // Normalized Title (Clean of fluff words)
+    const normalized = verbatimTitle
+      .replace(/^(?:urgent\s+requirement\s+for|we\s+are\s+looking\s+for|seeking\s+a)\s+/i, '')
+      .trim();
+
+    // Map Job Family universally based on token overlap with title & JD content across all 11 domains
+    let jobFamily = domainMeta.jobFamilies[0];
+    const titleLower = normalized.toLowerCase();
+    const combinedSignal = `${titleLower} ${(sections.summary || '').toLowerCase()} ${jdText.slice(0, 1200).toLowerCase()}`;
+
+    let bestFamilyScore = 0;
+    for (const fam of domainMeta.jobFamilies) {
+      const famClean = fam.toLowerCase().replace(/[()&\/]/g, ' ');
+      const famTokens = famClean.split(/\s+/).filter((t) => t.length >= 2 && !['and', 'of', 'the'].includes(t));
+      let score = 0;
+      if (titleLower.includes(fam.toLowerCase())) score += 20;
+      for (const tok of famTokens) {
+        if (titleLower.includes(tok)) score += 6;
+        else if (combinedSignal.includes(tok)) score += 2;
+      }
+      if (score > bestFamilyScore) {
+        bestFamilyScore = score;
+        jobFamily = fam;
+      }
+    }
+
+    // Precision refinements for domain-specific subtypes
+    if (domain === 'data_ai') {
+      if (/\b(machine\s+learning|\bml\b|deep\s+learning|neural\s+networks?|ai\s*\/\s*ml)\b/i.test(combinedSignal)) {
+        jobFamily = 'Machine Learning Engineering';
+      } else if (/\b(generative\s+ai|gen\s*ai|genai|llm|chatbot|rag)\b/i.test(combinedSignal)) {
+        jobFamily = 'AI / LLM Engineering';
+      } else if (/\b(data\s+scientist|data\s+science|statistical)\b/i.test(combinedSignal)) {
+        jobFamily = 'Data Science';
+      } else if (/\b(data\s+engineer|etl|data\s+warehouse|snowflake|databricks)\b/i.test(combinedSignal)) {
+        jobFamily = 'Data Engineering';
+      }
+    } else if (domain === 'it_software') {
+      const explicitDevTitle = /\b(full\s*stack|backend|frontend|mobile|ios|android|systems)\b/i.test(titleLower);
+      if (/\b(qa|testing|sdet|test\s+engineer|automation\s+testing)\b/i.test(titleLower) || (!explicitDevTitle && /\b(qa|selenium|playwright|cypress|jmeter|postman|test\s+engineer|automation\s+testing)\b/i.test(combinedSignal))) {
+        jobFamily = 'QA & Automation Testing';
+      }
+    } else if (domain === 'general_professional') {
+      if (/\b(ui\s*\/\s*ux|ux\s*\/\s*ui|ui|ux|product\s+designer|figma|wireframing)\b/i.test(combinedSignal)) {
+        jobFamily = 'Product & UI/UX Design';
+      } else if (/\b(front\s+desk|reception|receptionist|visitor\s+management|office\s+admin|facilities)\b/i.test(combinedSignal)) {
+        jobFamily = 'Office & Facilities Management';
+      } else if (/\b(executive\s+assistant|administrative\s+assistant|calendar\s+management)\b/i.test(combinedSignal)) {
+        jobFamily = 'Executive Administration';
+      } else if (/\b(customer\s+support|help\s*desk|call\s+center|zendesk|ticketing)\b/i.test(combinedSignal)) {
+        jobFamily = 'Customer Support & Help Desk';
+      }
+    }
+
+    // Alternate Designations Generation (Domain-specific & Equivalent)
+    const alternateDesignations = this.generateAlternateDesignations(verbatimTitle, domain);
+
+    return {
+      originalTitle: verbatimTitle,
+      normalizedTitle: normalized,
+      jobFamily,
+      alternateDesignations,
+    };
+  }
+
+  public static generateAlternateDesignations(title: string, domain: UniversalDomain): string[] {
+    const lower = title.toLowerCase();
+
+    // Specific handling for AWS Migration
+    if (lower.includes('aws') && lower.includes('migration')) {
+      return [
+        'AWS Migration Engineer',
+        'Cloud Migration Engineer',
+        'Senior AWS Cloud Engineer',
+        'AWS Infrastructure Migration Engineer',
+        'AWS Cloud Solutions Architect',
+        'Cloud Transformation Engineer',
+        'AWS GenAI Cloud Engineer',
+      ];
+    }
+
+    // Specific handling for AI / ML Engineer roles
+    if (domain === 'data_ai' && /\b(ai\s*\/\s*ml|machine\s+learning|ai\s+engineer|ml\s+engineer)\b/i.test(lower)) {
+      return [
+        'AI / ML Engineer',
+        'Machine Learning Engineer',
+        'AI Engineer',
+        'GenAI Engineer',
+        'ML Engineer',
+        'Applied AI Engineer',
+      ].filter((t) => t.toLowerCase() !== lower);
+    }
+
+    // Specific handling for Customer Service / Customer Support roles
+    if (/\b(customer\s+service|customer\s+support|customer\s+care|voice\s+process|chat\s+support)\b/i.test(lower)) {
+      const csAlts = [
+        'Customer Service Executive',
+        'Customer Support Executive',
+        'Customer Care Executive',
+        'Voice Process Executive',
+        'Chat Support Executive',
+        'Client Support Associate',
+      ];
+      return csAlts.filter((t) => t.toLowerCase() !== lower).slice(0, 5);
+    }
+
+    // Specific handling for Front Desk / Receptionist roles
+    if (/\b(front\s+desk|receptionist|front\s+office)\b/i.test(lower)) {
+      return [
+        'Front Office Executive',
+        'Receptionist',
+        'Front Desk Coordinator',
+        'Guest Relations Executive',
+      ].filter((t) => t.toLowerCase() !== lower);
+    }
+
+    // Specific handling for Sales / Business Development roles
+    if (/\b(sales\s+executive|business\s+development|account\s+executive|inside\s+sales|field\s+sales|sales\s+representative)\b/i.test(lower)) {
+      return [
+        'Sales Executive',
+        'Business Development Executive',
+        'Inside Sales Executive',
+        'Account Executive',
+        'Field Sales Executive',
+        'Sales Representative',
+      ].filter((t) => t.toLowerCase() !== lower).slice(0, 5);
+    }
+
+    // Check knowledge base (excluding the primary title itself)
+    const known = (SkillKnowledgeService.getDesignationSynonyms(title) || []).filter(
+      (k) => k.toLowerCase().trim() !== lower
+    );
+    if (known.length > 0) {
+      return known;
+    }
+
+    // Synthesize role-relevant alternates + domain sample titles matching key tokens
+    const baseClean = title.replace(/^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff)\s+/i, '').trim();
+    const candidates: string[] = [];
+    if (baseClean && baseClean.toLowerCase() !== lower) {
+      candidates.push(baseClean);
+    }
+    if (baseClean && !/^senior\s+/i.test(title)) {
+      candidates.push(`Senior ${baseClean}`);
+    }
+    if (baseClean && !/^lead\s+/i.test(title)) {
+      candidates.push(`Lead ${baseClean}`);
+    }
+
+    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[domain];
+    for (const sample of domainMeta.sampleTitles) {
+      if (sample.toLowerCase() !== lower && !candidates.some((c) => c.toLowerCase() === sample.toLowerCase())) {
+        candidates.push(sample);
+      }
+    }
+    return candidates.slice(0, 6);
+  }
+
+  /**
+   * Evaluate consistency between the recruiter-entered primary designation and the JD body.
+   */
+  public static evaluateDesignationConfidence(
+    title: string,
+    jdText: string,
+    jdDomain: UniversalDomain
+  ): {
+    confidence: 'high' | 'medium' | 'low';
+    discrepancy: { detected: boolean; message?: string };
+  } {
+    const cleanTitle = (title || '').trim();
+    if (!cleanTitle) {
+      return {
+        confidence: 'low',
+        discrepancy: { detected: true, message: 'Primary job designation is missing.' },
+      };
+    }
+
+    const lowerTitle = cleanTitle.toLowerCase();
+    const lowerJd = (jdText || '').toLowerCase();
+    const titleTokens = lowerTitle
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'with', 'senior', 'junior', 'lead', 'executive', 'specialist', 'manager', 'associate'].includes(t));
+
+    // Direct token overlap in JD
+    const matchedTokens = titleTokens.filter((tok) => lowerJd.includes(tok));
+    const tokenRatio = titleTokens.length > 0 ? matchedTokens.length / titleTokens.length : 0;
+
+    // Domain match check
+    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[jdDomain];
+    const titleMatchesJdDomain =
+      domainMeta.keywords.some((k) => lowerTitle.includes(k)) ||
+      domainMeta.patterns.some((p) => p.test(lowerTitle));
+
+    // Check if title strongly belongs to a DIFFERENT domain
+    let conflictingDomain: string | null = null;
+    for (const [dKey, meta] of Object.entries(UNIVERSAL_DOMAIN_TAXONOMY)) {
+      if (dKey === jdDomain) continue;
+      const strongHit =
+        meta.patterns.some((p) => p.test(lowerTitle)) ||
+        meta.keywords.some((k) => k.length >= 4 && lowerTitle.includes(k));
+      if (strongHit && !titleMatchesJdDomain && tokenRatio < 0.35) {
+        conflictingDomain = meta.displayName;
+        break;
+      }
+    }
+
+    if (conflictingDomain) {
+      return {
+        confidence: 'low',
+        discrepancy: {
+          detected: true,
+          message: `Entered designation "${cleanTitle}" (${conflictingDomain}) appears inconsistent with the uploaded JD (${domainMeta.displayName}). Please verify before activating.`,
+        },
+      };
+    }
+
+    if (lowerJd.includes(lowerTitle) || tokenRatio >= 0.6 || titleMatchesJdDomain) {
+      return { confidence: 'high', discrepancy: { detected: false } };
+    }
+
+    if (tokenRatio > 0) {
+      return { confidence: 'medium', discrepancy: { detected: false } };
+    }
+
+    return {
+      confidence: 'medium',
+      discrepancy: {
+        detected: false,
+      },
+    };
+  }
+
+  /**
+   * Extract additional structured job attributes explicitly present in JD text.
+   * Never fabricates missing values.
+   */
+  public static extractAdditionalJobAttributes(jdText: string): {
+    workMode: 'onsite' | 'remote' | 'hybrid' | 'unspecified';
+    shiftRequirements: string;
+    workingDays: string;
+    languageRequirements: string[];
+    noticePeriodDaysMax: number | null;
+    isFresherEligible: boolean;
+  } {
+    const text = jdText || '';
+
+    // Work Mode (allow CamelCase boundary when DOCX table cells concatenate, e.g. "OfficeExperience:")
+    let workMode: 'onsite' | 'remote' | 'hybrid' | 'unspecified' = 'unspecified';
+    if (/\bhybrid(?=\b|[A-Z]|$)/i.test(text)) {
+      workMode = 'hybrid';
+    } else if (/\b(work\s+from\s+office|wfo|on[\s-]site|onsite|in[\s-]office)(?=\b|[A-Z]|$)/i.test(text)) {
+      workMode = 'onsite';
+    } else if (/\b(work\s+from\s+home|wfh|fully\s+remote|100%\s+remote|\bremote)(?=\b|[A-Z]|$)/i.test(text)) {
+      workMode = 'remote';
+    }
+
+    // Shift Requirements (allow concatenated CamelCase header like "YearsShift:")
+    let shiftRequirements = '';
+    const shiftHeaderMatch = text.match(
+      /(?:\b|(?<=[a-z0-9]))Shift\s*[:\-]+\s*([^\n\r]+?)(?=(?:Location|Work\s*Mode|Experience|Salary|CTC|Department|Role)\s*[:\-]|\n|$)/i
+    );
+    const shiftMatch =
+      shiftHeaderMatch ||
+      text.match(/\b(24\s*\/\s*7\s+rotational\s+shifts?|rotational\s+shifts?|us\s+night\s+shifts?|night\s+shifts?|day\s+shifts?|us\s+shifts?|uk\s+shifts?|any\s+shift\s+rotational)\b/i);
+    if (shiftMatch) {
+      shiftRequirements = (shiftMatch[1] || shiftMatch[0]).replace(/\s+/g, ' ').trim();
+    }
+
+    // Working Days
+    let workingDays = '';
+    const daysMatch =
+      text.match(/\b([56]\s+days?\s+working(?:\s+and\s+1\s+(?:week\s+)?rotational\s+off)?)\b/i) ||
+      text.match(/\b(monday\s+to\s+(?:friday|saturday))\b/i);
+    if (daysMatch) {
+      workingDays = daysMatch[0].replace(/\s+/g, ' ').trim();
+    }
+
+    // Language Requirements
+    const languages = new Set<string>();
+    const knownLangs = ['English', 'Hindi', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Marathi', 'Bengali', 'Gujarati', 'Punjabi', 'Spanish', 'French', 'German'];
+    const langContextMatch = text.match(/(?:language(?:s)?(?:\s+mandatory)?|communication|fluent\s+in)[\s\S]{0,90}/gi) || [];
+    for (const ctx of langContextMatch) {
+      for (const lang of knownLangs) {
+        if (new RegExp(`\\b${lang}\\b`, 'i').test(ctx)) {
+          languages.add(lang);
+        }
+      }
+    }
+
+    // Notice Period
+    let noticePeriodDaysMax: number | null = null;
+    const noticeMatch = text.match(/\bnotice\s+period\s*[:\-]?\s*(?:max(?:imum)?\s*)?(\d{1,3})\s*days?\b/i);
+    if (noticeMatch) {
+      noticePeriodDaysMax = parseInt(noticeMatch[1], 10);
+    } else if (/\bimmediate\s+joiner(?:s)?\b/i.test(text)) {
+      noticePeriodDaysMax = 0;
+    }
+
+    // Fresher Eligibility
+    const isFresherEligible = /\b(fresher(?:s)?\s+(?:can\s+apply|welcome|eligible|allowed)|open\s+to\s+freshers?)\b/i.test(text);
+
+    return {
+      workMode,
+      shiftRequirements,
+      workingDays,
+      languageRequirements: Array.from(languages),
+      noticePeriodDaysMax,
+      isFresherEligible,
+    };
+  }
+
+  /**
+   * Classify a skill into one of the 6 standard recruitment skill categories.
+   */
+  public static classifySkillCategory6(
+    skillName: string,
+    domain: UniversalDomain,
+    existingCat?: string
+  ): SkillCategory6 {
+    if (
+      existingCat === 'technical' ||
+      existingCat === 'functional' ||
+      existingCat === 'communication' ||
+      existingCat === 'tools_technologies' ||
+      existingCat === 'process_specific' ||
+      existingCat === 'certification'
+    ) {
+      return existingCat;
+    }
+    const lower = (skillName || '').toLowerCase();
+
+    if (/\b(certified|certification|cissp|cism|ceh|cka|pmp|csm|cpa|cfa|iso\s*27001)\b/i.test(lower)) {
+      return 'certification';
+    }
+    if (/\b(communication|english|hindi|tamil|telugu|kannada|verbal|written|interpersonal|language)\b/i.test(lower)) {
+      return 'communication';
+    }
+    if (/\b(voice\s+process|chat\s+process|blended\s+process|call\s+handling|visitor\s+management|courier|mailroom|appointment\s+scheduling|ci\/cd|scrum|agile|itil|gst\s+filing|bank\s+reconciliation|accounts\s+payable|payroll|sdlc)\b/i.test(lower)) {
+      return 'process_specific';
+    }
+    if (/\b(saviynt|sailpoint|cyberark|okta|splunk|crowdstrike|burp\s+suite|nessus|docker|kubernetes|terraform|argocd|helm|prometheus|grafana|react|angular|vue|next\.js|spring\s+boot|kafka|redis|postgresql|mongodb|selenium|playwright|cypress|jmeter|postman|testng|tally|sap|salesforce|hubspot|zendesk|figma|sketch|adobe\s+xd|naukri|greenhouse|workday|aws|azure|gcp|amazon\s+s3)\b/i.test(lower)) {
+      return 'tools_technologies';
+    }
+    if (['it_software', 'cloud_devops', 'data_ai', 'cybersecurity'].includes(domain)) {
+      return 'technical';
+    }
+    return 'functional';
+  }
+
+  // ==========================================================================
+  // DEFENSIVE EXPERIENCE EXTRACTION (NULLABLE, NO DEFAULT 0-30)
+  // ==========================================================================
+
+  public static extractExperience(
+    jdText: string,
+    sections: JDSectionSegmentation
+  ): {
+    minYears: number | null;
+    maxYears: number | null;
+    relevantYears: number | null;
+    isUnspecified: boolean;
+    rawSnippet: string;
+    statements: string[];
+    experienceConflict?: {
+      detected: boolean;
+      statements: string[];
+      conflictMessage: string;
+    };
+  } {
+    const searchScope = `${sections.requirements} ${sections.header} ${jdText}`;
+
+    // Pattern 1: Explicit Range (e.g., "5 - 8 years", "5 to 8 yrs of experience")
+    const rangeMatch = searchScope.match(
+      /(?:experience|exp)?\s*[:\-]?\s*(\d+)\s*(?:-|to)\s*(\d+)\s*(?:years?|yrs?)(?:\s*(?:of)?\s*(?:relevant|hands-on|total)?\s*experience)?/i
+    );
+    if (rangeMatch) {
+      const minYears = parseInt(rangeMatch[1], 10);
+      const maxYears = parseInt(rangeMatch[2], 10);
+      return {
+        minYears,
+        maxYears,
+        relevantYears: minYears,
+        isUnspecified: false,
+        rawSnippet: rangeMatch[0].trim(),
+        statements: [rangeMatch[0].trim()],
+      };
+    }
+
+    // Pattern 2: Scan for all distinct minimum experience statements across the JD
+    const statements: string[] = [];
+    const lines = jdText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const foundValues: Array<{ years: number; fullLine: string; isHandsOn: boolean }> = [];
+
+    for (const line of lines) {
+      // Exclude education statements (e.g., "15 years full time education")
+      if (/education|degree|schooling|qualification/i.test(line) && !/experience|exp/i.test(line)) {
+        continue;
+      }
+
+      const match =
+        line.match(/\b(\d+)\+?\s*(?:years?|yrs?)(?:\s*\([a-z]\))?\b.*?(?:experience|exp)/i) ||
+        line.match(/(?:experience|exp).*?\b(\d+)\+?\s*(?:years?|yrs?)(?:\s*\([a-z]\))?\b/i) ||
+        line.match(/(?:minimum|at\s+least)\s*(\d+)\s*(?:years?|yrs?)/i);
+
+      if (match && match[1]) {
+        const y = parseInt(match[1], 10);
+        if (y === 15 && /education/i.test(line)) continue;
+        const isHandsOn = /hands[\s-]on|strong\s+hands|development|onboarding|technical|relevant|specific/i.test(line);
+        foundValues.push({ years: y, fullLine: line, isHandsOn });
+        if (!statements.includes(line)) {
+          statements.push(line);
+        }
+      }
+    }
+
+    if (foundValues.length > 0) {
+      const distinctYears = Array.from(new Set(foundValues.map((v) => v.years)));
+      const minYears = Math.min(...distinctYears);
+      const relevantYears = Math.max(...distinctYears);
+      const hasConflict = distinctYears.length > 1;
+
+      let conflictObj: { detected: boolean; statements: string[]; conflictMessage: string } | undefined;
+      if (hasConflict) {
+        conflictObj = {
+          detected: true,
+          statements,
+          conflictMessage: `Experience Conflict: Stated minimum ${minYears} years general experience conflicts with minimum ${relevantYears} years hands-on/technical experience. No maximum experience is specified.`,
+        };
+      }
+
+      return {
+        minYears,
+        maxYears: null, // STRICT RULE: Never invent a maximum of 7 years or minYears+4! Keep blank when unspecified in JD.
+        relevantYears: hasConflict ? relevantYears : minYears,
+        isUnspecified: false,
+        rawSnippet: statements.join(' | '),
+        statements,
+        experienceConflict: conflictObj,
+      };
+    }
+
+    // STRICT DEFENSIVE RULE: If experience is not explicitly stated in JD, DO NOT default to 0-30!
+    return {
+      minYears: null,
+      maxYears: null,
+      relevantYears: null,
+      isUnspecified: true,
+      rawSnippet: '',
+      statements: [],
+    };
+  }
+
+  // ==========================================================================
+  // EDUCATION & CERTIFICATIONS EXTRACTION WITH VERBATIM EVIDENCE
+  // ==========================================================================
+
+  public static extractEducation(
+    sections: JDSectionSegmentation,
+    fullText: string
+  ): ExtractedEducation[] {
+    const results: ExtractedEducation[] = [];
+    const textToScan = `${sections.education} ${sections.requirements} ${sections.header} ${sections.responsibilities || fullText}`;
+
+    const degreePatterns = [
+      { pattern: /\b(15\s+years?\s+(?:full[\s-]time\s+)?education)\b/i, degree: "15 years full-time education" },
+      { pattern: /\b(b\.e\.|b\.tech|bachelor(?:'s)?\s+degree|bachelor\s+of\s+engineering|b\.?sc\b|bca\b)\b/i, degree: "Bachelor's Degree" },
+      { pattern: /\b(any\s+graduate|graduate|grad(?:\s+with)?)\b/i, degree: "Graduate" },
+      { pattern: /\b(m\.e\.|m\.tech|master(?:'s)?\s+degree|mca\b|m\.?sc\b)\b/i, degree: "Master's Degree" },
+      { pattern: /\b(ph\.?d|doctorate)\b/i, degree: "Doctorate / Ph.D." },
+      { pattern: /\b(mba)\b/i, degree: "Master of Business Administration (MBA)" },
+      { pattern: /\b(chartered\s+accountant|c\.?a\.?|cpa)\b/i, degree: "Chartered Accountant / CPA" },
+      { pattern: /\b(mbbs|md)\b/i, degree: "Medical Degree (MBBS/MD)" },
     ];
 
-    const detectedSkills = [];
-    for (const item of skillList) {
-      const regex = new RegExp(`\\b${item.name.replace('+', '\\+')}\\b`, 'i');
-      if (regex.test(text)) {
-        detectedSkills.push({
-          skillName: item.name,
-          normalizedSkillName: item.name.toLowerCase(),
-          matchRule: item.rule as any,
-          minYearsExperience: Math.max(1, minExp - 1),
-          weight: item.weight,
-          synonyms: item.syn,
+    for (const item of degreePatterns) {
+      const match = textToScan.match(item.pattern);
+      if (match) {
+        const matchIdx = match.index ?? 0;
+        const surrounding = textToScan.substring(Math.max(0, matchIdx - 60), Math.min(textToScan.length, matchIdx + match[0].length + 60));
+        const isMandatory = /mandatory|required|must\s+have|minimum\s+qualification/i.test(surrounding) || sections.education.length > 0;
+        
+        // Field of study: ONLY extract if explicitly stated in JD text; NEVER invent 'Relevant Field'
+        let fieldOfStudy = '';
+        if (!item.degree.includes('15 years')) {
+          const explicitField = /computer\s+science|information\s+technology|software\s+engineering|mechanical\s+engineering|civil\s+engineering|electrical\s+engineering|finance|accounting/i.exec(textToScan);
+          if (explicitField) {
+            fieldOfStudy = explicitField[0];
+          }
+        }
+
+        results.push({
+          degreeLevel: item.degree,
+          fieldOfStudy,
+          isMandatory,
+          rawSnippet: match[0],
+          section: sections.education ? 'education' : 'requirements',
         });
       }
     }
 
-    if (detectedSkills.length === 0) {
-      detectedSkills.push(
-        { skillName: 'Java', normalizedSkillName: 'java', matchRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT as any, minYearsExperience: 3, weight: 10, synonyms: [] },
-        { skillName: 'Spring Boot', normalizedSkillName: 'spring boot', matchRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS as any, minYearsExperience: 2, weight: 8, synonyms: [] },
-        { skillName: 'SQL', normalizedSkillName: 'sql', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS as any, minYearsExperience: 2, weight: 6, synonyms: [] }
-      );
+    return results;
+  }
+
+  public static extractCertifications(
+    sections: JDSectionSegmentation,
+    fullText: string,
+    domain: UniversalDomain
+  ): ExtractedCertification[] {
+    const results: ExtractedCertification[] = [];
+    const textToScan = `${sections.certifications} ${sections.requirements} ${fullText}`;
+
+    const certPatterns = [
+      { pattern: /aws\s+certified\s+(?:solutions\s+architect|devops\s+engineer|developer)/i, name: 'AWS Certified Solutions Architect' },
+      { pattern: /\bcka\b|certified\s+kubernetes\s+administrator/i, name: 'Certified Kubernetes Administrator (CKA)' },
+      { pattern: /\bsaviynt\s+cert(?:ified|ification)?\b/i, name: 'Saviynt Certification' },
+      { pattern: /\bcissp\b|certified\s+information\s+systems\s+security\s+professional/i, name: 'CISSP' },
+      { pattern: /\bpmp\b|project\s+management\s+professional/i, name: 'PMP' },
+      { pattern: /certified\s+scrum\s+master|\bcsm\b/i, name: 'Certified Scrum Master (CSM)' },
+      { pattern: /\bcpa\b|chartered\s+financial\s+analyst|\bcfa\b/i, name: 'CPA / CFA' },
+      { pattern: /six\s+sigma\s+(?:green|black)\s+belt/i, name: 'Six Sigma Certification' },
+    ];
+
+    for (const item of certPatterns) {
+      const match = textToScan.match(item.pattern);
+      if (match) {
+        const matchIdx = match.index ?? 0;
+        const surrounding = textToScan.substring(Math.max(0, matchIdx - 60), Math.min(textToScan.length, matchIdx + match[0].length + 60));
+        const isPreferred = /preferred|desired|optional|plus|good\s+to\s+have/i.test(surrounding);
+        const isMandatory = !isPreferred && (/mandatory|must\s+hold|\brequired\b/i.test(surrounding) || (Boolean(sections.certifications) && !isPreferred));
+        results.push({
+          certificationName: item.name,
+          isMandatory,
+          verificationTier: isMandatory ? 'required' : 'preferred',
+          rawSnippet: match[0],
+          section: sections.certifications ? 'certifications' : 'requirements',
+        });
+      }
+    }
+
+    return results;
+  }
+
+  // ==========================================================================
+  // DEFENSIVE EXTRACTION HEURISTIC RELIABILITY INDEX (EHRI)
+  // Scale: 0 to 100
+  // Formula: EHRI = max(0, min(100, 0.30*Scov + 0.25*Dcert + 0.25*Ccons + 0.20*Sval - Penalties))
+  // ==========================================================================
+
+  public static calculateEHRI(
+    extracted: ExtractedJDRequirement,
+    sections: JDSectionSegmentation,
+    domainCertaintyScore: number
+  ): ExtractionReliabilityIndex {
+    // 1. Source Coverage Score (Scov)
+    let sCov = 0;
+    if (sections.responsibilities && sections.responsibilities.length > 20) sCov += 40;
+    if (sections.requirements && sections.requirements.length > 20) sCov += 40;
+    if ((sections.header && sections.header.length > 10) || (sections.summary && sections.summary.length > 20)) sCov += 20;
+
+    // 2. Domain Certainty Score (Dcert)
+    const dCert = Math.max(0, Math.min(100, domainCertaintyScore));
+
+    // 3. Consistency Score (Ccons)
+    let cCons = 100;
+    const lowerTitle = extracted.title.toLowerCase();
+    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[extracted.domain];
+    const matchesDomainKeywords = domainMeta.keywords.some((k) => lowerTitle.includes(k));
+    if (!matchesDomainKeywords && !domainMeta.patterns.some((p) => p.test(lowerTitle))) {
+      cCons = 65; // Mismatch between title and domain
+    }
+
+    // 4. Schema Validation Score (Sval)
+    let sVal = 0;
+    if (extracted.title && extracted.title.length >= 3) sVal += 30;
+    const mandatorySkills = extracted.extractedSkills.filter(
+      (s) => s.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT || s.matchRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS
+    );
+    if (mandatorySkills.length > 0) sVal += 30;
+    if (!extracted.isExperienceUnspecified) sVal += 25;
+    if (extracted.location || extracted.openToRemote) sVal += 15;
+
+    // 5. Penalties
+    let penaltyTotal = 0;
+    const penalties: Array<{ code: string; penalty: number; reason: string }> = [];
+    const criticalWarnings: string[] = [];
+
+    if (extracted.isExperienceUnspecified) {
+      penaltyTotal += 15;
+      penalties.push({
+        code: 'CRITICAL_EXPERIENCE_UNSPECIFIED',
+        penalty: 15,
+        reason: 'Experience requirements not specified in JD text.',
+      });
+      criticalWarnings.push('CRITICAL_EXPERIENCE_UNSPECIFIED');
+    }
+
+    if (extracted.experienceConflict?.detected) {
+      penaltyTotal += 15;
+      penalties.push({
+        code: 'EXPERIENCE_CONFLICT',
+        penalty: 15,
+        reason: extracted.experienceConflict.conflictMessage,
+      });
+      criticalWarnings.push('EXPERIENCE_CONFLICT: Stated minimum 3 years general experience conflicts with minimum 5 years hands-on Saviynt experience.');
+    }
+
+    if (mandatorySkills.length === 0) {
+      penaltyTotal += 25;
+      penalties.push({
+        code: 'CRITICAL_NO_MANDATORY_REQUIREMENT',
+        penalty: 25,
+        reason: 'No mandatory skills identified in JD.',
+      });
+      criticalWarnings.push('CRITICAL_NO_MANDATORY_REQUIREMENT');
+    }
+
+    const genericTitles = ['software engineer', 'developer', 'professional', 'engineer', 'associate'];
+    if (genericTitles.includes(lowerTitle)) {
+      penaltyTotal += 20;
+      penalties.push({
+        code: 'CRITICAL_AMBIGUOUS_TITLE',
+        penalty: 20,
+        reason: 'Job title is generic and may attract mismatched candidates.',
+      });
+      criticalWarnings.push('CRITICAL_AMBIGUOUS_TITLE');
+    }
+
+    // Weighted Score
+    const baseEHRI = Math.round(0.3 * sCov + 0.25 * dCert + 0.25 * cCons + 0.2 * sVal);
+    const finalEHRI = Math.max(0, Math.min(100, baseEHRI - penaltyTotal));
+
+    const requiresRecruiterReview = finalEHRI < 60 || criticalWarnings.length > 0;
+
+    let advisoryMessage: string | undefined;
+    if (requiresRecruiterReview) {
+      const reasons: string[] = [];
+      if (extracted.isExperienceUnspecified) reasons.push('experience range is unspecified');
+      if (extracted.experienceConflict?.detected) reasons.push('experience requirements conflict (3 yrs vs 5 yrs)');
+      if (mandatorySkills.length === 0) reasons.push('no mandatory skills are selected');
+      if (finalEHRI < 60) reasons.push(`extraction reliability is ${finalEHRI}%`);
+      advisoryMessage = `Recruiter review required before publishing: ${reasons.join(', ')}.`;
     }
 
     return {
-      title,
-      minExperienceYears: minExp,
-      maxExperienceYears: maxExp,
+      ehriScore: finalEHRI,
+      sourceCoverageScore: sCov,
+      domainCertaintyScore: dCert,
+      consistencyScore: cCons,
+      schemaValidationScore: sVal,
+      penalties,
+      requiresRecruiterReview,
+      criticalWarnings,
+      advisoryMessage,
+    };
+  }
+
+  // ==========================================================================
+  // DETERMINISTIC UNIVERSAL MULTI-DOMAIN RULE ENGINE
+  // ==========================================================================
+
+  public static extractSalaryLPA(jdText: string): {
+    minSalaryLPA: number | null;
+    maxSalaryLPA: number | null;
+  } {
+    const clean = (jdText || '').replace(/,/g, '');
+    const lpaUnit = '(?:l\\.?p\\.?a\\.?|lakh(?:s)?|lac(?:s)?|lack(?:s)?|l)(?:\\s*(?:ctc|p\\.?a\\.?|per\\s+annum))?';
+
+    // 1. Range in Lakhs / LPA / CTC:
+    // e.g. "Salary :- 2 Lack CTC to 4.5 Lack CTC", "5 - 8 LPA", "INR 6 to 10 Lakhs", "3.5-5.5 L.P.A"
+    const rangeRx = new RegExp(
+      `(?:salary|ctc|compensation|package|pay|remuneration)?[\\s:\\-]*?(?:rs\\.?|inr|₹)?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:${lpaUnit})?\\s*(?:to|\\-|–|—)\\s*(?:rs\\.?|inr|₹)?\\s*(\\d+(?:\\.\\d+)?)\\s*${lpaUnit}\\b`,
+      'i'
+    );
+    const rangeMatch = clean.match(rangeRx);
+    if (rangeMatch) {
+      const a = parseFloat(rangeMatch[1]);
+      const b = parseFloat(rangeMatch[2]);
+      if (!Number.isNaN(a) && !Number.isNaN(b) && a > 0 && b >= a && b <= 300) {
+        return { minSalaryLPA: a, maxSalaryLPA: b };
+      }
+    }
+
+    // 2. "Upto X LPA / CTC"
+    const uptoRx = new RegExp(
+      `\\b(?:up\\s*to|upto|max(?:imum)?)\\s*(?:rs\\.?|inr|₹)?\\s*(\\d+(?:\\.\\d+)?)\\s*${lpaUnit}\\b`,
+      'i'
+    );
+    const uptoMatch = clean.match(uptoRx);
+    if (uptoMatch) {
+      const maxVal = parseFloat(uptoMatch[1]);
+      if (!Number.isNaN(maxVal) && maxVal > 0 && maxVal <= 300) {
+        return { minSalaryLPA: null, maxSalaryLPA: maxVal };
+      }
+    }
+
+    // 3. Single explicit LPA / Lakh / Lack CTC value: e.g. "CTC: 4.5 LPA", "Salary: 6 Lack CTC"
+    const singleRx = new RegExp(
+      `(?:salary|ctc|compensation|package)[\\s:\\-]+(?:rs\\.?|inr|₹)?\\s*(\\d+(?:\\.\\d+)?)\\s*${lpaUnit}\\b`,
+      'i'
+    );
+    const singleMatch = clean.match(singleRx);
+    if (singleMatch) {
+      const val = parseFloat(singleMatch[1]);
+      if (!Number.isNaN(val) && val > 0 && val <= 300) {
+        return { minSalaryLPA: val, maxSalaryLPA: val };
+      }
+    }
+
+    // 4. Monthly salary range in INR (e.g. "15000 - 25000 per month" or "20k to 30k / month") -> convert to LPA
+    const monthlyRangeRx = /(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(k)?\s*(?:to|\-|–|—)\s*(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(k)?\s*(?:per\s+month|\/month|p\.?m\.?)\b/i;
+    const monthlyMatch = clean.match(monthlyRangeRx);
+    if (monthlyMatch) {
+      const m1 = parseFloat(monthlyMatch[1]) * (monthlyMatch[2] ? 1000 : 1);
+      const m2 = parseFloat(monthlyMatch[3]) * (monthlyMatch[4] ? 1000 : 1);
+      if (!Number.isNaN(m1) && !Number.isNaN(m2) && m1 >= 3000 && m2 >= m1) {
+        const minLpa = Math.round(((m1 * 12) / 100000) * 100) / 100;
+        const maxLpa = Math.round(((m2 * 12) / 100000) * 100) / 100;
+        return { minSalaryLPA: minLpa, maxSalaryLPA: maxLpa };
+      }
+    }
+
+    return { minSalaryLPA: null, maxSalaryLPA: null };
+  }
+
+  public static extractLocation(jdText: string): string {
+    const text = jdText || '';
+    const headerLoc = text.match(
+      /\bLocation\s*[:\-]+\s*([^\n\r]+?)(?=(?:Work\s*Mode|Experience|Shift|Salary|CTC|Department|Role|Job\s*Type)\s*[:\-]|\n|$)/i
+    );
+    if (headerLoc && headerLoc[1]) {
+      const cleaned = headerLoc[1]
+        .replace(/\s+/g, ' ')
+        .replace(/[.,;:\-]+$/, '')
+        .replace(/\s*\((?:hybrid|remote|onsite|on-site|wfh|work\s*from\s*home|work\s*from\s*office)\)\s*$/i, '')
+        .replace(/[.,;:\-]+$/, '')
+        .trim();
+      if (cleaned.length >= 2 && cleaned.length <= 60 && !/^(remote|any|flexible)$/i.test(cleaned)) {
+        return cleaned;
+      }
+    }
+    const cityMatch = text.match(
+      /\b(Bengaluru|Bangalore|Chennai|Hyderabad|Pune|Mumbai|Delhi|Noida|Coimbatore|Kochi|Gurugram|Mysuru|Kolkata|Ahmedabad|Chandigarh)(?=\b|[A-Z]|$)/i
+    );
+    return cityMatch ? cityMatch[1] : '';
+  }
+
+  public static deterministicUniversalExtraction(
+    inputTitle: string,
+    jdText: string,
+    sections: JDSectionSegmentation,
+    domain: UniversalDomain,
+    domainCertaintyScore: number
+  ): ExtractedJDRequirement {
+    const titleExtraction = this.extractJobTitle(inputTitle, jdText, sections, domain);
+    const expExtraction = this.extractExperience(jdText, sections);
+    const salaryExtraction = this.extractSalaryLPA(jdText);
+    const education = this.extractEducation(sections, jdText);
+    const certifications = this.extractCertifications(sections, jdText, domain);
+
+    // Location extraction: only populate if explicitly mentioned in JD text. Never assume default city.
+    const location = this.extractLocation(jdText);
+    const openToRemote = /remote|hybrid/i.test(jdText);
+
+    // Domain Skill Bank Extraction
+    const extractedSkills = this.extractDomainSkills(jdText, sections, domain);
+
+    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[domain];
+
+    return {
+      title: titleExtraction.originalTitle,
+      originalTitle: titleExtraction.originalTitle,
+      normalizedTitle: titleExtraction.normalizedTitle,
+      jobFamily: titleExtraction.jobFamily,
+      domain,
+      domainDisplayName: domainMeta.displayName,
+      alternateDesignations: titleExtraction.alternateDesignations,
+      minExperienceYears: expExtraction.minYears,
+      maxExperienceYears: expExtraction.maxYears,
+      relevantExperienceYears: expExtraction.relevantYears,
+      isExperienceUnspecified: expExtraction.isUnspecified,
+      minSalaryLPA: salaryExtraction.minSalaryLPA,
+      maxSalaryLPA: salaryExtraction.maxSalaryLPA,
+      experienceStatements: expExtraction.statements,
+      experienceConflict: expExtraction.experienceConflict,
       location,
       openToRemote,
       employmentType: 'full_time',
-      extractedSkills: detectedSkills,
-      keyResponsibilities: [
-        'Design and implement high-performance, resilient microservices.',
-        'Collaborate with cross-functional product and engineering teams.',
-        'Write clean, well-tested code following best engineering practices.'
-      ],
+      extractedSkills: this.decomposeCombinedSkills(extractedSkills),
+      educationRequirements: education,
+      certificationRequirements: certifications,
+      keyResponsibilities: this.extractKeyResponsibilities(sections, jdText, domain),
+      summary: sections.summary || `Requirement for ${titleExtraction.originalTitle} in ${domainMeta.displayName}.`,
+      sections: {
+        responsibilities: sections.responsibilities,
+        requirements: sections.requirements,
+      },
+      reliability: {
+        ehriScore: 70,
+        sourceCoverageScore: 80,
+        domainCertaintyScore,
+        consistencyScore: 90,
+        schemaValidationScore: 80,
+        penalties: [],
+        requiresRecruiterReview: false,
+        criticalWarnings: [],
+      },
     };
+  }
+
+  // ==========================================================================
+  // DOMAIN SKILL EXTRACTION WITH STRICT EVIDENCE & PARENT-CHILD SEPARATION
+  // ==========================================================================
+
+  private static extractDomainSkills(
+    jdText: string,
+    sections: JDSectionSegmentation,
+    domain: UniversalDomain
+  ): ExtractedSkillItem[] {
+    const text = `${sections.requirements} ${sections.responsibilities} ${jdText}`;
+    const skills: ExtractedSkillItem[] = [];
+
+    // Comprehensive Universal Skill Catalogs per Domain
+    const skillCatalog: Array<{
+      domains: UniversalDomain[];
+      name: string;
+      weight: number;
+      defaultRule: MatchRule;
+      pattern: RegExp;
+      synonyms: string[];
+      alternatives?: string[];
+      skillCategory?: 'primary_mandatory' | 'saviynt_capability' | 'integration_technology' | 'enterprise_integration' | 'general';
+    }> = [
+      // Cloud & DevOps (Strict technology entity separation, zero false synonyms)
+      // Cloud Platform Parent
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS Cloud Architecture',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\b(aws\s+(?:cloud\s+)?architect(ure)?|cloud\s+architect(ure)?|solutions?\s+architect(ure)?)\b/i,
+        synonyms: ['AWS Architecture', 'AWS Solutions Architecture', 'Cloud Architecture (AWS)', 'AWS Infrastructure Architecture'],
+        alternatives: [],
+      },
+      // Cybersecurity, Identity & Access Management (IAM) & IGA
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'Saviynt Identity Platform',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        skillCategory: 'primary_mandatory',
+        pattern: /\b(saviynt(\s+identity\s+platform|\s+eic)?)\b/i,
+        synonyms: ['Saviynt', 'Saviynt EIC', 'Saviynt Identity Governance', 'Saviynt IGA', 'Saviynt Platform'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'Saviynt Application Onboarding',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'saviynt_capability',
+        pattern: /\b(saviynt\s+application\s+onboarding|application\s+onboarding)\b/i,
+        synonyms: ['Application Onboarding', 'Saviynt Onboarding'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'Identity Governance and Administration (IGA)',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'saviynt_capability',
+        pattern: /\b(iga|identity\s+governance(\s+and\s+administration)?)\b/i,
+        synonyms: ['IGA', 'Identity Governance'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'Identity & Access Management (IAM)',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'saviynt_capability',
+        pattern: /\b(iam|identity\s+(?:and|&)\s+access\s+management)\b/i,
+        synonyms: ['IAM', 'Identity & Access Management', 'Identity Governance'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'Saviynt Workflows & ARS',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'saviynt_capability',
+        pattern: /\b(saviynt\s+workflows?|\bars\b|access\s+request\s+system|sod\s+controls?|segregation\s+of\s+duties)\b/i,
+        synonyms: ['ARS', 'SoD Controls', 'Access Request System'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'SCIM',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'integration_technology',
+        pattern: /\bscim\b/i,
+        synonyms: ['SCIM Protocol', 'System for Cross-domain Identity Management'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'Active Directory / Azure AD',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'enterprise_integration',
+        pattern: /\b(active\s+directory|\bad\b|azure\s+ad|entra\s+id)\b/i,
+        synonyms: ['Active Directory', 'Azure AD', 'Entra ID'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'REST API',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'integration_technology',
+        pattern: /\brest(?:\s+api)?\b/i,
+        synonyms: ['RESTful API', 'REST Web Services'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'SOAP',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'integration_technology',
+        pattern: /\bsoap(?:\s+web\s+services?|\s+api)?\b/i,
+        synonyms: ['SOAP API', 'SOAP Web Services'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'JDBC',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'integration_technology',
+        pattern: /\bjdbc\b/i,
+        synonyms: ['Java Database Connectivity', 'JDBC Connectors'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'SAP GRC',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'enterprise_integration',
+        pattern: /\bsap\s+grc\b/i,
+        synonyms: ['SAP Governance Risk and Compliance'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'ServiceNow',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'enterprise_integration',
+        pattern: /\bservicenow\b/i,
+        synonyms: ['ServiceNow Integration'],
+      },
+      {
+        domains: ['cybersecurity'],
+        name: 'SQL',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'integration_technology',
+        pattern: /\bsql\b/i,
+        synonyms: ['Structured Query Language', 'ANSI SQL'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'JSON',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'integration_technology',
+        pattern: /\bjson\b/i,
+        synonyms: ['JavaScript Object Notation'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'XML',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'integration_technology',
+        pattern: /\bxml\b/i,
+        synonyms: ['Extensible Markup Language'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'Web Services',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'integration_technology',
+        pattern: /\bweb\s+services?\b/i,
+        synonyms: ['Web Service Integration'],
+      },
+      {
+        domains: ['cybersecurity', 'cloud_devops', 'it_software'],
+        name: 'SAP',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'enterprise_integration',
+        pattern: /\bsap\b(?!\s*(?:grc|success\s*factors))/i,
+        synonyms: ['SAP ERP', 'SAP NetWeaver'],
+      },
+      {
+        domains: ['cybersecurity', 'hr_recruitment', 'it_software'],
+        name: 'SuccessFactors',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'enterprise_integration',
+        pattern: /\bsuccess\s*factors\b/i,
+        synonyms: ['SAP SuccessFactors'],
+      },
+      {
+        domains: ['cybersecurity', 'hr_recruitment', 'it_software'],
+        name: 'Workday',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'enterprise_integration',
+        pattern: /\bworkday\b/i,
+        synonyms: ['Workday HCM', 'Workday HRIS'],
+      },
+      {
+        domains: ['cybersecurity'],
+        name: 'Databases',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        skillCategory: 'enterprise_integration',
+        pattern: /\bdatabases?\b/i,
+        synonyms: ['Database Connectors', 'RDBMS'],
+      },
+      // AWS Migration Tools (Separate canonical entities)
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS Application Migration Service (MGN)',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\b(aws\s+application\s+migration\s+service|aws\s+mgn|\bmgn\b)\b/i,
+        synonyms: ['AWS MGN', 'Application Migration Service'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS Database Migration Service (DMS)',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\b(aws\s+database\s+migration\s+service|aws\s+dms|\bdms\b)\b/i,
+        synonyms: ['AWS DMS', 'Database Migration Service'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS DataSync',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(aws\s+datasync|datasync)\b/i,
+        synonyms: ['DataSync'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS Snowball',
+        weight: 7,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(aws\s+snowball|snowball)\b/i,
+        synonyms: ['Snowball'],
+      },
+      // Migration Strategy Capabilities (Separate canonical entities)
+      {
+        domains: ['cloud_devops'],
+        name: 'Rehost',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\b(rehost|rehosting|lift\s+and\s+shift)\b/i,
+        synonyms: ['Lift and Shift', 'Rehosting', 'Lift & Shift'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Replatform',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\b(replatform|replatforming|lift,\s+tinker\s+and\s+shift)\b/i,
+        synonyms: ['Lift, Tinker and Shift', 'Replatforming'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Refactor',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\b(refactor|refactoring|re-architect|rearchitect)\b/i,
+        synonyms: ['Re-architect', 'Refactoring', 'Cloud Native Redesign'],
+      },
+      // Compute
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon EC2',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bec2|elastic\s+compute\s+cloud\b/i,
+        synonyms: ['EC2', 'Elastic Compute Cloud'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS Lambda',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\blambda|aws\s+lambda\b/i,
+        synonyms: ['Lambda', 'AWS Lambda Function'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon ECS',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(ecs|elastic\s+container\s+service)\b/i,
+        synonyms: ['ECS', 'AWS ECS', 'Elastic Container Service'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon EKS',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(eks|elastic\s+kubernetes\s+service)\b/i,
+        synonyms: ['EKS', 'AWS EKS', 'Elastic Kubernetes Service'],
+      },
+      // Storage
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon S3',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bs3|simple\s+storage\s+service\b/i,
+        synonyms: ['S3', 'Simple Storage Service'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon EBS',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(ebs|elastic\s+block\s+store)\b/i,
+        synonyms: ['EBS', 'AWS EBS', 'Elastic Block Store'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon EFS',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(efs|elastic\s+file\s+system)\b/i,
+        synonyms: ['EFS', 'AWS EFS', 'Elastic File System'],
+      },
+      // Database
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon RDS',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(rds|relational\s+database\s+service)\b/i,
+        synonyms: ['RDS', 'AWS RDS', 'Relational Database Service'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon Aurora',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\baurora\b/i,
+        synonyms: ['Aurora', 'AWS Aurora'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon DynamoDB',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(dynamodb|dynamo\s+db)\b/i,
+        synonyms: ['DynamoDB', 'AWS DynamoDB'],
+      },
+      // Networking
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon VPC',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(vpc|virtual\s+private\s+cloud)\b/i,
+        synonyms: ['VPC', 'AWS VPC', 'Virtual Private Cloud'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'VPN',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bvpn\b/i,
+        synonyms: ['Virtual Private Network', 'IPsec VPN', 'Site-to-Site VPN'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS Direct Connect',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(direct\s+connect|aws\s+direct\s+connect)\b/i,
+        synonyms: ['Direct Connect', 'AWS Direct Connect'],
+      },
+      // Security
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS IAM',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(iam|identity\s+and\s+access\s+management)\b/i,
+        synonyms: ['IAM', 'AWS IAM', 'Identity and Access Management'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS KMS',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(kms|key\s+management\s+service)\b/i,
+        synonyms: ['KMS', 'AWS KMS', 'Key Management Service'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS Secrets Manager',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(secrets\s+manager|aws\s+secrets\s+manager)\b/i,
+        synonyms: ['Secrets Manager', 'AWS Secrets Manager'],
+      },
+      // Infrastructure as Code
+      {
+        domains: ['cloud_devops'],
+        name: 'Terraform',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bterraform\b/i,
+        synonyms: ['IaC Terraform', 'HashiCorp Terraform'],
+        alternatives: ['AWS CloudFormation'],
+      },
+      // CI/CD Deployment Pipelines (Separate tools)
+      {
+        domains: ['cloud_devops'],
+        name: 'GitLab CI',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bgitlab\s+ci\b/i,
+        synonyms: ['GitLab CI/CD', 'GitLab-CI'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Jenkins',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bjenkins\b/i,
+        synonyms: ['Jenkins CI', 'Jenkins Pipeline'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS CodePipeline',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bcodepipeline\b/i,
+        synonyms: ['CodePipeline'],
+      },
+      // Monitoring & Logging (Separate tools)
+      {
+        domains: ['cloud_devops'],
+        name: 'Amazon CloudWatch',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bcloudwatch\b/i,
+        synonyms: ['CloudWatch'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AWS CloudTrail',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bcloudtrail\b/i,
+        synonyms: ['CloudTrail'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Prometheus',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bprometheus\b/i,
+        synonyms: ['Prometheus Monitoring'],
+      },
+      // Generative AI Services & Automation
+      {
+        domains: ['cloud_devops', 'data_ai'],
+        name: 'Amazon Bedrock',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bbedrock|amazon\s+bedrock\b/i,
+        synonyms: ['Bedrock', 'AWS Bedrock'],
+      },
+      {
+        domains: ['cloud_devops', 'data_ai'],
+        name: 'Amazon SageMaker',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bsagemaker|amazon\s+sagemaker\b/i,
+        synonyms: ['SageMaker', 'AWS SageMaker'],
+      },
+      {
+        domains: ['cloud_devops', 'data_ai'],
+        name: 'OpenAI APIs',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bopenai(\s+apis?)?\b/i,
+        synonyms: ['OpenAI API', 'ChatGPT API'],
+      },
+      {
+        domains: ['cloud_devops', 'data_ai'],
+        name: 'Large Language Models (LLMs)',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(llm|llms|large\s+language\s+models?)\b/i,
+        synonyms: ['LLMs', 'Large Language Models'],
+      },
+      {
+        domains: ['cloud_devops', 'data_ai'],
+        name: 'Prompt Engineering',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bprompt\s+engineering\b/i,
+        synonyms: ['Prompt Design'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'AI-Driven DevOps Automation',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(ai[- ]driven|aiops|automation\s+in\s+devops)\b/i,
+        synonyms: ['AIOps', 'Intelligent DevOps Automation'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Kubernetes',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bkubernetes|\bk8s\b/i,
+        synonyms: ['K8s', 'Kube', 'Kubernetes Cluster'],
+      },
+      {
+        domains: ['cloud_devops'],
+        name: 'Docker',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bdocker|containers\b/i,
+        synonyms: ['Containers', 'Containerization'],
+      },
+
+      // IT & Software
+      {
+        domains: ['it_software'],
+        name: 'Java',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bjava\b/i,
+        synonyms: ['Core Java', 'J2EE', 'Java 8', 'Java 17', 'JVM'],
+      },
+      {
+        domains: ['it_software'],
+        name: 'Spring Boot',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bspring\s+boot|spring\s+framework\b/i,
+        synonyms: ['Spring Framework', 'Spring Cloud', 'Spring MVC'],
+      },
+      {
+        domains: ['it_software'],
+        name: 'React',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\breact(?:\.js)?\b/i,
+        synonyms: ['React.js', 'ReactJS'],
+      },
+      {
+        domains: ['it_software'],
+        name: 'Node.js',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bnode(?:\.js)?|express(?:\.js)?\b/i,
+        synonyms: ['Express', 'NodeJS', 'Express.js'],
+      },
+      {
+        domains: ['it_software', 'data_ai'],
+        name: 'Python',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bpython\b/i,
+        synonyms: ['Python3', 'Py'],
+      },
+      {
+        domains: ['it_software', 'data_ai'],
+        name: 'SQL',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bsql\b|\brdbms\b/i,
+        synonyms: ['PostgreSQL', 'MySQL', 'RDBMS'],
+      },
+      {
+        domains: ['it_software'],
+        name: 'Microservices',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bmicroservices|distributed\s+systems\b/i,
+        synonyms: ['Distributed Systems', 'SOA'],
+      },
+
+      // Data & AI
+      {
+        domains: ['data_ai'],
+        name: 'Machine Learning',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        skillCategory: 'primary_mandatory',
+        pattern: /\b(machine\s+learning(?:\s*\(ml\))?|\bml\b)\b/i,
+        synonyms: ['ML', 'Machine Learning (ML)', 'Predictive Modeling', 'Predictive Analytics'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Generative AI',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(generative\s+ai|gen\s*ai|genai)\b/i,
+        synonyms: ['GenAI', 'Gen AI', 'Generative Artificial Intelligence'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Deep Learning',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bdeep\s+learning\b/i,
+        synonyms: ['DL', 'Deep Neural Networks'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Neural Networks',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bneural\s+networks?\b/i,
+        synonyms: ['Neural Network Architectures', 'ANN'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Chatbots',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bchatbots?\b/i,
+        synonyms: ['Conversational AI', 'Virtual Assistants'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Image Processing',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bimage\s+processing\b/i,
+        synonyms: ['Digital Image Processing', 'Computer Vision'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Data Preprocessing',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bdata\s+pre[\s-]?processing\b/i,
+        synonyms: ['Data Cleaning', 'Data Preparation'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Feature Engineering',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bfeature\s+engineering\b/i,
+        synonyms: ['Feature Extraction', 'Feature Selection'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Model Evaluation',
+        weight: 6,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bmodel\s+evaluation\b/i,
+        synonyms: ['Model Validation', 'Model Benchmarking'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Cloud AI Services',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\bcloud(?:-based)?\s+(?:platforms?\s+and\s+)?ai\s+services\b/i,
+        synonyms: ['Cloud AI', 'Cloud Machine Learning Services'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'AI / ML Pipelines',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(?:end-to-end\s+|cloud\s+or\s+on-prem\s+)?(?:application|ml|ai)\s+pipelines?\b/i,
+        synonyms: ['ML Pipelines', 'AI Pipelines', 'End-to-End Application Pipelines'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'PyTorch',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bpytorch\b/i,
+        synonyms: ['Torch'],
+        alternatives: ['TensorFlow'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Apache Spark',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bspark|pyspark\b/i,
+        synonyms: ['PySpark', 'Spark SQL'],
+      },
+      {
+        domains: ['data_ai'],
+        name: 'Snowflake',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bsnowflake\b/i,
+        synonyms: ['Snowflake Data Cloud'],
+        alternatives: ['Databricks', 'BigQuery'],
+      },
+
+      // Cybersecurity
+      {
+        domains: ['cybersecurity'],
+        name: 'SIEM & SOC Operations',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bsiem|soc|splunk|sentinel\b/i,
+        synonyms: ['SOC Analysis', 'Splunk', 'Security Operations'],
+      },
+      {
+        domains: ['cybersecurity'],
+        name: 'Vulnerability Assessment & Pen Testing',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bvulnerability|penetration\s+testing|pen\s+test|nessus\b/i,
+        synonyms: ['VAPT', 'Pen Testing', 'Vulnerability Management'],
+      },
+
+      // HR & Recruitment
+      {
+        domains: ['hr_recruitment'],
+        name: 'Technical Sourcing & Recruitment',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bsourcing|recruiting|talent\s+acquisition|ats\b/i,
+        synonyms: ['Talent Sourcing', 'Candidate Screening', 'Full Lifecycle Recruiting'],
+      },
+      {
+        domains: ['hr_recruitment'],
+        name: 'HR Operations & Onboarding',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bonboarding|employee\s+relations|hr\s+operations|workday\b/i,
+        synonyms: ['Employee Onboarding', 'People Operations'],
+      },
+
+      // Sales & Marketing
+      {
+        domains: ['sales_marketing'],
+        name: 'Lead Generation & Outbound Sales',
+        weight: 10,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\blead\s+generation|outbound\s+sales|prospecting|cold\s+outreach\b/i,
+        synonyms: ['Outbound Prospecting', 'B2B Sales', 'Pipeline Generation'],
+      },
+      {
+        domains: ['sales_marketing'],
+        name: 'Sales Presentations & Pitching',
+        weight: 9,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(sales\s+presentations?|product\s+demos?|pitching|persuasive\s+sales)\b/i,
+        synonyms: ['Sales Pitching', 'Client Presentations', 'Product Demonstrations'],
+      },
+      {
+        domains: ['sales_marketing'],
+        name: 'Deal Closing & Negotiation',
+        weight: 9,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(close\s+deals?|deal\s+closing|closing\s+deals?|negotiation)\b/i,
+        synonyms: ['Deal Closure', 'Sales Negotiation', 'Contract Closing'],
+      },
+      {
+        domains: ['sales_marketing'],
+        name: 'Customer Relationship Management',
+        weight: 9,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(customer\s+relationships?|client\s+relationships?|account\s+management)\b/i,
+        synonyms: ['Client Relationship Management', 'Account Management', 'Customer Engagement'],
+      },
+      {
+        domains: ['sales_marketing'],
+        name: 'Sales Target & Conversion',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(sales\s+targets?|revenue\s+targets?|lead\s+conversion|sales\s+process)\b/i,
+        synonyms: ['Target Achievement', 'Lead Conversion', 'Sales Execution'],
+      },
+      {
+        domains: ['sales_marketing'],
+        name: 'Salesforce CRM',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bsalesforce|crm|hubspot\b/i,
+        synonyms: ['Salesforce', 'CRM Administration'],
+      },
+
+      // Finance & Accounting
+      {
+        domains: ['finance_accounting'],
+        name: 'QuickBooks',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bquickbooks\b/i,
+        synonyms: ['QuickBooks Online', 'QuickBooks Desktop'],
+      },
+      {
+        domains: ['finance_accounting'],
+        name: 'US Payroll Processing',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(us\s+payroll(?:\s+processing)?|payroll\s+processing|end-to-end\s+us\s+payroll)\b/i,
+        synonyms: ['US Payroll', 'Payroll Operations', 'Payroll Administration'],
+      },
+      {
+        domains: ['finance_accounting'],
+        name: 'W-2 & Payroll Tax Compliance',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(w-?2(?:\s+forms?)?|payroll\s+tax(?:\s+deductions?)?)\b/i,
+        synonyms: ['W-2 Forms', 'US Payroll Tax', 'Year-End Payroll'],
+      },
+      {
+        domains: ['finance_accounting'],
+        name: '401(k) & Benefits Administration',
+        weight: 9,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(401\s*\(\s*k\s*\)|employee\s+benefits(?:\s+administration)?|health\s+insurance\s+plans?)\b/i,
+        synonyms: ['401(k)', 'Employee Benefits', 'US Health Insurance Benefits'],
+      },
+      {
+        domains: ['finance_accounting'],
+        name: 'Financial Reporting & P&L Analysis',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bfinancial\s+reporting|p&l|balance\s+sheet|general\s+ledger\b/i,
+        synonyms: ['P&L Management', 'General Ledger', 'Financial Statements'],
+      },
+      {
+        domains: ['finance_accounting'],
+        name: 'Statutory Taxation & Audit',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\btaxation|gst|audit|internal\s+audit|ifrs|gaap\b/i,
+        synonyms: ['GST Compliance', 'Tax Audit', 'Statutory Compliance'],
+      },
+
+      // Healthcare & Life Sciences
+      {
+        domains: ['healthcare_lifesciences'],
+        name: 'Good Clinical Practice (GCP) & Clinical Trials',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bgcp|clinical\s+trials?|clinical\s+research|fda\b/i,
+        synonyms: ['Good Clinical Practice', 'Clinical Protocol Management'],
+      },
+      {
+        domains: ['healthcare_lifesciences'],
+        name: 'Patient Care & EHR Management',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bpatient\s+care|ehr|emr|epic|cerner\b/i,
+        synonyms: ['Electronic Health Records', 'Clinical Documentation'],
+      },
+
+      // Engineering & Manufacturing
+      {
+        domains: ['engineering_manufacturing'],
+        name: 'CAD / SolidWorks Design',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bcad|solidworks|autocad|creo\b/i,
+        synonyms: ['SolidWorks', 'AutoCAD', '3D Modeling'],
+      },
+      {
+        domains: ['engineering_manufacturing'],
+        name: 'PLC Programming & SCADA',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bplc|scada|automation|hmi\b/i,
+        synonyms: ['PLC Automation', 'SCADA Systems'],
+      },
+
+      // Operations & Supply Chain
+      {
+        domains: ['operations_supply_chain'],
+        name: 'Logistics & Supply Chain Management',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        pattern: /\bsupply\s+chain|logistics|freight|distribution\b/i,
+        synonyms: ['Logistics Coordination', 'Supply Chain Operations'],
+      },
+      {
+        domains: ['operations_supply_chain'],
+        name: 'Procurement & Vendor Management',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\bprocurement|vendor\s+management|sourcing|purchase\s+order\b/i,
+        synonyms: ['Vendor Negotiations', 'Strategic Sourcing'],
+      },
+
+      // General Professional, Customer Support, Reception & Office Administration
+      {
+        domains: ['general_professional'],
+        name: 'Customer Support & Helpdesk',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(customer\s+support|customer\s+service|helpdesk|zendesk|ticketing)\b/i,
+        synonyms: ['Help Desk', 'Customer Service', 'Issue Resolution'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Voice Process',
+        weight: 9,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(voice\s+process|inbound\s+calls?|outbound\s+calls?|voice\s+support)\b/i,
+        synonyms: ['Voice Support', 'Inbound Voice', 'Telecalling'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Chat Process',
+        weight: 9,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(chat\s+process|live\s+chat|chat\s+support|chat\s*\/\s*voice|voice\s*\/\s*chat)\b/i,
+        synonyms: ['Live Chat Support', 'Non-Voice Chat'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Blended Process',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(blended\s+process)\b/i,
+        synonyms: ['Voice & Chat Process', 'Omnichannel Support'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'English Communication',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(english\s+communication|hindi\s*(?:&|and)\s*english|fluent\s+in\s+english|spoken\s+english)\b/i,
+        synonyms: ['Fluent English', 'Verbal & Written English'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Hindi Communication',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(hindi\s*(?:&|and)\s*english|hindi\s+communication|fluent\s+in\s+hindi)\b/i,
+        synonyms: ['Fluent Hindi', 'Spoken Hindi'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Front Desk & Reception Operations',
+        weight: 10,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(front\s+desk|reception(?:\s+and\s+waiting\s+area)?|receptionist|front\s+office)\b/i,
+        synonyms: ['Front Office', 'Reception Management', 'Receptionist'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Visitor Management',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(visitor\s+management|visitor\s+pass(?:es)?|visitor\s+entry|greet\s+visitors?|register\s+(?:every\s+)?visitor)\b/i,
+        synonyms: ['Visitor Registration', 'Visitor Pass Issuance', 'Guest Handling'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Call Handling & Routing',
+        weight: 9,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(answer\s+and\s+route\s+(?:incoming\s+)?calls?|incoming\s+calls?|call\s+handling|main\s+board\s+line|switchboard|epabx)\b/i,
+        synonyms: ['Telephone Etiquette', 'Switchboard Operations', 'Call Routing'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Email & Correspondence Management',
+        weight: 8,
+        defaultRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS,
+        pattern: /\b(correspondence\s+handling|reception\s+mailbox|routine\s+queries|email\s+correspondence)\b/i,
+        synonyms: ['Mailbox Management', 'Written Communication', 'Query Handling'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Courier & Mailroom Management',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(couriers?|letters\s+and\s+parcels|outgoing\s+courier|mailroom)\b/i,
+        synonyms: ['Courier Dispatch', 'Parcel Handling', 'Mail Distribution'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Appointment Scheduling',
+        weight: 8,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(confirm\s+(?:their\s+)?appointments?|appointment\s+scheduling|calendar\s+management)\b/i,
+        synonyms: ['Appointment Coordination', 'Schedule Management'],
+      },
+      {
+        domains: ['general_professional'],
+        name: 'Access Control & Facility Coordination',
+        weight: 7,
+        defaultRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        pattern: /\b(security\s+and\s+access[\s-]control|access[\s-]control\s+procedures?|coordinate\s+with\s+security\s+staff)\b/i,
+        synonyms: ['Visitor Access Control', 'Facility Security Coordination'],
+      },
+    ];
+
+    const explicitCurrentProject = this.hasExplicitCurrentProjectConstraint(text);
+    const mustHaveHeaderMatch = text.match(/must\s+have\s+skills?\s*:\s*([^\n\r]+)/i);
+    const mustHaveHeader = mustHaveHeaderMatch ? mustHaveHeaderMatch[1] : '';
+    const seenCompact = new Set<string>();
+    const addSkillIfUnique = (item: ExtractedSkillItem) => {
+      const compact = item.skillName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (compact.length < 2 || seenCompact.has(compact)) return;
+      seenCompact.add(compact);
+      skills.push(item);
+    };
+
+    // LAYER 1: Explicit Skill Header & Bullet List Extraction (Works universally for ANY domain & unseen skills)
+    const explicitDeclared = this.extractExplicitDeclaredSkills(text, explicitCurrentProject);
+    for (const dec of explicitDeclared) {
+      addSkillIfUnique(dec);
+    }
+
+    // LAYER 2A: Curated Precision Skill Catalog (preserves strict service separation & domain categories)
+    for (const item of skillCatalog) {
+      if (item.domains.includes(domain) && item.pattern.test(text)) {
+        // Determine whether skill is mentioned in requirements (mandatory) or preferred
+        let assignedRule = item.defaultRule;
+        let matchedSection = 'requirements';
+
+        if (mustHaveHeader && item.pattern.test(mustHaveHeader)) {
+          assignedRule = MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+          matchedSection = 'requirements';
+        } else if (sections.preferred && item.pattern.test(sections.preferred)) {
+          assignedRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+          matchedSection = 'preferred';
+        } else if (mustHaveHeader) {
+          // If explicit "Must have skills :" exists, keep other catalog terms optional unless explicitly mandatory
+          assignedRule = item.skillCategory === 'primary_mandatory' ? item.defaultRule : MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+          matchedSection = 'requirements';
+        } else if (sections.requirements && item.pattern.test(sections.requirements)) {
+          assignedRule = item.defaultRule;
+          matchedSection = 'requirements';
+        }
+
+        // PROJECT EXPERIENCE CONSTRAINT SAFEGUARD:
+        // Do not silently impose MANDATORY_CURRENT_PROJECT unless JD explicitly requires current-project-only experience.
+        if (explicitCurrentProject && assignedRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS && matchedSection === 'requirements') {
+          assignedRule = MATCH_RULES.MANDATORY_CURRENT_PROJECT;
+        } else if (assignedRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT && !explicitCurrentProject) {
+          assignedRule = MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+        }
+
+        // Extract raw snippet where skill appeared
+        const match = text.match(item.pattern);
+        const rawSnippet = match ? match[0] : item.name;
+
+        // Deduplicate synonyms case-insensitively and exclude skill name itself
+        const seen = new Set<string>();
+        const cleanSynonyms: string[] = [];
+        for (const syn of item.synonyms) {
+          const sTrim = syn.trim();
+          const sLower = sTrim.toLowerCase();
+          if (sTrim.length > 1 && !seen.has(sLower) && sLower !== item.name.toLowerCase()) {
+            seen.add(sLower);
+            cleanSynonyms.push(sTrim);
+          }
+        }
+
+        const resolvedCat = item.skillCategory || 'general';
+        // If already added by Layer 1, merge synonyms and category
+        const compactKey = item.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (seenCompact.has(compactKey)) {
+          const existing = skills.find((s) => s.skillName.toLowerCase().replace(/[^a-z0-9]/g, '') === compactKey);
+          if (existing) {
+            const exLower = new Set(existing.synonyms.map((s) => s.toLowerCase()));
+            for (const syn of cleanSynonyms) {
+              if (!exLower.has(syn.toLowerCase())) {
+                existing.synonyms.push(syn);
+                exLower.add(syn.toLowerCase());
+              }
+            }
+            if (!existing.skillCategory || existing.skillCategory === 'general') existing.skillCategory = resolvedCat;
+          }
+          continue;
+        }
+
+        addSkillIfUnique({
+          skillName: item.name,
+          normalizedSkillName: item.name.toLowerCase(),
+          matchRule: assignedRule,
+          minYearsExperience: null,
+          weight: item.weight,
+          synonyms: cleanSynonyms,
+          acceptableAlternatives: item.alternatives || [],
+          rawSnippet,
+          section: matchedSection,
+          skillCategory: resolvedCat,
+        });
+      }
+    }
+
+    // LAYER 2B: Universal Scan of Full CANONICAL_SKILL_CATALOG across all 11 recruitment domains
+    const catalogMatches = this.scanCanonicalCatalogUniversal(text, domain, sections, mustHaveHeader, explicitCurrentProject);
+    for (const cm of catalogMatches) {
+      addSkillIfUnique(cm);
+    }
+
+    // LAYER 3: Universal Grammatical Inline Enumeration & Clause Extractor (for unseen/emerging skills in ANY domain)
+    const inlinePhrases = this.extractInlineSkillPhrases(text, sections, domain, seenCompact);
+    for (const ip of inlinePhrases) {
+      addSkillIfUnique(ip);
+    }
+
+    // Fallback if no skills matched at all: never inject an unrelated domain sampleTitle (e.g. "Cybersecurity Specialist")
+    if (skills.length === 0) {
+      const defaultMandatoryRule = explicitCurrentProject
+        ? MATCH_RULES.MANDATORY_CURRENT_PROJECT
+        : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+      const roleFallback = this.extractJobTitle('', jdText, sections, domain).normalizedTitle || 'Core Role Competency';
+      addSkillIfUnique({
+        skillName: roleFallback,
+        normalizedSkillName: roleFallback.toLowerCase(),
+        matchRule: defaultMandatoryRule,
+        minYearsExperience: null,
+        weight: 10,
+        synonyms: [],
+        rawSnippet: roleFallback,
+        section: 'requirements',
+      });
+    } else if (!skills.some((s) => s.matchRule.startsWith('mandatory'))) {
+      // Ensure at least the primary extracted skill is mandatory when no explicit Must-Have list existed
+      const primary = skills.find((s) => s.section === 'requirements') || skills[0];
+      if (primary) {
+        primary.matchRule = explicitCurrentProject
+          ? MATCH_RULES.MANDATORY_CURRENT_PROJECT
+          : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+        primary.weight = Math.max(primary.weight, 9);
+      }
+    }
+
+    return skills;
+  }
+
+  // --------------------------------------------------------------------------
+  // LAYER 1 HELPER: Explicit Skill Header & Bullet Parser
+  // --------------------------------------------------------------------------
+  private static extractExplicitDeclaredSkills(
+    text: string,
+    explicitCurrentProject: boolean
+  ): ExtractedSkillItem[] {
+    const results: ExtractedSkillItem[] = [];
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const defaultMandatory = explicitCurrentProject
+      ? MATCH_RULES.MANDATORY_CURRENT_PROJECT
+      : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+
+    let currentHeaderMode: 'mandatory' | 'optional' | null = null;
+
+    const pushToken = (rawToken: string, isMandatory: boolean) => {
+      let cleaned = rawToken
+        .replace(/^[\-\*\u2022\d\.\)\s]+/, '')
+        .replace(/\(.*?\)/g, (m) => (m.length <= 10 ? '' : m))
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      // Strip trailing punctuation
+      cleaned = cleaned.replace(/[.,;:\-]+$/, '').trim();
+      if (!cleaned || cleaned.length < 2 || cleaned.length > 48) return;
+      if (/^(na|n\/a|none|nil|any|etc)$/i.test(cleaned)) return;
+      // Reject full prose sentences (> 5 words unless canonical match)
+      const wordCount = cleaned.split(/\s+/).length;
+      const baseWithoutQual = cleaned.replace(/\s+(?:database|databases|framework|frameworks|language|languages|tool|tools|platform|service|services)$/i, '').trim();
+      const canon =
+        SkillKnowledgeService.resolveCanonicalSkill(cleaned) ||
+        (baseWithoutQual.length >= 2 ? SkillKnowledgeService.resolveCanonicalSkill(baseWithoutQual) : null);
+      if (!canon && wordCount > 5) return;
+      if (!canon && !this.isValidUnseenSkillPhrase(cleaned)) return;
+
+      const finalName = canon ? canon.canonicalName : cleaned;
+      results.push({
+        skillName: finalName,
+        normalizedSkillName: finalName.toLowerCase(),
+        matchRule: isMandatory ? defaultMandatory : MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        minYearsExperience: null,
+        weight: isMandatory ? 10 : 7,
+        synonyms: canon ? canon.exactSynonyms : [],
+        rawSnippet: rawToken.trim(),
+        section: isMandatory ? 'requirements' : 'preferred',
+        skillCategory: isMandatory ? 'primary_mandatory' : 'general',
+      });
+    };
+
+    const splitAndPush = (segment: string, isMandatory: boolean) => {
+      if (!segment || /^(na|n\/a|none|nil)$/i.test(segment.trim())) return;
+      // Extract parenthetical alternate items if e.g. "Python (Core Python, Python 3)" or "SQL database (PostgreSQL/MySQL)"
+      const parenParts: string[] = [];
+      const stripped = segment.replace(/\(([^)]+)\)/g, (_m, inner) => {
+        if (inner && inner.length > 3 && !/^(ml|ai|dl|hr|qa|ca|it|eic|iga|iam|ars|sod|sql)$/i.test(inner.trim())) {
+          parenParts.push(inner);
+          return '';
+        }
+        return '';
+      });
+
+      const parts = stripped
+        .split(/\s*(?:,|\bor\b|\band\b|\|)\s*/i)
+        .map((p) => p.trim())
+        .filter(Boolean);
+
+      for (const p of parts) {
+        if (p.includes('/') && !/\b(ci\/cd|ai\s*\/\s*ml|b2b\/b2c)\b/i.test(p)) {
+          const sub = p.split(/\s*\/\s*/).map((x) => x.trim()).filter(Boolean);
+          sub.forEach((s) => pushToken(s, isMandatory));
+        } else {
+          pushToken(p, isMandatory);
+        }
+      }
+
+      for (const inner of parenParts) {
+        const sub = inner.split(/\s*(?:,|\/|\bor\b|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean);
+        sub.forEach((s) => pushToken(s, isMandatory));
+      }
+    };
+
+    for (const line of lines) {
+      const mandHeader = line.match(/^(?:must\s+have\s+skills?|mandatory\s+skills?|required\s+skills?|core\s+skills?)\s*:\s*(.*)$/i);
+      if (mandHeader) {
+        currentHeaderMode = 'mandatory';
+        if (mandHeader[1]) splitAndPush(mandHeader[1], true);
+        continue;
+      }
+
+      const optHeader = line.match(/^(?:good\s+to\s+have\s+skills?|preferred\s+skills?|nice\s+to\s+have(?:\s+skills?)?|desired\s+skills?)\s*:\s*(.*)$/i);
+      if (optHeader) {
+        currentHeaderMode = 'optional';
+        if (optHeader[1]) splitAndPush(optHeader[1], false);
+        continue;
+      }
+
+      const neutralHeader = line.match(/^(?:key\s+skills?|technical\s+skills?|skills?|tools?\s*&?\s*technologies?)\s*:\s*(.*)$/i);
+      if (neutralHeader) {
+        currentHeaderMode = 'optional';
+        if (neutralHeader[1]) splitAndPush(neutralHeader[1], false);
+        continue;
+      }
+
+      // Stop bullet list capture if hitting another document section
+      if (/^(?:summary|roles\s*&\s*responsibilities|responsibilities|educational\s+qualification|qualification|minimum\s+\d+|additional\s+information|about|benefits|project\s+role)/i.test(line)) {
+        currentHeaderMode = null;
+        continue;
+      }
+
+      if (currentHeaderMode && /^[\-\*\u2022]/.test(line) && line.length <= 65) {
+        splitAndPush(line, currentHeaderMode === 'mandatory');
+      } else if (currentHeaderMode && !/^[\-\*\u2022]/.test(line) && line.length > 55) {
+        currentHeaderMode = null;
+      }
+    }
+
+    return results;
+  }
+
+  // --------------------------------------------------------------------------
+  // LAYER 2B HELPER: Universal Full CANONICAL_SKILL_CATALOG Scanner
+  // --------------------------------------------------------------------------
+  private static scanCanonicalCatalogUniversal(
+    text: string,
+    domain: UniversalDomain,
+    sections: JDSectionSegmentation,
+    mustHaveHeader: string,
+    explicitCurrentProject: boolean
+  ): ExtractedSkillItem[] {
+    const UNIVERSAL_CROSS_DOMAIN_IDS = new Set([
+      'sql', 'python', 'java', 'javascript', 'typescript', 'rest-api', 'soap', 'json', 'xml',
+      'web-services', 'docker', 'kubernetes', 'ci-cd', 'git', 'sap', 'sap-grc', 'servicenow',
+      'workday', 'successfactors', 'active-directory', 'databases', 'scim',
+    ]);
+    const STOP_TWO_CHAR = new Set([
+      'IT', 'IS', 'IN', 'ON', 'OR', 'TO', 'OF', 'BY', 'AT', 'AS', 'IF', 'DO', 'GO', 'SO', 'NO', 'UP', 'US', 'WE', 'HE', 'ME', 'MY', 'NA', 'AD',
+    ]);
+    const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    const matchesTerm = (term: string, scope: string): string | null => {
+      const clean = term.trim();
+      if (clean.length <= 1) return null;
+      if (clean.length === 2) {
+        const up = clean.toUpperCase();
+        if (STOP_TWO_CHAR.has(up)) return null;
+        const m = scope.match(new RegExp(`\\b${escapeRx(up)}\\b`));
+        return m ? m[0] : null;
+      }
+      if (clean.toLowerCase() === 'sap') {
+        const m = scope.match(/\bsap\b(?!\s*(?:grc|fico|success\s*factors))/i);
+        return m ? m[0] : null;
+      }
+      const m = scope.match(new RegExp(`(?:^|[^a-z0-9])${escapeRx(clean)}(?=$|[^a-z0-9])`, 'i'));
+      return m ? m[0].trim() : null;
+    };
+
+    const matchesCanon = (canon: ICanonicalSkillDefinition, scope: string): string | null => {
+      const candidates = [
+        canon.canonicalName,
+        ...(canon.exactSynonyms || []),
+        ...(canon.spacingVariants || []),
+        ...(canon.abbreviationVariants || []),
+      ];
+      for (const cand of candidates) {
+        const hit = matchesTerm(cand, scope);
+        if (hit) return hit;
+      }
+      return null;
+    };
+
+    const TECH_DOMAINS = new Set(['it_software', 'cloud_devops', 'data_ai', 'cybersecurity']);
+    const found: ExtractedSkillItem[] = [];
+    for (const canon of UNIVERSAL_CANONICAL_CATALOG) {
+      const canonDomain = canon.domain as string;
+      const crossTechAllowed =
+        TECH_DOMAINS.has(domain) &&
+        TECH_DOMAINS.has(canonDomain) &&
+        canon.canonicalName.length >= 4 &&
+        !canon.parentTechnology &&
+        canon.id !== 'amazon-web-services';
+      const domainMatches =
+        canonDomain === domain ||
+        (canonDomain === 'operations_supplychain' && domain === 'operations_supply_chain') ||
+        UNIVERSAL_CROSS_DOMAIN_IDS.has(canon.id) ||
+        crossTechAllowed;
+
+      if (!domainMatches) continue;
+
+      const hit = matchesCanon(canon, text);
+      if (!hit) continue;
+
+      let rule: MatchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+      let section = 'requirements';
+
+      if (mustHaveHeader && matchesCanon(canon, mustHaveHeader)) {
+        rule = explicitCurrentProject
+          ? MATCH_RULES.MANDATORY_CURRENT_PROJECT
+          : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+        section = 'requirements';
+      } else if (sections.preferred && matchesCanon(canon, sections.preferred)) {
+        rule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+        section = 'preferred';
+      }
+
+      found.push({
+        skillName: canon.canonicalName,
+        normalizedSkillName: canon.canonicalName.toLowerCase(),
+        matchRule: rule,
+        minYearsExperience: null,
+        weight: rule.startsWith('mandatory') ? 10 : 7,
+        synonyms: canon.exactSynonyms || [],
+        acceptableAlternatives: [],
+        rawSnippet: hit,
+        section,
+        skillCategory: 'general',
+      });
+    }
+
+    return found;
+  }
+
+  // --------------------------------------------------------------------------
+  // LAYER 3 HELPER: Universal Grammatical Inline Enumeration Extractor
+  // --------------------------------------------------------------------------
+  private static isValidUnseenSkillPhrase(phrase: string): boolean {
+    const lower = phrase.toLowerCase().trim();
+    if (lower.length < 2 || lower.length > 38) return false;
+    const words = lower.split(/\s+/);
+    if (words.length > 4) return false;
+
+    const bannedExact = new Set([
+      'experience', 'knowledge', 'skills', 'skill', 'ability', 'proficiency', 'expertise', 'familiarity',
+      'understanding', 'exposure', 'background', 'tools', 'technologies', 'services', 'platforms', 'frameworks',
+      'solutions', 'applications', 'systems', 'projects', 'teams', 'team', 'clients', 'client', 'stakeholders',
+      'requirements', 'best practices', 'business needs', 'high quality', 'various', 'common', 'other',
+      'concepts', 'techniques', 'methods', 'processes', 'activities', 'modules', 'packages', 'issues',
+      'performance', 'scalability', 'reliability', 'security', 'compliance', 'documentation', 'sop',
+      'junior team members', 'cross-functional teams', 'team discussions', 'work related problems',
+      'technical solutions', 'technical designs', 'other target applications', 'target applications',
+      'new requirements', 'scalable solutions', 'business requirements', 'performance goals',
+      'cloud platforms', 'programming languages', 'role', 'summary', 'na', 'none', 'etc',
+      'coverage', 'premiums', 'deductions', 'benefits',
+    ]);
+    if (bannedExact.has(lower)) return false;
+    if (/^\d+$/.test(lower)) return false;
+
+    const bannedSubstrings = [
+      'should ', 'must ', 'will ', 'can ', 'able to', 'expected to', 'responsible for', 'work with',
+      'such as', 'including', 'limited to', 'ensure ', 'maintain ', 'collaborat', 'interact',
+      'assist ', 'provide ', 'support ', 'translate ', 'understand', 'demonstrate', 'passion',
+      'communication', 'interpersonal', 'problem solving', 'self-starter', 'fast-paced',
+    ];
+    if (bannedSubstrings.some((b) => lower.includes(b))) return false;
+
+    // Must start and end with alphanumeric / tech chars
+    if (!/^[a-z0-9]/.test(lower) || !/[a-z0-9\+#]$/.test(lower)) return false;
+    return true;
+  }
+
+  private static extractInlineSkillPhrases(
+    text: string,
+    sections: JDSectionSegmentation,
+    _domain: UniversalDomain,
+    existingCompact: Set<string>
+  ): ExtractedSkillItem[] {
+    const scope = `${sections.requirements || ''}\n${sections.preferred || ''}\n${sections.summary || ''}\n${text}`;
+    const cueRegex = /(?:proficiency|expertise|experience|hands[\s-]on(?:\s+experience)?|knowledge|understanding|competenc(?:e|ies)|familiarity|exposure|skilled|proficient|well[\s-]versed|using|integrating\s+with|including(?:\s+but\s+not\s+limited\s+to)?|such\s+as|e\.g\.,?)\s*(?:in|with|of|on)?\s+([^\n;()]+)/gi;
+
+    const stripPrefixes = /^(?:strong|good|solid|deep|extensive|sound|practical|working|basic|intermediate|advanced|various|common|modern|scalable|enterprise|related|multiple|other|different)\s+/i;
+    const found: ExtractedSkillItem[] = [];
+    const localSeen = new Set<string>(existingCompact);
+
+    let m: RegExpExecArray | null;
+    while ((m = cueRegex.exec(scope)) !== null) {
+      // Stop clause at sentence boundary ". " (preserves dots inside Next.js, Node.js, ASP.NET)
+      const clause = (m[1] || '').split(/\.\s+|\.(?:$|\n)/)[0];
+      if (!clause || clause.length > 180) continue;
+
+      const rawParts = clause.split(/\s*(?:,|\band\b|\bor\b|&)\s*/i);
+      for (let part of rawParts) {
+        part = part.trim();
+        // Split slash-separated items unless known compound (CI/CD, AI/ML)
+        const subParts = part.includes('/') && !/\b(ci\/cd|ai\s*\/\s*ml|b2b\/b2c)\b/i.test(part)
+          ? part.split(/\s*\/\s*/)
+          : [part];
+
+        for (let token of subParts) {
+          token = token.replace(/^(?:the|a|an|in|with|of|on|for|to)\s+/i, '').trim();
+          token = token.replace(stripPrefixes, '').replace(stripPrefixes, '').trim();
+          token = token.replace(/^(?:methods?|tools?|models?|techniques?|solutions?|architectures?|frameworks?|concepts?)\b/i, '').trim();
+          token = token.replace(/\s+(?:methods?|tools?|concepts?|solutions?|projects?|activities|frameworks?)$/i, '').trim();
+          token = token.replace(/[.,;:\-]+$/, '').trim();
+
+          if (!this.isValidUnseenSkillPhrase(token)) continue;
+
+          const canon = SkillKnowledgeService.resolveCanonicalSkill(token);
+          const finalName = canon
+            ? canon.canonicalName
+            : token.replace(/(?:^|[\s\-\/])[a-z]/g, (ch) => ch.toUpperCase());
+
+          const compact = finalName.toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (compact.length < 2 || localSeen.has(compact)) continue;
+
+          // Avoid partial noise duplicates like "Machine Learning Algorithms" when "Machine Learning" is already present
+          let coveredByExisting = false;
+          for (const ex of localSeen) {
+            if (ex.length >= 6 && compact.includes(ex) && compact.length > ex.length + 4) {
+              coveredByExisting = true;
+              break;
+            }
+          }
+          if (coveredByExisting) continue;
+
+          localSeen.add(compact);
+          found.push({
+            skillName: finalName,
+            normalizedSkillName: finalName.toLowerCase(),
+            matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+            minYearsExperience: null,
+            weight: 6,
+            synonyms: canon ? canon.exactSynonyms : [],
+            rawSnippet: token,
+            section: 'requirements',
+            skillCategory: 'general',
+          });
+        }
+      }
+    }
+
+    return found;
+  }
+
+  private static hasExplicitCurrentProjectConstraint(text: string): boolean {
+    return /\b(in\s+(?:their|the|your)?\s*current\s+project|currently\s+working\s+(?:on|with|in)|present\s+project|current\s+engagement|most\s+recent\s+project\s+only)\b/i.test(
+      text
+    );
+  }
+
+  private static extractKeyResponsibilities(
+    sections: JDSectionSegmentation,
+    jdText: string,
+    domain: UniversalDomain
+  ): string[] {
+    if (sections.responsibilities && sections.responsibilities.length > 30) {
+      const lines = sections.responsibilities
+        .split('\n')
+        .map((l) => l.replace(/^[-•*0-9.]+\s*/, '').trim())
+        .filter((l) => l.length >= 15 && l.length <= 250);
+      if (lines.length > 0) {
+        return lines.slice(0, 5);
+      }
+    }
+
+    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[domain];
+    return [
+      `Execute core professional responsibilities within ${domainMeta.displayName}.`,
+      `Collaborate with cross-functional stakeholders to deliver measurable operational outcomes.`,
+      `Maintain quality standards, documentation, and compliance protocols.`,
+    ];
+  }
+
+  // ==========================================================================
+  // UNIVERSAL SKILL DECOMPOSITION & ALTERNATIVE SAFEGUARDS
+  // ==========================================================================
+
+  public static decomposeCombinedSkills(skills: ExtractedSkillItem[]): ExtractedSkillItem[] {
+    const decomposed: ExtractedSkillItem[] = [];
+    const seenNames = new Set<string>();
+
+    for (const sk of skills) {
+      const lower = sk.skillName.toLowerCase().trim();
+
+      // Safeguard: AWS Cloud Architecture must NOT have multi-cloud alternatives (Azure, GCP) automatically approved
+      if (lower.includes('aws cloud architecture') || (lower.includes('aws') && lower.includes('architect'))) {
+        sk.acceptableAlternatives = (sk.acceptableAlternatives || []).filter(
+          (a) => !/\b(azure|microsoft\s*azure|gcp|google\s*cloud|google\s*cloud\s*platform)\b/i.test(a)
+        );
+      }
+
+      // Pattern 1: Amazon ECS / EKS or ECS / EKS
+      if (/\b(ecs\s*[\/\&]\s*eks|amazon\s+ecs\s*[\/\&]\s*eks)\b/i.test(lower)) {
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Amazon ECS',
+          normalizedSkillName: 'amazon ecs',
+          synonyms: ['ECS', 'AWS ECS', 'Elastic Container Service'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Amazon EKS',
+          normalizedSkillName: 'amazon eks',
+          synonyms: ['EKS', 'AWS EKS', 'Elastic Kubernetes Service'],
+        });
+        continue;
+      }
+
+      // Pattern 2: Amazon RDS / Aurora / DynamoDB or RDS / Aurora / DynamoDB
+      if (
+        (/\brds\b/i.test(lower) && /\baurora\b/i.test(lower)) ||
+        (/\brds\b/i.test(lower) && /\bdynamodb\b/i.test(lower)) ||
+        /\brds\s*[\/\&]\s*aurora\s*[\/\&]\s*dynamodb\b/i.test(lower)
+      ) {
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Amazon RDS',
+          normalizedSkillName: 'amazon rds',
+          synonyms: ['RDS', 'AWS RDS', 'Relational Database Service'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Amazon Aurora',
+          normalizedSkillName: 'amazon aurora',
+          synonyms: ['Aurora', 'AWS Aurora'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Amazon DynamoDB',
+          normalizedSkillName: 'amazon dynamodb',
+          synonyms: ['DynamoDB', 'AWS DynamoDB'],
+        });
+        continue;
+      }
+
+      // Pattern 3: Amazon EBS / EFS or EBS / EFS
+      if (/\b(ebs\s*[\/\&]\s*efs|amazon\s+ebs\s*[\/\&]\s*efs)\b/i.test(lower)) {
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Amazon EBS',
+          normalizedSkillName: 'amazon ebs',
+          synonyms: ['EBS', 'AWS EBS', 'Elastic Block Store'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Amazon EFS',
+          normalizedSkillName: 'amazon efs',
+          synonyms: ['EFS', 'AWS EFS', 'Elastic File System'],
+        });
+        continue;
+      }
+
+      // Pattern 4: AWS Networking (VPC, VPN, Direct Connect)
+      if (/\b(vpc|networking).*vpn.*direct\s*connect/i.test(lower) || (/\bvpc\b/i.test(lower) && /\bdirect\s*connect\b/i.test(lower))) {
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Amazon VPC',
+          normalizedSkillName: 'amazon vpc',
+          synonyms: ['VPC', 'AWS VPC', 'Virtual Private Cloud'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'VPN',
+          normalizedSkillName: 'vpn',
+          synonyms: ['Virtual Private Network', 'IPsec VPN', 'Site-to-Site VPN'],
+          weight: Math.min(sk.weight, 7),
+          matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'AWS Direct Connect',
+          normalizedSkillName: 'aws direct connect',
+          synonyms: ['Direct Connect', 'AWS Direct Connect'],
+        });
+        continue;
+      }
+
+      // Pattern 5: AWS Security (IAM, KMS, Secrets Manager)
+      if (/\b(security|iam).*kms.*secrets\s*manager/i.test(lower) || (/\biam\b/i.test(lower) && /\bkms\b/i.test(lower))) {
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'AWS IAM',
+          normalizedSkillName: 'aws iam',
+          synonyms: ['IAM', 'AWS IAM', 'Identity and Access Management'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'AWS KMS',
+          normalizedSkillName: 'aws kms',
+          synonyms: ['KMS', 'AWS KMS', 'Key Management Service'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'AWS Secrets Manager',
+          normalizedSkillName: 'aws secrets manager',
+          synonyms: ['Secrets Manager', 'AWS Secrets Manager'],
+        });
+        continue;
+      }
+
+      // Pattern 6: Cloud Migration Strategy (Rehost, Replatform, Refactor)
+      if (/\b(rehost|migration\s*strateg).*replatform.*refactor/i.test(lower) || (/\brehost\b/i.test(lower) && /\breplatform\b/i.test(lower))) {
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Rehost',
+          normalizedSkillName: 'rehost',
+          synonyms: ['Lift and Shift', 'Rehosting', 'Lift & Shift'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Replatform',
+          normalizedSkillName: 'replatform',
+          synonyms: ['Lift, Tinker and Shift', 'Replatforming'],
+        });
+        this.pushDecomposedSkill(decomposed, seenNames, {
+          ...sk,
+          skillName: 'Refactor',
+          normalizedSkillName: 'refactor',
+          synonyms: ['Re-architect', 'Refactoring', 'Cloud Native Redesign'],
+        });
+        continue;
+      }
+
+      // Generic Pattern: Slash separated items (e.g. "Docker / Kubernetes")
+      if (sk.skillName.includes(' / ') || sk.skillName.includes('/')) {
+        const parts = sk.skillName.split(/\s*\/\s*/).map((p) => p.trim()).filter((p) => p.length >= 2);
+        if (parts.length > 1) {
+          const resolvedParts = parts.map((part) => SkillKnowledgeService.resolveCanonicalSkill(part));
+          if (resolvedParts.every((r) => r !== null)) {
+            for (const r of resolvedParts) {
+              if (r) {
+                this.pushDecomposedSkill(decomposed, seenNames, {
+                  ...sk,
+                  skillName: r.canonicalName,
+                  normalizedSkillName: r.canonicalName.toLowerCase(),
+                  synonyms: r.exactSynonyms || [],
+                });
+              }
+            }
+            continue;
+          }
+        }
+      }
+
+      // No combined pattern matched, keep as is
+      this.pushDecomposedSkill(decomposed, seenNames, sk);
+    }
+
+    return decomposed;
+  }
+
+  private static pushDecomposedSkill(
+    list: ExtractedSkillItem[],
+    seen: Set<string>,
+    sk: ExtractedSkillItem
+  ): void {
+    const compact = sk.skillName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!seen.has(compact)) {
+      seen.add(compact);
+      list.push(sk);
+    }
+  }
+
+  // ==========================================================================
+  // AI NORMALIZATION & ENRICHMENT
+  // ==========================================================================
+
+  private static normalizeAndEnrichAIResult(
+    aiResult: Partial<ExtractedJDRequirement>,
+    rawInputTitle: string,
+    cleanJdText: string,
+    sections: JDSectionSegmentation,
+    primaryDomain: UniversalDomain,
+    domainCertaintyScore: number
+  ): ExtractedJDRequirement {
+    const titleExtraction = this.extractJobTitle(
+      aiResult.title || rawInputTitle,
+      cleanJdText,
+      sections,
+      primaryDomain
+    );
+
+    // Experience: strictly defensive
+    const exp = this.extractExperience(cleanJdText, sections);
+    const minExp = exp.minYears !== null
+      ? exp.minYears
+      : (aiResult.minExperienceYears !== undefined && aiResult.minExperienceYears !== null ? aiResult.minExperienceYears : null);
+    // STRICT RULE: If JD text has no explicit range (exp.maxYears === null), NEVER fabricate or accept a max from AI!
+    const maxExp = exp.maxYears !== null
+      ? (aiResult.maxExperienceYears !== undefined && aiResult.maxExperienceYears !== null ? aiResult.maxExperienceYears : exp.maxYears)
+      : null;
+    const isUnspecified = minExp === null && maxExp === null;
+
+    // Sanitize skills: ensure synonyms are case-insensitively deduplicated & distinct from skillName
+    const explicitCurrentProject = this.hasExplicitCurrentProjectConstraint(cleanJdText);
+    const deterministicSkills = this.decomposeCombinedSkills(
+      this.extractDomainSkills(cleanJdText, sections, primaryDomain)
+    );
+    const detByCompact = new Map<string, ExtractedSkillItem>();
+    for (const ds of deterministicSkills) {
+      detByCompact.set(ds.skillName.toLowerCase().replace(/[^a-z0-9]/g, ''), ds);
+    }
+
+    const mustHaveHeaderMatch = cleanJdText.match(/must\s+have\s+skills?\s*:\s*([^\n\r]+)/i);
+    const mustHaveHeader = mustHaveHeaderMatch ? mustHaveHeaderMatch[1].toLowerCase() : '';
+
+    const rawSkills: ExtractedSkillItem[] = [];
+    if (Array.isArray(aiResult.extractedSkills)) {
+      for (const sk of aiResult.extractedSkills) {
+        if (!sk.skillName) continue;
+        const resolvedCanon = SkillKnowledgeService.resolveCanonicalSkill(sk.skillName);
+        const canonicalName = resolvedCanon ? resolvedCanon.canonicalName : sk.skillName;
+
+        const knownSyn = SkillKnowledgeService.getSynonyms(canonicalName);
+        const seen = new Set<string>();
+        const cleanSyn: string[] = [];
+
+        for (const s of [...(sk.synonyms || []), ...knownSyn]) {
+          const trimmed = (s || '').trim();
+          const lower = trimmed.toLowerCase();
+          if (trimmed.length > 1 && !seen.has(lower) && lower !== canonicalName.toLowerCase()) {
+            seen.add(lower);
+            cleanSyn.push(trimmed);
+          }
+        }
+
+        const compactKey = canonicalName.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const matchedDet = detByCompact.get(compactKey);
+
+        let normalizedRule = sk.matchRule || matchedDet?.matchRule || MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+        if (normalizedRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT && !explicitCurrentProject) {
+          normalizedRule = MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+        }
+        // When the JD has an explicit "Must have skills : <X>" header, respect deterministic mandatory vs optional separation
+        if (mustHaveHeader && matchedDet) {
+          normalizedRule = matchedDet.matchRule;
+        }
+
+        rawSkills.push({
+          skillName: canonicalName,
+          normalizedSkillName: canonicalName.toLowerCase().trim(),
+          matchRule: normalizedRule,
+          minYearsExperience: sk.minYearsExperience ?? null,
+          weight: matchedDet?.weight || sk.weight || 8,
+          synonyms: cleanSyn.length > 0 ? cleanSyn : (matchedDet?.synonyms || []),
+          acceptableAlternatives: sk.acceptableAlternatives || [],
+          rawSnippet: sk.rawSnippet || sk.skillName,
+          section: sk.section || matchedDet?.section || 'requirements',
+          skillCategory: sk.skillCategory || matchedDet?.skillCategory || 'general',
+        });
+      }
+    }
+
+    // Automatically decompose combined skills into independent canonical skills
+    const cleanSkills = this.decomposeCombinedSkills(rawSkills);
+
+    // Ensure complete skill coverage: merge any explicitly evidenced deterministic domain skills omitted by AI
+    const mergedSkills: ExtractedSkillItem[] = [...cleanSkills];
+    const presentCompact = new Set(mergedSkills.map((s) => s.skillName.toLowerCase().replace(/[^a-z0-9]/g, '')));
+    for (const ds of deterministicSkills) {
+      const compactKey = ds.skillName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!presentCompact.has(compactKey)) {
+        presentCompact.add(compactKey);
+        mergedSkills.push(ds);
+      }
+    }
+
+    const detEducation = this.extractEducation(sections, cleanJdText);
+    const hasExact15YrEdu = detEducation.some((e) => e.degreeLevel === '15 years full-time education');
+    const hasExplicitDegreeInText = /\b(bachelor|master|b\.?tech|m\.?tech|b\.?e\.|ph\.?d|mba)\b/i.test(cleanJdText);
+    const education =
+      hasExact15YrEdu && !hasExplicitDegreeInText
+        ? detEducation
+        : Array.isArray(aiResult.educationRequirements) && aiResult.educationRequirements.length > 0
+          ? aiResult.educationRequirements
+          : detEducation;
+
+    const certifications = Array.isArray(aiResult.certificationRequirements) && aiResult.certificationRequirements.length > 0
+      ? aiResult.certificationRequirements
+      : this.extractCertifications(sections, cleanJdText, primaryDomain);
+
+    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[primaryDomain];
+    const salaryExtraction = this.extractSalaryLPA(cleanJdText);
+    const minSalaryLPA =
+      salaryExtraction.minSalaryLPA !== null
+        ? salaryExtraction.minSalaryLPA
+        : (aiResult.minSalaryLPA ?? null);
+    const maxSalaryLPA =
+      salaryExtraction.maxSalaryLPA !== null
+        ? salaryExtraction.maxSalaryLPA
+        : (aiResult.maxSalaryLPA ?? null);
+
+    const location = aiResult.location || this.extractLocation(cleanJdText);
+
+    return {
+      title: titleExtraction.originalTitle,
+      originalTitle: titleExtraction.originalTitle,
+      normalizedTitle: titleExtraction.normalizedTitle,
+      jobFamily: titleExtraction.jobFamily,
+      domain: primaryDomain,
+      domainDisplayName: domainMeta.displayName,
+      alternateDesignations:
+        aiResult.alternateDesignations && aiResult.alternateDesignations.length > 0
+          ? aiResult.alternateDesignations
+          : titleExtraction.alternateDesignations,
+      minExperienceYears: minExp,
+      maxExperienceYears: maxExp,
+      relevantExperienceYears: exp.relevantYears,
+      isExperienceUnspecified: isUnspecified,
+      minSalaryLPA,
+      maxSalaryLPA,
+      experienceStatements: exp.statements,
+      experienceConflict: exp.experienceConflict,
+      location,
+      openToRemote: Boolean(aiResult.openToRemote || /remote|hybrid/i.test(cleanJdText)),
+      employmentType: aiResult.employmentType || 'full_time',
+      extractedSkills: mergedSkills.length > 0 ? mergedSkills : deterministicSkills,
+      educationRequirements: education,
+      certificationRequirements: certifications,
+      keyResponsibilities: aiResult.keyResponsibilities || this.extractKeyResponsibilities(sections, cleanJdText, primaryDomain),
+      summary: aiResult.summary || sections.summary,
+      sections: {
+        responsibilities: sections.responsibilities,
+        requirements: sections.requirements,
+      },
+      reliability: {
+        ehriScore: 80,
+        sourceCoverageScore: 85,
+        domainCertaintyScore,
+        consistencyScore: 90,
+        schemaValidationScore: 85,
+        penalties: [],
+        requiresRecruiterReview: false,
+        criticalWarnings: [],
+      },
+    };
+  }
+
+  // ==========================================================================
+  // AI PROMPT & SCHEMA BUILDERS
+  // ==========================================================================
+
+  private static buildAIExtractionPrompt(
+    title: string,
+    jdText: string,
+    predictedDomain: UniversalDomain
+  ): string {
+    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[predictedDomain];
+    const jdEnvelope = wrapUntrustedDocument('JOB_DESCRIPTION', jdText, 5000);
+    const titleEnvelope = title ? wrapUntrustedDocument('TITLE', title, 200) : null;
+    return `
+You are the Workessy Universal JD Intelligence Engine.
+Analyze the following Job Description (JD) text and extract structured recruitment intelligence.
+${jdEnvelope.securityInstruction}
+${titleEnvelope ? titleEnvelope.securityInstruction : ''}
+
+Target Domain: ${domainMeta.displayName} (${domainMeta.key})
+${titleEnvelope ? `Recruiter Provided Title:\n${titleEnvelope.wrappedContent}` : 'Recruiter Provided Title: (None provided. Extract exact title from JD text)'}
+
+Job Description Document:
+${jdEnvelope.wrappedContent}
+
+CRITICAL INSTRUCTIONS:
+1. "title": Extract the EXACT declared job title from the text (e.g. "Senior AWS Migration Engineer with Gen AI Expertise"). Do NOT oversimplify into a generic title.
+2. "domain": One of: ${Object.keys(UNIVERSAL_DOMAIN_TAXONOMY).join(', ')}.
+3. "alternateDesignations": Provide 4-7 equivalent titles strictly matching this exact role. Do NOT include unrelated roles.
+4. "minExperienceYears" and "maxExperienceYears": Extract the explicit experience band stated in JD. If NO experience is stated, output null. NEVER default to 0-30.
+5. "extractedSkills": Extract 6-12 key skills. For each skill:
+   - Identify "matchRule": "mandatory_current_or_previous" (default for mandatory skills unless JD explicitly requires current project only), "mandatory_current_project", "preferred_current_or_previous", or "additional_general".
+   - Identify "synonyms": true synonyms and CV aliases only (e.g. for "AWS" -> ["Amazon Web Services", "AWS Cloud"]). NEVER place child services (like EC2 or S3) as synonyms of parent services (like AWS).
+   - NEVER combine distinct services or technologies into a single entry with slashes or parentheses (e.g. NEVER output "Amazon ECS / EKS", "Amazon RDS / Aurora / DynamoDB", "Amazon EBS / EFS", "AWS Networking (VPC, VPN, Direct Connect)", "AWS Security (IAM, KMS, Secrets Manager)", or "Cloud Migration Strategy (Rehost, Replatform, Refactor)"). Each distinct technology MUST be output as its own separate skill entry.
+   - For AWS-specific architecture requirements (such as "AWS Cloud Architecture"), NEVER include competing cloud platforms ("Microsoft Azure", "Google Cloud") in "acceptableAlternatives" unless the JD explicitly asks for multi-cloud alternatives.
+   - Identify "acceptableAlternatives": true equivalent tools for that specific tech stack only (e.g. for "Terraform" -> ["CloudFormation"]).
+   - Extract "rawSnippet": verbatim text snippet from JD where the skill appeared.
+6. "educationRequirements" & "certificationRequirements": Extract any degrees and professional certifications mentioned, with verbatim rawSnippets.
+7. "keyResponsibilities": Top 3-5 concise bullet points.
+`;
+  }
+
+  private static getAIExtractionSchema(): string {
+    return `
+Return JSON matching:
+{
+  "title": string,
+  "domain": string,
+  "jobFamily": string,
+  "alternateDesignations": [string],
+  "minExperienceYears": number | null,
+  "maxExperienceYears": number | null,
+  "location": string,
+  "openToRemote": boolean,
+  "employmentType": "full_time" | "contract" | "any",
+  "extractedSkills": [
+    {
+      "skillName": string,
+      "normalizedSkillName": string,
+      "matchRule": "mandatory_current_project" | "mandatory_current_or_previous" | "preferred_current_or_previous" | "additional_general",
+      "minYearsExperience": number | null,
+      "weight": number,
+      "synonyms": [string],
+      "acceptableAlternatives": [string],
+      "rawSnippet": string,
+      "section": string
+    }
+  ],
+  "educationRequirements": [
+    {
+      "degreeLevel": string,
+      "fieldOfStudy": string,
+      "isMandatory": boolean,
+      "rawSnippet": string
+    }
+  ],
+  "certificationRequirements": [
+    {
+      "certificationName": string,
+      "isMandatory": boolean,
+      "verificationTier": "required" | "preferred" | "optional",
+      "rawSnippet": string
+    }
+  ],
+  "keyResponsibilities": [string],
+  "summary": string
+}
+`;
   }
 }

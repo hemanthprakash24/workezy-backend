@@ -42,16 +42,19 @@ export async function seedInitialData() {
       console.log(`[Seed] System settings initialized (AI Provider: ${settings.aiProvider}, Model: ${settings.activeAIModel}).`);
     } else {
       if (!isProduction) {
-        settings.aiProvider = 'ollama';
-        settings.activeAIModel = 'qwen2.5:3b';
-        settings.ollamaBaseUrl = 'http://127.0.0.1:11434';
-        settings.ollamaTimeoutMs = 30000;
-        if (!settings.aiFallbackProvider || settings.aiFallbackProvider === 'none') {
-          settings.aiFallbackProvider = 'gemini';
-          settings.aiFallbackModel = 'gemini-1.5-flash';
-        }
+        const envProvider = process.env.AI_PROVIDER || 'ollama';
+        const envModel = process.env.ACTIVE_AI_MODEL || (envProvider === 'groq' ? 'openai/gpt-oss-20b' : 'qwen2.5:3b');
+        const envFallbackProvider = process.env.AI_FALLBACK_PROVIDER || 'ollama';
+        const envFallbackModel = process.env.AI_FALLBACK_MODEL || 'qwen2.5:3b';
+
+        settings.aiProvider = envProvider as any;
+        settings.activeAIModel = envModel;
+        settings.ollamaBaseUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434';
+        settings.ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS) || 30000;
+        settings.aiFallbackProvider = envFallbackProvider as any;
+        settings.aiFallbackModel = envFallbackModel;
         await settings.save();
-        console.log('[Seed] System settings verified with Ollama (qwen2.5:3b) active as primary AI provider.');
+        console.log(`[Seed] System settings verified with ${envProvider} (${envModel}) active as primary AI provider.`);
       }
     }
 

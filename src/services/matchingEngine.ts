@@ -23,7 +23,16 @@ export class MatchingEngine {
       skillName: string;
       weight?: number;
       matchRule: string;
-    }>
+      synonyms?: string[];
+      groupType?: 'single' | 'or_alternative' | 'and_composite';
+      groupId?: string;
+      acceptableAlternatives?: string[];
+      compositeSkills?: string[];
+      allowTechnicalEvidenceToSatisfyMandatory?: boolean;
+    }>,
+    options?: {
+      allowTechnicalEvidenceToSatisfyMandatory?: boolean;
+    }
   ): {
     totalWeight: number;
     earnedWeight: number;
@@ -43,10 +52,87 @@ export class MatchingEngine {
       const weight = reqSkill.weight || 5;
       totalWeight += weight;
 
-      // Find matching candidate skill by normalized name, substring, or learned synonyms/aliases
-      const matchedCandSkill = candSkills.find(
-        (cs) => SkillKnowledgeService.areSkillsEquivalent(cs.skillName, reqSkill.skillName)
-      );
+      const groupType = reqSkill.groupType || (reqSkill.acceptableAlternatives && reqSkill.acceptableAlternatives.length > 0 ? 'or_alternative' : 'single');
+      let matchedCandSkill: any = null;
+      let matchedAlternativeName: string | undefined = undefined;
+      let isTechnicalEvidenceMatch = false;
+
+      // 1. Primary Skill / Synonyms Match
+      matchedCandSkill = candSkills.find((cs) => {
+        if (SkillKnowledgeService.areSkillsEquivalent(cs.skillName, reqSkill.skillName)) {
+          return true;
+        }
+        if (reqSkill.synonyms && Array.isArray(reqSkill.synonyms)) {
+          for (const syn of reqSkill.synonyms) {
+            if (SkillKnowledgeService.areSkillsEquivalent(cs.skillName, syn)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      });
+
+      if (matchedCandSkill) {
+        matchedAlternativeName = reqSkill.skillName;
+      } else if (
+        (groupType === 'or_alternative' || (reqSkill.acceptableAlternatives && reqSkill.acceptableAlternatives.length > 0)) &&
+        reqSkill.acceptableAlternatives &&
+        reqSkill.acceptableAlternatives.length > 0
+      ) {
+        // 2. OR-Alternative Evaluation: evaluate strictly recruiter-approved alternatives
+        // Unapproved alternatives must never match automatically without recruiter authorization
+        const alternatives = reqSkill.acceptableAlternatives;
+
+        for (const alt of alternatives) {
+          const altMatch = candSkills.find((cs) => {
+            return (
+              SkillKnowledgeService.areSkillsEquivalent(cs.skillName, alt) ||
+              cs.skillName.toLowerCase() === alt.toLowerCase()
+            );
+          });
+          if (altMatch) {
+            matchedCandSkill = altMatch;
+            matchedAlternativeName = alt;
+            break;
+          }
+        }
+      }
+
+      // 3. Technical Component Evidence Evaluation:
+      // If exact skill was not directly matched, check if candidate possesses recognized sub-components/tools
+      // (e.g. Blue Prism Control Room, Process Studio, Object Studio for Blue Prism)
+      if (!matchedCandSkill) {
+        const techMatch = candSkills.find((cs) => {
+          return SkillKnowledgeService.isTechnicalEvidence(cs.skillName, reqSkill.skillName);
+        });
+
+        if (techMatch) {
+          matchedCandSkill = techMatch;
+          matchedAlternativeName = reqSkill.skillName;
+          isTechnicalEvidenceMatch = true;
+        }
+      }
+
+      // 3. AND-Composite Skill Evaluation (e.g. Java AND Spring Boot)
+      let compositeDeficit = false;
+      let missingComposites: string[] = [];
+      if (groupType === 'and_composite' && reqSkill.compositeSkills && reqSkill.compositeSkills.length > 0) {
+        const requiredComposites = reqSkill.compositeSkills;
+        const matchedComps: any[] = [];
+        for (const comp of requiredComposites) {
+          const compFound = candSkills.find((cs) => SkillKnowledgeService.areSkillsEquivalent(cs.skillName, comp));
+          if (!compFound) {
+            compositeDeficit = true;
+            missingComposites.push(comp);
+          } else {
+            matchedComps.push(compFound);
+          }
+        }
+        if (!compositeDeficit && matchedComps.length > 0) {
+          matchedCandSkill = matchedComps[0];
+          matchedAlternativeName = reqSkill.skillName;
+        }
+      }
 
       let ruleSatisfied = false;
       let contribution = 0;
@@ -56,57 +142,118 @@ export class MatchingEngine {
       let demonstratedResponsibilities: string[] = [];
       let reason = '';
 
-      if (matchedCandSkill) {
+      if (matchedCandSkill && !compositeDeficit) {
         candidateCategory = matchedCandSkill.category;
         evidenceStrength = matchedCandSkill.evidenceStrength || EVIDENCE_STRENGTH.PARTIAL;
         candExpYears = matchedCandSkill.yearsExperience || 0;
         demonstratedResponsibilities = matchedCandSkill.responsibilityEvidence || [];
 
+        // Architecture Evidence Verification: Verify architecture-specific actions
+        const isArchitectureRequirement =
+          reqSkill.skillName.toLowerCase().includes('cloud architecture') ||
+          reqSkill.skillName.toLowerCase().includes('solutions architecture') ||
+          reqSkill.skillName.toLowerCase().includes('infrastructure architecture');
+
+        let archEvidenceNote = '';
+        if (isArchitectureRequirement) {
+          const allEvidenceSnippets = [
+            ...(demonstratedResponsibilities || []),
+            ...((matchedCandSkill as any).projectEvidence || []),
+          ];
+
+          const hasArchitectureEvidence = allEvidenceSnippets.some((snippet) =>
+            /\b(design(ed|ing)?|architect(ed|ing|ure)?|infrastructure\s+assessment|dependency\s+mapping|scalab(le|ility)|security\s+decisions?|cost\s+optimiz(ed|ation|ing)|well-architected|high\s+availability|fault\s+toleran(t|ce))\b/i.test(snippet)
+          );
+
+          if (allEvidenceSnippets.length > 0 && !hasArchitectureEvidence) {
+            evidenceStrength = EVIDENCE_STRENGTH.PARTIAL;
+            archEvidenceNote = ' (General platform experience verified; lacks explicit architecture design or cost optimization evidence)';
+          }
+        }
+
+        let techEvidenceNote = '';
+        if (isTechnicalEvidenceMatch) {
+          evidenceStrength = EVIDENCE_STRENGTH.PARTIAL;
+          techEvidenceNote = ` (Matched via technical component evidence: '${matchedCandSkill.skillName}'; partial evidence credit awarded)`;
+        }
+
+        const altNote = matchedAlternativeName && matchedAlternativeName.toLowerCase() !== reqSkill.skillName.toLowerCase()
+          ? ` (matched acceptable OR-alternative: ${matchedAlternativeName})`
+          : '';
+
+        const allowTechForMandatory = Boolean(
+          reqSkill.allowTechnicalEvidenceToSatisfyMandatory ??
+          options?.allowTechnicalEvidenceToSatisfyMandatory ??
+          false
+        );
+
         // Evaluate according to recruiter-defined match rule:
         switch (reqSkill.matchRule) {
           case MATCH_RULES.MANDATORY_CURRENT_PROJECT:
             if (candidateCategory === 'current_project' && evidenceStrength !== EVIDENCE_STRENGTH.MISSING) {
-              ruleSatisfied = true;
-              const strengthMultiplier = evidenceStrength === EVIDENCE_STRENGTH.STRONG ? 1.0 : 0.8;
-              contribution = weight * strengthMultiplier;
-              reason = `Current project requirement satisfied with ${evidenceStrength} responsibility evidence.`;
+              if (isTechnicalEvidenceMatch && !allowTechForMandatory) {
+                // Technical component evidence contributes partial score, but does NOT satisfy mandatory gate by default
+                ruleSatisfied = false;
+                mandatoryPassed = false;
+                contribution = weight * 0.8;
+                reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied by exact skill. Candidate demonstrated technical component evidence '${matchedCandSkill.skillName}' (partial evidence credit awarded), but technical evidence is not configured to satisfy this mandatory gate.`;
+              } else {
+                ruleSatisfied = true;
+                const strengthMultiplier = isTechnicalEvidenceMatch
+                  ? 0.8
+                  : evidenceStrength === EVIDENCE_STRENGTH.STRONG
+                  ? 1.0
+                  : 0.8;
+                contribution = weight * strengthMultiplier;
+                reason = `Current project requirement satisfied with ${evidenceStrength} responsibility evidence${altNote}${archEvidenceNote}${techEvidenceNote}.`;
+              }
             } else {
               ruleSatisfied = false;
               mandatoryPassed = false;
               contribution = 0;
               reason = candidateCategory === 'previous_project'
-                ? `Mandatory current project experience required, but candidate only demonstrated this in previous projects.`
-                : `Mandatory current project experience required, but candidate only has general/unsubstantiated knowledge.`;
+                ? `Mandatory current project experience required, but candidate only demonstrated this in previous projects${altNote}.`
+                : `Mandatory current project experience required, but candidate only has general/unsubstantiated knowledge${altNote}.`;
             }
             break;
 
           case MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS:
             if (['current_project', 'previous_project'].includes(candidateCategory!) && evidenceStrength !== EVIDENCE_STRENGTH.MISSING) {
-              ruleSatisfied = true;
-              const multiplier = evidenceStrength === EVIDENCE_STRENGTH.STRONG ? 1.0 : 0.85;
-              contribution = weight * multiplier;
-              reason = `Project experience verified (${candidateCategory}) with ${evidenceStrength} evidence.`;
+              if (isTechnicalEvidenceMatch && !allowTechForMandatory) {
+                // Technical component evidence contributes partial score, but does NOT satisfy mandatory gate by default
+                ruleSatisfied = false;
+                mandatoryPassed = false;
+                contribution = weight * 0.8;
+                reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied by exact skill. Candidate demonstrated technical component evidence '${matchedCandSkill.skillName}' (partial evidence credit awarded), but technical evidence is not configured to satisfy this mandatory gate.`;
+              } else {
+                ruleSatisfied = true;
+                const multiplier = isTechnicalEvidenceMatch ? 0.8 : (evidenceStrength === EVIDENCE_STRENGTH.STRONG ? 1.0 : 0.85);
+                contribution = weight * multiplier;
+                reason = `Project experience verified (${candidateCategory}) with ${evidenceStrength} evidence${altNote}${techEvidenceNote}.`;
+              }
             } else {
               ruleSatisfied = false;
               mandatoryPassed = false;
               contribution = 0;
-              reason = `Mandatory project experience not satisfied (appears only in general skills or missing).`;
+              reason = `Mandatory project experience not satisfied (appears only in general skills or missing)${altNote}.`;
             }
             break;
 
           case MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS:
             if (candidateCategory === 'current_project') {
               ruleSatisfied = true;
-              contribution = weight * 1.0;
-              reason = `Preferred skill present in current project (${evidenceStrength} evidence).`;
+              const prefMultiplier = isTechnicalEvidenceMatch ? 0.8 : 1.0;
+              contribution = weight * prefMultiplier;
+              reason = `Preferred skill present in current project (${evidenceStrength} evidence)${altNote}${techEvidenceNote}.`;
             } else if (candidateCategory === 'previous_project') {
               ruleSatisfied = true;
-              contribution = weight * 0.85;
-              reason = `Preferred skill present in previous project (${evidenceStrength} evidence).`;
+              const prefMultiplier = isTechnicalEvidenceMatch ? 0.7 : 0.85;
+              contribution = weight * prefMultiplier;
+              reason = `Preferred skill present in previous project (${evidenceStrength} evidence)${altNote}${techEvidenceNote}.`;
             } else if (candidateCategory === 'general') {
               ruleSatisfied = true;
               contribution = weight * 0.4;
-              reason = `Skill present in general skills list without direct project linkage.`;
+              reason = `Skill present in general skills list without direct project linkage${altNote}${techEvidenceNote}.`;
             } else {
               ruleSatisfied = false;
               contribution = 0;
@@ -118,7 +265,7 @@ export class MatchingEngine {
             if (matchedCandSkill) {
               ruleSatisfied = true;
               contribution = weight * 1.0;
-              reason = `Additional skill present in profile (${candidateCategory}).`;
+              reason = `Additional skill present in profile (${candidateCategory})${altNote}.`;
             } else {
               ruleSatisfied = false;
               contribution = 0;
@@ -126,6 +273,15 @@ export class MatchingEngine {
             }
             break;
         }
+      } else if (compositeDeficit) {
+        ruleSatisfied = false;
+        if (
+          reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT ||
+          reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS
+        ) {
+          mandatoryPassed = false;
+        }
+        reason = `Composite AND requirement partially unsatisfied. Missing required components: ${missingComposites.join(', ')}.`;
       } else {
         // Skill completely missing
         ruleSatisfied = false;
@@ -134,7 +290,26 @@ export class MatchingEngine {
           reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS
         ) {
           mandatoryPassed = false;
-          reason = `Mandatory requirement for '${reqSkill.skillName}' completely absent from candidate profile.`;
+          const hasGeneralPlatform = candSkills.some((cs) => {
+            const norm = cs.skillName.toLowerCase();
+            return norm === 'aws' || norm === 'amazon web services' || norm === 'aws cloud';
+          });
+          // Check if candidate has a related technology that was not approved as an alternative
+          const candidateHasRelated = candSkills.find((cs) =>
+            SkillKnowledgeService.isRelatedTechnology(cs.skillName, reqSkill.skillName)
+          );
+
+          if (
+            hasGeneralPlatform &&
+            (reqSkill.skillName.toLowerCase().includes('cloud architecture') ||
+              reqSkill.skillName.toLowerCase().includes('solutions architecture'))
+          ) {
+            reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied. General AWS platform experience alone does not prove Cloud Architecture experience (requires architecture design, dependency mapping, scalability, or cost optimization responsibilities).`;
+          } else if (candidateHasRelated) {
+            reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied. Candidate possesses related technology '${candidateHasRelated.skillName}', which is not approved as an equivalent without recruiter authorization.`;
+          } else {
+            reason = `Mandatory requirement for '${reqSkill.skillName}' completely absent from candidate profile.`;
+          }
         } else {
           reason = `Skill '${reqSkill.skillName}' not found.`;
         }
@@ -151,6 +326,8 @@ export class MatchingEngine {
         demonstratedResponsibilities,
         scoreContribution: Math.round(contribution * 10) / 10,
         reason,
+        matchedAlternative: matchedAlternativeName,
+        groupType,
       });
 
       explanationParts.push(`${reqSkill.skillName}: ${reason}`);
@@ -169,13 +346,25 @@ export class MatchingEngine {
   }
 
   /**
-   * Run the Project-to-Requirement Intelligence matching algorithm for a single candidate against a requirement.
+   * Pure in-memory candidate evaluation against requirement and candidate skills.
+   * Completely decoupled from database I/O for ultra-fast batch evaluation.
    */
-  static async evaluateCandidate(
-    requirement: IJobRequirement,
-    candidate: ICandidate,
-    reqSkills: IJobRequirementSkill[]
-  ): Promise<{
+  static matchCandidateToRequirement(
+    candidate: ICandidate | any,
+    requirement: IJobRequirement | any,
+    candSkills: Array<any> = [],
+    reqSkills: IJobRequirementSkill[] | any[] = []
+  ) {
+    return this.evaluateCandidateInMemory(requirement, candidate, reqSkills, candSkills);
+  }
+
+  static evaluateCandidateInMemory(
+    requirement: IJobRequirement | any,
+    candidate: ICandidate | any,
+    reqSkills: IJobRequirementSkill[] | any[],
+    candSkills: Array<any>,
+    candProjects: Array<any> = []
+  ): {
     overallScore: number;
     mandatoryPassed: boolean;
     scoreCategory: '80_plus' | '70_to_79' | '50_to_69' | 'below_50';
@@ -185,31 +374,42 @@ export class MatchingEngine {
     salaryMatch: boolean;
     noticePeriodMatch: boolean;
     experienceMatchScore: number;
-  }> {
-    // 1. Fetch candidate skills & projects
-    const [candSkills, candProjects] = await Promise.all([
-      CandidateSkill.find({ candidateId: candidate._id }).lean(),
-      CandidateProject.find({ candidateId: candidate._id }).lean(),
-    ]);
-
+  } {
     const {
       totalWeight,
       earnedWeight,
-      mandatoryPassed,
+      mandatoryPassed: skillMandatoryPassed,
       skillMatches,
       explanationParts,
       skillScorePercent,
-    } = this.evaluateSkillMatchItems(candSkills as any, reqSkills as any);
+    } = this.evaluateSkillMatchItems(candSkills as any, reqSkills as any, {
+      allowTechnicalEvidenceToSatisfyMandatory: Boolean(requirement?.allowTechnicalEvidenceToSatisfyMandatory),
+    });
+    let mandatoryPassed = skillMandatoryPassed;
 
     // 2. Experience Match Score
     let experienceMatchScore = 100;
     const candExp = candidate.totalExperienceYears || 0;
-    if (candExp < requirement.minExperienceYears) {
-      const deficit = requirement.minExperienceYears - candExp;
-      experienceMatchScore = Math.max(30, Math.round(100 - deficit * 20));
-      explanationParts.push(`Experience: ${candExp} yrs (requires ${requirement.minExperienceYears}+ yrs).`);
+    const reqMinExp = requirement.minExperienceYears;
+    const reqMaxExp = requirement.maxExperienceYears;
+
+    if (
+      reqMinExp !== null &&
+      reqMinExp !== undefined &&
+      !requirement.isExperienceUnspecified &&
+      reqMinExp > 0
+    ) {
+      if (candExp < reqMinExp) {
+        const deficit = reqMinExp - candExp;
+        experienceMatchScore = Math.max(30, Math.round(100 - deficit * 20));
+        explanationParts.push(`Experience: ${candExp} yrs (requires ${reqMinExp}+ yrs).`);
+      } else {
+        explanationParts.push(`Experience: ${candExp} yrs satisfies ${reqMinExp}-${reqMaxExp ?? 'open'} yrs requirement.`);
+      }
     } else {
-      explanationParts.push(`Experience: ${candExp} yrs satisfies ${requirement.minExperienceYears}-${requirement.maxExperienceYears} yrs requirement.`);
+      // JD experience unspecified: do NOT penalize candidate!
+      experienceMatchScore = 100;
+      explanationParts.push(`Experience: ${candExp} yrs (JD experience unspecified; no experience penalty applied).`);
     }
 
     // 3. Location Match
@@ -218,7 +418,7 @@ export class MatchingEngine {
       const candCity = (candidate.currentCity || '').toLowerCase();
       const reqCity = requirement.location.toLowerCase();
       const prefersLocation = candidate.preferences?.targetLocations?.some(
-        (loc) => loc.toLowerCase().includes(reqCity) || reqCity.includes(loc.toLowerCase())
+        (loc: string) => loc.toLowerCase().includes(reqCity) || reqCity.includes(loc.toLowerCase())
       );
       locationMatch = candCity.includes(reqCity) || reqCity.includes(candCity) || Boolean(prefersLocation);
     }
@@ -229,14 +429,101 @@ export class MatchingEngine {
       salaryMatch = candidate.preferences.expectedSalaryLPA <= requirement.maxSalaryLPA * 1.15; // 15% negotiation tolerance
     }
 
-    // 5. Notice Period Match
+    // 5. Notice Period Match (handles 0 = Immediate Joiner too)
     let noticePeriodMatch = true;
-    if (requirement.noticePeriodDaysMax && candidate.preferences?.noticePeriodDays) {
+    if (
+      requirement.noticePeriodDaysMax !== undefined &&
+      requirement.noticePeriodDaysMax !== null &&
+      candidate.preferences?.noticePeriodDays !== undefined &&
+      candidate.preferences?.noticePeriodDays !== null
+    ) {
       noticePeriodMatch = candidate.preferences.noticePeriodDays <= requirement.noticePeriodDaysMax + 15;
     }
 
-    // 6. Compute Final Overall Match Score (0 - 100%)
-    let rawScore = (skillScorePercent * 0.75) + (experienceMatchScore * 0.15) + (locationMatch ? 10 : 0);
+    // 5B. Diversity Hiring Filter (Women / Diversity)
+    if (requirement.diversityPreference === 'women') {
+      if (candidate.gender && candidate.gender !== 'female') {
+        mandatoryPassed = false;
+        explanationParts.push('Diversity Filter: Requirement is targeted for Women / Diversity candidates.');
+      } else if (candidate.gender === 'female') {
+        explanationParts.push('Diversity Match: Candidate matches Women / Diversity hiring preference.');
+      }
+    }
+
+    // 5C. Target Company Filter (selects candidates from target companies only when specified)
+    const targetCompanies: string[] = Array.isArray(requirement.targetCompanies)
+      ? requirement.targetCompanies.map((c: string) => String(c).trim()).filter(Boolean)
+      : [];
+    if (targetCompanies.length > 0) {
+      const companyTexts = [
+        ...(candProjects || []).map((p) => p.clientOrCompany || ''),
+        candidate.resumeTextRaw || '',
+      ]
+        .join('\n')
+        .toLowerCase();
+      const matchedCompany = targetCompanies.find((tc) => companyTexts.includes(tc.toLowerCase()));
+      if (matchedCompany) {
+        explanationParts.push(`Target Company Match: Verified experience at '${matchedCompany}'.`);
+      } else {
+        mandatoryPassed = false;
+        explanationParts.push(
+          `Target Company Filter: Candidate has no recorded experience at target companies [${targetCompanies.join(', ')}].`
+        );
+      }
+    }
+
+    // 5D. Target Project Name Search (matches candidates who worked on specified project(s))
+    const targetProjectNames: string[] = Array.isArray(requirement.targetProjectNames)
+      ? requirement.targetProjectNames.map((p: string) => String(p).trim()).filter(Boolean)
+      : [];
+    let projectNameMatched = false;
+    if (targetProjectNames.length > 0) {
+      const projectCorpus = [
+        ...(candProjects || []).map(
+          (p) => `${p.projectName || ''} ${p.description || ''} ${(p.responsibilities || []).join(' ')}`
+        ),
+        candidate.resumeTextRaw || '',
+      ]
+        .join('\n')
+        .toLowerCase();
+      const matchedProject = targetProjectNames.find((tp) => projectCorpus.includes(tp.toLowerCase()));
+      if (matchedProject) {
+        projectNameMatched = true;
+        explanationParts.push(`Project Match: Candidate worked on target project '${matchedProject}'.`);
+      } else {
+        mandatoryPassed = false;
+        explanationParts.push(
+          `Project Filter: No matching experience found for project [${targetProjectNames.join(', ')}].`
+        );
+      }
+    }
+
+    // 6. Designation / Role Alignment Check (with Alternate Designations)
+    let designationMatched = false;
+    let matchedDesignationName = '';
+    const candTitle = candidate.currentTitle || '';
+    const targetTitles = candidate.preferences?.targetJobTitles || [];
+    const allCandTitles = [candTitle, ...targetTitles].filter(Boolean);
+
+    const reqTitle = requirement.title || '';
+    const customAlternates = requirement.alternateDesignations || [];
+
+    for (const t of allCandTitles) {
+      if (SkillKnowledgeService.areDesignationsEquivalent(t, reqTitle, customAlternates)) {
+        designationMatched = true;
+        matchedDesignationName = t;
+        break;
+      }
+    }
+
+    if (designationMatched) {
+      explanationParts.push(`Role Alignment: Candidate designation '${matchedDesignationName}' satisfies requirement '${reqTitle}' (via alternate designations).`);
+    }
+
+    // 7. Compute Final Overall Match Score (0 - 100%)
+    const designationBonus = designationMatched ? 5 : 0;
+    const projectBonus = projectNameMatched ? 5 : 0;
+    let rawScore = (skillScorePercent * 0.70) + (experienceMatchScore * 0.15) + (locationMatch ? 10 : 0) + designationBonus + projectBonus;
     let overallScore = Math.min(100, Math.max(0, Math.round(rawScore)));
 
     // CRITICAL REQUIREMENT: A candidate with high overall match score MUST NOT pass if a mandatory skill condition is not satisfied.
@@ -273,9 +560,41 @@ export class MatchingEngine {
   }
 
   /**
-   * Run matching for all active candidates against a requirement and update CandidateMatch collection.
+   * Run the Project-to-Requirement Intelligence matching algorithm for a single candidate against a requirement.
    */
-  static async runMatchingForRequirement(requirementId: string): Promise<{
+  static async evaluateCandidate(
+    requirement: IJobRequirement,
+    candidate: ICandidate,
+    reqSkills: IJobRequirementSkill[]
+  ): Promise<{
+    overallScore: number;
+    mandatoryPassed: boolean;
+    scoreCategory: '80_plus' | '70_to_79' | '50_to_69' | 'below_50';
+    skillMatches: ISkillMatchItem[];
+    matchingExplanation: string;
+    locationMatch: boolean;
+    salaryMatch: boolean;
+    noticePeriodMatch: boolean;
+    experienceMatchScore: number;
+  }> {
+    // 1. Fetch candidate skills and projects
+    const [candSkills, candProjects] = await Promise.all([
+      CandidateSkill.find({ candidateId: candidate._id }).lean(),
+      CandidateProject.find({ candidateId: candidate._id }).lean(),
+    ]);
+    return this.evaluateCandidateInMemory(requirement, candidate, reqSkills, candSkills, candProjects);
+  }
+
+  /**
+   * High-Performance Batch Matching Engine (P0 Optimization):
+   * Eliminates the 15,000-query sequential network round-trip bottleneck.
+   * Chunks candidates, loads all skills in bulk with $in queries, evaluates
+   * purely in-memory, and commits matches via bulkWrite upsert operations.
+   */
+  static async runMatchingForRequirement(
+    requirementId: string,
+    options: { batchSize?: number } = {}
+  ): Promise<{
     totalEvaluated: number;
     distribution: {
       tier80Plus: number;
@@ -292,38 +611,79 @@ export class MatchingEngine {
     // Only candidates whose consent allows visibility to agencies
     const candidates = await Candidate.find({
       'consent.profileVisibility': { $ne: 'private' },
-    });
+    }).lean();
 
     let tier80Plus = 0;
     let tier70To79 = 0;
     let tier50To69 = 0;
     let tierBelow50 = 0;
 
-    for (const candidate of candidates) {
-      const evaluation = await this.evaluateCandidate(requirement, candidate, reqSkills as any);
+    const batchSize = options.batchSize || 200;
 
-      if (evaluation.scoreCategory === '80_plus') tier80Plus++;
-      else if (evaluation.scoreCategory === '70_to_79') tier70To79++;
-      else if (evaluation.scoreCategory === '50_to_69') tier50To69++;
-      else tierBelow50++;
+    // Process candidates in chunks
+    for (let i = 0; i < candidates.length; i += batchSize) {
+      const chunk = candidates.slice(i, i + batchSize);
+      const chunkCandIds = chunk.map((c) => c._id);
 
-      await CandidateMatch.findOneAndUpdate(
-        { requirementId: requirement._id, candidateId: candidate._id },
-        {
-          requirementId: requirement._id,
-          candidateId: candidate._id,
-          overallScore: evaluation.overallScore,
-          mandatoryPassed: evaluation.mandatoryPassed,
-          scoreCategory: evaluation.scoreCategory,
-          skillMatches: evaluation.skillMatches,
-          matchingExplanation: evaluation.matchingExplanation,
-          experienceMatchScore: evaluation.experienceMatchScore,
-          locationMatch: evaluation.locationMatch,
-          salaryMatch: evaluation.salaryMatch,
-          noticePeriodMatch: evaluation.noticePeriodMatch,
-        },
-        { upsert: true, new: true }
-      );
+      // Single query for all skills and projects in this chunk
+      const [allSkills, allProjects] = await Promise.all([
+        CandidateSkill.find({ candidateId: { $in: chunkCandIds } }).lean(),
+        CandidateProject.find({ candidateId: { $in: chunkCandIds } }).lean(),
+      ]);
+
+      // Group skills & projects by candidateId
+      const skillsByCand = new Map<string, any[]>();
+      for (const skill of allSkills) {
+        const cIdStr = skill.candidateId.toString();
+        if (!skillsByCand.has(cIdStr)) skillsByCand.set(cIdStr, []);
+        skillsByCand.get(cIdStr)!.push(skill);
+      }
+
+      const projectsByCand = new Map<string, any[]>();
+      for (const proj of allProjects) {
+        const cIdStr = proj.candidateId.toString();
+        if (!projectsByCand.has(cIdStr)) projectsByCand.set(cIdStr, []);
+        projectsByCand.get(cIdStr)!.push(proj);
+      }
+
+      const bulkOps: any[] = [];
+
+      for (const candidate of chunk) {
+        const candSkills = skillsByCand.get(candidate._id.toString()) || [];
+        const candProjects = projectsByCand.get(candidate._id.toString()) || [];
+        const evaluation = this.evaluateCandidateInMemory(requirement, candidate, reqSkills, candSkills, candProjects);
+
+        if (evaluation.scoreCategory === '80_plus') tier80Plus++;
+        else if (evaluation.scoreCategory === '70_to_79') tier70To79++;
+        else if (evaluation.scoreCategory === '50_to_69') tier50To69++;
+        else tierBelow50++;
+
+        bulkOps.push({
+          updateOne: {
+            filter: { requirementId: requirement._id, candidateId: candidate._id },
+            update: {
+              $set: {
+                requirementId: requirement._id,
+                candidateId: candidate._id,
+                overallScore: evaluation.overallScore,
+                mandatoryPassed: evaluation.mandatoryPassed,
+                scoreCategory: evaluation.scoreCategory,
+                skillMatches: evaluation.skillMatches,
+                matchingExplanation: evaluation.matchingExplanation,
+                experienceMatchScore: evaluation.experienceMatchScore,
+                locationMatch: evaluation.locationMatch,
+                salaryMatch: evaluation.salaryMatch,
+                noticePeriodMatch: evaluation.noticePeriodMatch,
+              },
+            },
+            upsert: true,
+          },
+        });
+      }
+
+      if (bulkOps.length > 0) {
+        await CandidateMatch.bulkWrite(bulkOps, { ordered: false });
+      }
     }
 
     return {

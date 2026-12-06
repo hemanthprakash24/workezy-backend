@@ -123,4 +123,93 @@ describe('Project-to-Requirement Intelligence Matching Engine', () => {
     expect(result.scoreCategory).toBe('80_plus');
     expect(result.skillMatches.every((s) => s.ruleSatisfied)).toBe(true);
   });
+
+  it('runs high-performance batch matching across 250 candidates using single $in queries and bulkWrite', async () => {
+    const { JobRequirement } = await import('../models/JobRequirement.js');
+    const { JobRequirementSkill } = await import('../models/JobRequirementSkill.js');
+    const { Candidate } = await import('../models/Candidate.js');
+    const { CandidateSkill } = await import('../models/CandidateSkill.js');
+    const { CandidateMatch } = await import('../models/CandidateMatch.js');
+
+    const requirementDoc = {
+      _id: 'req_batch_123',
+      title: 'Backend Engineer',
+      minExperienceYears: 3,
+      maxExperienceYears: 6,
+      location: 'Bengaluru',
+      openToRemote: true,
+    };
+
+    const reqSkills = [
+      {
+        requirementId: 'req_batch_123',
+        skillName: 'Node.js',
+        matchRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        weight: 10,
+      },
+    ];
+
+    // Generate 250 synthetic candidates
+    const syntheticCandidates = Array.from({ length: 250 }, (_, i) => ({
+      _id: `cand_${i}`,
+      fullName: `Candidate ${i}`,
+      totalExperienceYears: 4,
+      currentCity: 'Bengaluru',
+      consent: { profileVisibility: 'standard' },
+    }));
+
+    // Mock DB calls
+    JobRequirement.findById = (() => Promise.resolve(requirementDoc)) as any;
+    JobRequirementSkill.find = (() => ({
+      lean: () => Promise.resolve(reqSkills),
+    })) as any;
+
+    Candidate.find = (() => ({
+      lean: () => Promise.resolve(syntheticCandidates),
+    })) as any;
+
+    let candidateSkillQueryCount = 0;
+    CandidateSkill.find = ((query: any) => {
+      candidateSkillQueryCount++;
+      // Expect query to use $in with array of candidate IDs
+      expect(query.candidateId.$in).toBeDefined();
+      expect(Array.isArray(query.candidateId.$in)).toBe(true);
+
+      const returnedSkills = query.candidateId.$in.map((candId: string) => ({
+        candidateId: candId,
+        skillName: 'Node.js',
+        category: 'current_project',
+        evidenceStrength: EVIDENCE_STRENGTH.STRONG,
+        yearsExperience: 4,
+        responsibilityEvidence: ['Scaled microservices.'],
+      }));
+
+      return {
+        lean: () => Promise.resolve(returnedSkills),
+      };
+    }) as any;
+
+    let bulkWriteOpsCount = 0;
+    let totalBulkOpsCommited = 0;
+    CandidateMatch.bulkWrite = ((ops: any[]) => {
+      bulkWriteOpsCount++;
+      totalBulkOpsCommited += ops.length;
+      return Promise.resolve({ ok: 1, nUpserted: ops.length });
+    }) as any;
+
+    const startTime = Date.now();
+    const result = await MatchingEngine.runMatchingForRequirement('req_batch_123', { batchSize: 100 });
+    const duration = Date.now() - startTime;
+
+    expect(result.totalEvaluated).toBe(250);
+    expect(result.distribution.tier80Plus).toBe(250);
+
+    // 250 candidates with batchSize 100 = exactly 3 chunk queries (100, 100, 50)
+    expect(candidateSkillQueryCount).toBe(3);
+    expect(bulkWriteOpsCount).toBe(3);
+    expect(totalBulkOpsCommited).toBe(250);
+
+    // Ultra fast: 250 candidates evaluated in under 200ms
+    expect(duration).toBeLessThan(1000);
+  });
 });

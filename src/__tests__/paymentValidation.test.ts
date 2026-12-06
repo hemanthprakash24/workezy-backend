@@ -138,6 +138,47 @@ describe('Payment & Razorpay Webhook Idempotency Validation Suite', () => {
       expect(response.body.message).toContain('already verified and fulfilled');
       expect(purchaseSpy).not.toHaveBeenCalled(); // Guarantees zero duplicate slot granting!
     });
+
+    it('rejects unfulfilled order verification when signature is missing (400 Bad Request)', async () => {
+      vi.spyOn(Payment, 'findOne').mockResolvedValue({
+        orderId: 'order_unpaid_123',
+        status: 'created',
+      } as any);
+
+      const response = await request(app)
+        .post('/api/payments/verify')
+        .set('Authorization', `Bearer ${recruiterToken}`)
+        .send({
+          orderId: 'order_unpaid_123',
+          paymentId: 'pay_unverified_456',
+          itemType: 'requirement_slots',
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toContain('signature is required');
+    });
+
+    it('rejects payment verification when signature is forged or invalid (400 Bad Request)', async () => {
+      vi.spyOn(Payment, 'findOne').mockResolvedValue({
+        orderId: 'order_unpaid_123',
+        status: 'created',
+      } as any);
+
+      const response = await request(app)
+        .post('/api/payments/verify')
+        .set('Authorization', `Bearer ${recruiterToken}`)
+        .send({
+          orderId: 'order_unpaid_123',
+          paymentId: 'pay_unverified_456',
+          signature: 'forged_fake_signature_abc',
+          itemType: 'requirement_slots',
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toContain('Invalid Razorpay payment signature');
+    });
   });
 
   // 3. Webhook Signature & Idempotent Delivery

@@ -1,28 +1,51 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import fs from 'fs';
 import path from 'path';
-import { requireAuth, AuthenticatedRequest, canRevealCandidateDetails } from '../middleware/auth.js';
+import { requireAuth, requireRole, AuthenticatedRequest, canRevealCandidateDetails } from '../middleware/auth.js';
+import { ROLES } from '../config/constants.js';
 import { upload } from '../middleware/upload.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
+import { CandidateMatch } from '../models/CandidateMatch.js';
 import { JobApplication } from '../models/JobApplication.js';
+import { User } from '../models/User.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { ResumeParserService } from '../services/resumeParser.js';
 import { JobAssistService } from '../services/jobAssistService.js';
+import { BillingService } from '../services/billingService.js';
 import { StorageServiceFactory } from '../services/storageService.js';
 import { Subscription } from '../models/Subscription.js';
+import { Payment } from '../models/Payment.js';
+import { validateFileContent } from '../utils/fileValidation.js';
 
 const router = Router();
 
-// 1. Upload & Parse Resume
+// 1. Upload & Parse Resume with Durable Storage Pipeline
 router.post(
   '/upload-resume',
   requireAuth,
+  requireRole(ROLES.CANDIDATE),
   upload.single('resume'),
   async (req: AuthenticatedRequest, res, next) => {
     try {
-      if (!req.file) {
+      if (!req.file || !req.file.buffer) {
         return res.status(400).json({ success: false, message: 'No resume document provided.' });
+      }
+
+      // 1. Content & Magic-Byte Validation (Never trust filename/mimetype alone)
+      const validation = validateFileContent(
+        req.file.buffer,
+        req.file.originalname,
+        req.file.mimetype
+      );
+
+      if (!validation.isValid) {
+        return res.status(400).json({
+          success: false,
+          message: validation.error || 'Invalid file format or corrupted document content.',
+        });
       }
 
       let candidate = await Candidate.findOne({ userId: req.user?.userId });
@@ -34,17 +57,61 @@ router.post(
         });
       }
 
-      const filePath = req.file.path;
-      const rawText = await ResumeParserService.extractRawText(filePath, req.file.mimetype);
-      const extractedProfile = await ResumeParserService.parseResumeIntelligence(rawText);
+      // Record old storage path for atomic replacement cleanup
+      const oldStoragePath = candidate.internalStoragePath;
 
-      await ResumeParserService.persistCandidateProfile(
-        candidate._id.toString(),
-        extractedProfile,
-        rawText,
-        `/uploads/${req.file.filename}`,
+      // 2. Extract Raw Text (directly from memory buffer)
+      const rawText = await ResumeParserService.extractRawText(
+        req.file.buffer,
+        validation.detectedMime || req.file.mimetype,
         req.file.originalname
       );
+
+      // 3. Parse Resume Intelligence
+      const extractedProfile = await ResumeParserService.parseResumeIntelligence(rawText);
+
+      // 4. Upload to Durable Storage (S3 or configured durable storage)
+      const storageService = StorageServiceFactory.getStorageService();
+      const storageResult = await storageService.uploadFile(
+        req.file.buffer,
+        req.file.originalname,
+        validation.detectedMime || req.file.mimetype,
+        'resumes'
+      );
+
+      // 5. Persist candidate profile with durable storage metadata in MongoDB
+      try {
+        await ResumeParserService.persistCandidateProfile(
+          candidate._id.toString(),
+          extractedProfile,
+          rawText,
+          storageResult.storagePath,
+          req.file.originalname,
+          {
+            storageType: storageResult.storageType,
+            mimeType: validation.detectedMime || req.file.mimetype,
+            fileSizeBytes: storageResult.fileSize,
+          }
+        );
+      } catch (dbErr) {
+        // Compensating transaction: Clean up newly uploaded object if database persistence fails
+        try {
+          await storageService.deleteFile(storageResult.storagePath);
+        } catch (cleanupErr: any) {
+          console.warn(`[Storage] Failed to rollback orphaned upload ${storageResult.storagePath}:`, cleanupErr.message);
+        }
+        throw dbErr;
+      }
+
+      // 6. Safe Cleanup: Delete old resume object ONLY after new one is successfully committed in DB
+      if (oldStoragePath && oldStoragePath !== storageResult.storagePath) {
+        try {
+          await storageService.deleteFile(oldStoragePath);
+        } catch (cleanupErr: any) {
+          console.warn(`[Storage] Old resume cleanup notice for ${oldStoragePath}:`, cleanupErr.message);
+          // Non-fatal: do not fail request or corrupt candidate record
+        }
+      }
 
       const [updatedCandidate, projects, skills] = await Promise.all([
         Candidate.findById(candidate._id),
@@ -54,7 +121,7 @@ router.post(
 
       res.json({
         success: true,
-        message: 'Resume parsed successfully. Please review and confirm your extracted profile.',
+        message: 'Resume parsed and stored durably. Please review and confirm your extracted profile.',
         candidate: updatedCandidate,
         projects,
         skills,
@@ -66,7 +133,7 @@ router.post(
 );
 
 // 2. Get Structured Profile with 3 Skill Categories & Projects
-router.get('/profile', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.get('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) {
@@ -102,21 +169,33 @@ router.get('/profile', requireAuth, async (req: AuthenticatedRequest, res, next)
 });
 
 // 3. Update & Confirm Profile
-router.put('/profile', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
-    const { fullName, phone, currentTitle, totalExperienceYears, currentCity, summary, education, certifications } = req.body;
+    const { fullName, phone, currentTitle, totalExperienceYears, currentCity, summary, education, certifications, noticePeriodDays, gender } = req.body;
 
     if (fullName) candidate.fullName = fullName;
     if (phone) candidate.phone = phone;
     if (currentTitle) candidate.currentTitle = currentTitle;
     if (typeof totalExperienceYears === 'number') candidate.totalExperienceYears = totalExperienceYears;
-    if (currentCity) candidate.currentCity = currentCity;
-    if (summary) candidate.summary = summary;
-    if (education) candidate.education = education;
-    if (certifications) candidate.certifications = certifications;
+    if (currentCity !== undefined) candidate.currentCity = currentCity;
+    if (summary !== undefined) candidate.summary = summary;
+    if (Array.isArray(education)) candidate.education = education;
+    if (Array.isArray(certifications)) candidate.certifications = certifications;
+    if (gender) candidate.gender = gender;
+    if (noticePeriodDays !== undefined && noticePeriodDays !== null && noticePeriodDays !== '') {
+      if (!candidate.preferences) {
+        candidate.preferences = {
+          targetJobTitles: [],
+          targetLocations: [],
+          openToRemote: true,
+          preferredEmploymentType: 'full_time',
+        };
+      }
+      candidate.preferences.noticePeriodDays = Number(noticePeriodDays);
+    }
 
     await candidate.save();
     res.json({ success: true, message: 'Profile updated successfully.', candidate });
@@ -125,8 +204,209 @@ router.put('/profile', requireAuth, async (req: AuthenticatedRequest, res, next)
   }
 });
 
+// 3b. Delete Candidate Account & Data (Right to be Forgotten)
+router.delete('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) {
+      return res.status(404).json({ success: false, message: 'Candidate profile not found.' });
+    }
+
+    const storagePathToClean = candidate.internalStoragePath;
+    const candidateId = candidate._id;
+    const candidateFullName = candidate.fullName;
+
+    // Helper to perform the database cascade and statutory compliance steps
+    const runCascade = async (opts?: { session?: mongoose.ClientSession }) => {
+      const hasSession = Boolean(opts?.session);
+
+      // 2a. Delete candidate intelligence entities
+      await (hasSession
+        ? CandidateSkill.deleteMany({ candidateId }, opts)
+        : CandidateSkill.deleteMany({ candidateId }));
+      await (hasSession
+        ? CandidateProject.deleteMany({ candidateId }, opts)
+        : CandidateProject.deleteMany({ candidateId }));
+      await (hasSession
+        ? CandidateMatch.deleteMany({ candidateId }, opts)
+        : CandidateMatch.deleteMany({ candidateId }));
+      await (hasSession
+        ? JobApplication.deleteMany({ candidateId }, opts)
+        : JobApplication.deleteMany({ candidateId }));
+      await (hasSession
+        ? Subscription.deleteMany({ candidateId }, opts)
+        : Subscription.deleteMany({ candidateId }));
+
+      // 2b. Statutory Compliance: Preserve payment and tax records while scrubbing personal identifiable data (PII)
+      const paymentUpdate = {
+        $set: {
+          'metadata.candidateName': '[ANONYMIZED_UPON_DELETION]',
+          'metadata.candidateEmail': '[ANONYMIZED_UPON_DELETION]',
+          'metadata.candidatePhone': '[ANONYMIZED_UPON_DELETION]',
+          'metadata.anonymizedAt': new Date(),
+        },
+      };
+      await (hasSession
+        ? Payment.updateMany(
+            { $or: [{ candidateId }, { userId: req.user?.userId }] },
+            paymentUpdate,
+            opts
+          )
+        : Payment.updateMany(
+            { $or: [{ candidateId }, { userId: req.user?.userId }] },
+            paymentUpdate
+          ));
+
+      // 2c. Delete candidate profile entity
+      await (hasSession
+        ? Candidate.findByIdAndDelete(candidateId, opts)
+        : Candidate.findByIdAndDelete(candidateId));
+
+      // 2d. Anonymize and deactivate User account to prevent orphaned records in Payment/Audit logs
+      const userUpdate = {
+        $set: {
+          fullName: 'Anonymized Candidate',
+          email: `deleted_${candidateId}_${Date.now()}@workessy.internal`,
+          status: 'suspended',
+          isVerified: false,
+        },
+        $unset: {
+          phone: 1,
+          passwordHash: 1,
+          lastLoginAt: 1,
+        },
+      };
+      await (hasSession
+        ? User.findByIdAndUpdate(req.user?.userId, userUpdate, opts)
+        : User.findByIdAndUpdate(req.user?.userId, userUpdate));
+    };
+
+    // 1. Determine if MongoDB topology supports multi-document transactions (Replica Set / Sharded)
+    const client = mongoose.connection.getClient
+      ? mongoose.connection.getClient()
+      : (mongoose.connection as any).client;
+    const topologyType = client?.topology?.description?.type;
+    const supportsTransactions =
+      topologyType === 'ReplicaSetWithPrimary' ||
+      topologyType === 'Sharded' ||
+      topologyType === 'LoadBalanced';
+
+    if (supportsTransactions) {
+      let session: mongoose.ClientSession | null = null;
+      try {
+        session = await mongoose.startSession();
+        session.startTransaction();
+        await runCascade({ session });
+        await session.commitTransaction();
+      } catch (txErr: any) {
+        if (session) {
+          try {
+            await session.abortTransaction();
+          } catch (_) {}
+        }
+        console.error(
+          `[Candidate Deletion] Transaction failed for ${candidateId}: ${txErr.message}`
+        );
+        return res.status(500).json({
+          success: false,
+          message: 'Failed to safely delete candidate profile. Database changes rolled back.',
+          error: txErr.message,
+        });
+      } finally {
+        if (session) {
+          try {
+            await session.endSession();
+          } catch (_) {}
+        }
+      }
+    } else {
+      // Standalone MongoDB (local dev / CI without replica set): Execute clean sequential cascade
+      try {
+        await runCascade();
+      } catch (seqErr: any) {
+        console.error(
+          `[Candidate Deletion] Sequential cascade failed for ${candidateId}: ${seqErr.message}`
+        );
+        return res.status(500).json({
+          success: false,
+          message: 'Failed to safely delete candidate profile.',
+          error: seqErr.message,
+        });
+      }
+    }
+
+    // 3. Physical Storage Cleanup with Retry & Failure Logging (Only after DB commit)
+    let storagePurged = false;
+    let storageAttempts = 0;
+    let lastStorageErr: any = null;
+
+    if (storagePathToClean) {
+      const storageService = StorageServiceFactory.getStorageService();
+      while (storageAttempts < 3 && !storagePurged) {
+        storageAttempts++;
+        try {
+          await storageService.deleteFile(storagePathToClean);
+          storagePurged = true;
+        } catch (sErr: any) {
+          lastStorageErr = sErr;
+          console.warn(
+            `[Candidate Deletion] Storage cleanup attempt ${storageAttempts}/3 failed for ${storagePathToClean}: ${sErr.message}`
+          );
+          if (storageAttempts < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 200 * storageAttempts));
+          }
+        }
+      }
+
+      if (!storagePurged) {
+        // Log critical audit failure so administrative/ops workers can sweep unlinked storage object
+        await AuditLog.create({
+          userId: req.user?.userId,
+          userRole: 'candidate',
+          action: 'STORAGE_CLEANUP_FAILED',
+          entityType: 'Candidate',
+          entityId: candidateId.toString(),
+          details: {
+            storagePath: storagePathToClean,
+            attempts: storageAttempts,
+            error: lastStorageErr?.message,
+            timestamp: new Date(),
+          },
+        });
+      }
+    } else {
+      storagePurged = true;
+    }
+
+    // 4. Log successful account deletion audit event
+    await AuditLog.create({
+      userId: req.user?.userId,
+      userRole: 'candidate',
+      action: 'CANDIDATE_ACCOUNT_DELETED',
+      entityType: 'Candidate',
+      entityId: candidateId.toString(),
+      details: {
+        candidateName: candidateFullName,
+        storagePurged,
+        storagePath: storagePathToClean || null,
+        financialRecordsPreserved: true,
+        timestamp: new Date(),
+      },
+    });
+
+    res.json({
+      success: true,
+      message:
+        'Candidate account, resumes, and associated intelligence data permanently deleted. Financial records anonymized for statutory compliance.',
+      storagePurged,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // 4. Candidate Confirms Profile
-router.post('/confirm-profile', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.post('/confirm-profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
@@ -183,7 +463,7 @@ router.post('/confirm-profile', requireAuth, async (req: AuthenticatedRequest, r
 });
 
 // 4b. Candidate Project Management (Add, Edit, Delete)
-router.post('/projects', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.post('/projects', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
@@ -225,7 +505,7 @@ router.post('/projects', requireAuth, async (req: AuthenticatedRequest, res, nex
   }
 });
 
-router.put('/projects/:projectId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.put('/projects/:projectId', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
@@ -244,7 +524,7 @@ router.put('/projects/:projectId', requireAuth, async (req: AuthenticatedRequest
   }
 });
 
-router.delete('/projects/:projectId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.delete('/projects/:projectId', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
@@ -257,7 +537,7 @@ router.delete('/projects/:projectId', requireAuth, async (req: AuthenticatedRequ
 });
 
 // 4c. Candidate Skill Management (Add, Edit, Delete)
-router.post('/skills', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.post('/skills', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
@@ -284,7 +564,7 @@ router.post('/skills', requireAuth, async (req: AuthenticatedRequest, res, next)
   }
 });
 
-router.delete('/skills/:skillId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.delete('/skills/:skillId', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
@@ -297,7 +577,7 @@ router.delete('/skills/:skillId', requireAuth, async (req: AuthenticatedRequest,
 });
 
 // 5. Update Consent & Preferences
-router.put('/consent-preferences', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.put('/consent-preferences', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
@@ -325,13 +605,14 @@ router.put('/consent-preferences', requireAuth, async (req: AuthenticatedRequest
 });
 
 // 6. Candidate Job Applications (Internal openings)
-router.get('/applications', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.get('/applications', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
     const applications = await JobApplication.find({ candidateId: candidate._id })
       .populate('requirementId')
+      .select('-notes') // Hide internal agency recruiter notes from candidates
       .sort({ appliedAt: -1 });
 
     res.json({ success: true, applications });
@@ -340,16 +621,71 @@ router.get('/applications', requireAuth, async (req: AuthenticatedRequest, res, 
   }
 });
 
-// 7. Subscribe to Job Assist (₹200 / 6 months)
-router.post('/subscribe-job-assist', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+// 7. Subscribe to Job Assist (₹200 / 6 months with verified payment)
+router.post('/subscribe-job-assist', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
+    const { orderId, paymentId, signature } = req.body;
+    if (!orderId || !paymentId || !signature) {
+      return res.status(400).json({
+        success: false,
+        message: 'Payment verification failed: orderId, paymentId, and signature are required.',
+      });
+    }
+
+    // Verify HMAC signature
+    const isValid = BillingService.verifyRazorpaySignature(orderId, paymentId, signature);
+    if (!isValid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid Razorpay payment signature. Payment could not be verified.',
+      });
+    }
+
+    // Verify order exists, belongs to authenticated candidate, and is for job_assist
+    const payment = await Payment.findOne({ orderId });
+    if (!payment) {
+      return res.status(404).json({ success: false, message: 'Payment order record not found.' });
+    }
+    if (payment.userId && payment.userId.toString() !== req.user?.userId) {
+      return res.status(403).json({ success: false, message: 'Forbidden: Payment order does not belong to you.' });
+    }
+    if (payment.itemType && payment.itemType !== 'job_assist') {
+      return res.status(400).json({ success: false, message: 'Invalid order type for Job Assist subscription.' });
+    }
+    if (payment.status === 'paid') {
+      return res.json({
+        success: true,
+        alreadyFulfilled: true,
+        message: 'Job Assist subscription was already activated for this payment.',
+      });
+    }
+
+    if (mongoose.connection.readyState === 1) {
+      const reusedPayment = await Payment.findOne({ paymentId, status: 'paid', orderId: { $ne: orderId } }).lean();
+      if (reusedPayment) {
+        return res.status(409).json({ success: false, message: 'This payment ID has already been used.' });
+      }
+    }
+
+    const claimed = await Payment.findOneAndUpdate(
+      { orderId, status: { $ne: 'paid' } },
+      { status: 'paid', paymentId, signature, paymentMethod: 'razorpay' }
+    );
+    if (!claimed) {
+      return res.json({
+        success: true,
+        alreadyFulfilled: true,
+        message: 'Job Assist subscription was already activated for this payment.',
+      });
+    }
+
     const result = await JobAssistService.subscribeJobAssist(
       candidate._id.toString(),
       req.user!.userId,
-      req.body.paymentDetails
+      { paymentId, orderId }
     );
 
     // Immediately trigger internal matching pass for the candidate
@@ -368,7 +704,7 @@ router.post('/subscribe-job-assist', requireAuth, async (req: AuthenticatedReque
 });
 
 // 8. Toggle Auto-Apply Authorization
-router.post('/toggle-auto-apply', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.post('/toggle-auto-apply', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
@@ -420,26 +756,73 @@ router.get('/documents/:candidateId/resume', requireAuth, async (req: Authentica
     }
 
     const storageService = StorageServiceFactory.getStorageService();
+    const presignedTtlSec = Math.min(300, Math.max(120, Number(process.env.RESUME_PRESIGNED_TTL_SEC) || 180));
 
-    // If file is stored in S3, redirect to time-limited presigned URL
-    if (internalPath.startsWith('resumes/') || process.env.STORAGE_TYPE === 's3') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    // 1. If stored in object storage (B2/S3) or configured for S3/B2 presigned retrieval, redirect to time-limited presigned URL
+    const isS3 =
+      candidate.storageType === 's3' ||
+      internalPath.startsWith('resumes/') ||
+      internalPath.startsWith('prod/') ||
+      internalPath.startsWith('staging/') ||
+      internalPath.startsWith('dev/') ||
+      process.env.STORAGE_TYPE === 's3' ||
+      process.env.STORAGE_PROVIDER === 'b2';
+    if (isS3) {
       try {
-        const presignedUrl = await storageService.getDownloadUrl(internalPath, candidate.originalFileName);
-        return res.redirect(presignedUrl);
+        const downloadUrl = await storageService.getDownloadUrl(internalPath, candidate.originalFileName, presignedTtlSec);
+        if (downloadUrl.startsWith('http://') || downloadUrl.startsWith('https://')) {
+          return res.redirect(downloadUrl);
+        }
       } catch (s3Err: any) {
-        console.warn('[Storage] S3 presign warning, falling back to local inspection:', s3Err.message);
+        const legacyS3 = StorageServiceFactory.getLegacyS3FallbackService();
+        if (legacyS3) {
+          try {
+            const legacyUrl = await legacyS3.getDownloadUrl(internalPath, candidate.originalFileName, presignedTtlSec);
+            if (legacyUrl.startsWith('http://') || legacyUrl.startsWith('https://')) {
+              return res.redirect(legacyUrl);
+            }
+          } catch {
+            // Fall through to stream/local
+          }
+        }
+        console.warn('[Storage] Object storage presign warning, falling back to stream/local:', s3Err.message);
       }
     }
 
+    // 2. Direct Stream or Local File Delivery via Storage Service
+    try {
+      const fileInfo = await storageService.getFileStreamOrPath(internalPath);
+      if (fileInfo.isLocal && fileInfo.localPath) {
+        if (!fs.existsSync(fileInfo.localPath)) {
+          return res.status(404).json({ success: false, message: 'Document file not found on storage server.' });
+        }
+        return res.download(fileInfo.localPath, candidate.originalFileName || 'Candidate_Resume.pdf');
+      } else if (fileInfo.stream) {
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${candidate.originalFileName || 'Candidate_Resume.pdf'}"`
+        );
+        res.setHeader('Content-Type', candidate.mimeType || 'application/pdf');
+        return fileInfo.stream.pipe(res);
+      }
+    } catch (storageErr: any) {
+      console.warn(`[Storage] Storage service stream error for ${internalPath}:`, storageErr.message);
+    }
+
+    // 3. Backwards-compatibility fallback for legacy local paths
     const filename = path.basename(internalPath);
     const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads');
     const fullFilePath = path.join(uploadDir, filename);
 
-    if (!fs.existsSync(fullFilePath)) {
-      return res.status(404).json({ success: false, message: 'Document file not found on server.' });
+    if (fs.existsSync(fullFilePath)) {
+      return res.download(fullFilePath, candidate.originalFileName || 'Candidate_Resume.pdf');
     }
 
-    res.download(fullFilePath, candidate.originalFileName || 'Candidate_Resume.pdf');
+    res.status(404).json({ success: false, message: 'Document file not found on server.' });
   } catch (err) {
     next(err);
   }

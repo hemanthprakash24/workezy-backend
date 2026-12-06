@@ -28,8 +28,16 @@ export class AIFactory {
         return null;
       }
       case 'ollama': {
+        const resolvedBaseUrl = options?.baseUrl || process.env.OLLAMA_BASE_URL;
+        if (process.env.NODE_ENV === 'production') {
+          const isLocal = !resolvedBaseUrl || /127\.0\.0\.1|localhost/i.test(resolvedBaseUrl);
+          if (isLocal) {
+            console.warn('[AIFactory] Blocked silent fallback to local Ollama in production.');
+            return null;
+          }
+        }
         return new OllamaProvider(
-          options?.baseUrl || process.env.OLLAMA_BASE_URL,
+          resolvedBaseUrl,
           modelName || process.env.OLLAMA_MODEL || 'qwen2.5:3b',
           {
             timeoutMs: options?.timeoutMs,
@@ -61,7 +69,7 @@ export class AIFactory {
 
       return this.createProvider(providerName, modelName, {
         baseUrl: settings?.ollamaBaseUrl,
-        timeoutMs: settings?.ollamaTimeoutMs,
+        timeoutMs: Math.max(settings?.ollamaTimeoutMs || 0, 90000),
       });
     } catch (err) {
       console.warn('[AIFactory] Error fetching system settings for provider:', err);

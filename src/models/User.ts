@@ -12,7 +12,16 @@ export interface IUser extends Document {
   isVerified: boolean;
   otpCode?: string;
   otpExpiresAt?: Date;
+  otpAttempts?: number;
+  otpLastSentAt?: Date;
+  resetTokenHash?: string;
+  resetTokenExpiresAt?: Date;
+  resetTokenAttempts?: number;
+  resetLastSentAt?: Date;
   status: 'active' | 'suspended';
+  tokenVersion: number;
+  failedLoginAttempts: number;
+  loginLockUntil?: Date;
   lastLoginAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -63,11 +72,42 @@ const UserSchema = new Schema<IUser>(
     otpExpiresAt: {
       type: Date,
     },
+    otpAttempts: {
+      type: Number,
+      default: 0,
+    },
+    otpLastSentAt: {
+      type: Date,
+    },
+    resetTokenHash: {
+      type: String,
+    },
+    resetTokenExpiresAt: {
+      type: Date,
+    },
+    resetTokenAttempts: {
+      type: Number,
+      default: 0,
+    },
+    resetLastSentAt: {
+      type: Date,
+    },
     status: {
       type: String,
       enum: ['active', 'suspended'],
       default: 'active',
       index: true,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    failedLoginAttempts: {
+      type: Number,
+      default: 0,
+    },
+    loginLockUntil: {
+      type: Date,
     },
     lastLoginAt: {
       type: Date,
