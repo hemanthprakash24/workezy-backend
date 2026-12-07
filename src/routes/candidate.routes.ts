@@ -67,6 +67,14 @@ router.post(
         req.file.originalname
       );
 
+      if (!rawText || rawText.trim().length < 20) {
+        return res.status(422).json({
+          success: false,
+          message:
+            'Unable to extract readable text from this resume. If this is a scanned or image-only PDF, please upload a text-selectable PDF or DOCX file (or ensure GEMINI_API_KEY is configured on the server).',
+        });
+      }
+
       // 3. Parse Resume Intelligence
       const extractedProfile = await ResumeParserService.parseResumeIntelligence(rawText);
 

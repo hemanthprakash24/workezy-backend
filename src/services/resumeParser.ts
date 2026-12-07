@@ -54,9 +54,13 @@ export class ResumeParserService {
         text = data.text;
 
         // If extracted text is suspiciously small (< 100 chars), document might be a scanned image PDF.
-        // Note: tesseract.js only accepts image buffers, not raw PDF bytes; passing PDF bytes can crash/OOM on small containers.
+        // Try Gemini Multimodal Vision first (zero native memory overhead on Render); never pass PDF bytes to tesseract.js.
         if (text.trim().length < 100) {
-          console.warn('[ResumeParser] PDF contains very little extractable text (possibly scanned PDF). Keeping extracted text.');
+          console.warn('[ResumeParser] PDF contains very little extractable text (possibly scanned PDF). Attempting Gemini document extraction...');
+          const visionText = await this.extractTextWithGeminiVision(fileBuffer, 'application/pdf');
+          if (visionText.trim().length > text.trim().length) {
+            text = visionText;
+          }
         }
       } else if (ext === '.docx' || ext === '.doc' || mimeType?.includes('word')) {
         const result = isBuf
@@ -201,9 +205,61 @@ export class ResumeParserService {
   }
 
   /**
-   * OCR for scanned documents using tesseract.js.
+   * Uses Gemini Multimodal API to extract text from scanned PDFs or images without local Tesseract memory spikes.
+   */
+  static async extractTextWithGeminiVision(buffer: Buffer, mimeType: string): Promise<string> {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) return '';
+    try {
+      const model = process.env.GEMINI_VISION_MODEL?.trim() || 'gemini-2.0-flash';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: 'Extract all text verbatim from this resume document in clean reading order. Preserve headings, job titles, company names, dates, responsibilities, skills, and education. Return only the extracted plain text.',
+                },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: buffer.toString('base64'),
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0,
+            maxOutputTokens: 4096,
+          },
+        }),
+      });
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        console.warn(`[ResumeParser] Gemini Vision extraction returned ${response.status}: ${errText.slice(0, 200)}`);
+        return '';
+      }
+      const data: any = await response.json();
+      return (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+    } catch (err: any) {
+      console.warn(`[ResumeParser] Gemini Vision extraction warning: ${err?.message}`);
+      return '';
+    }
+  }
+
+  /**
+   * OCR for scanned documents using Gemini Vision (if configured) with tesseract.js fallback.
    */
   static async runOCR(input: string | Buffer): Promise<string> {
+    if (Buffer.isBuffer(input) && process.env.GEMINI_API_KEY?.trim()) {
+      const visionText = await this.extractTextWithGeminiVision(input, 'image/png');
+      if (visionText.length >= 40) return visionText;
+    }
     let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
     try {
       const ocrPromise = (async () => {

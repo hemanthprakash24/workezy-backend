@@ -5,6 +5,7 @@ import { GroqProvider } from './groqProvider.js';
 import { OllamaProvider } from './ollamaProvider.js';
 import { OpenAIProvider } from './openaiProvider.js';
 import { SystemSettings } from '../../models/SystemSettings.js';
+import { isStrictEnvironment } from '../../config/secrets.js';
 
 export class AIFactory {
   /**
@@ -29,7 +30,7 @@ export class AIFactory {
       }
       case 'ollama': {
         const resolvedBaseUrl = options?.baseUrl || process.env.OLLAMA_BASE_URL;
-        if (process.env.NODE_ENV === 'production') {
+        if (isStrictEnvironment()) {
           const isLocal = !resolvedBaseUrl || /127\.0\.0\.1|localhost/i.test(resolvedBaseUrl);
           if (isLocal) {
             console.warn('[AIFactory] Blocked silent fallback to local Ollama in production.');
@@ -114,8 +115,10 @@ export class AIFactory {
     task: (provider: IAIProvider) => Promise<T>,
     workflowName: string = 'AI Workflow'
   ): Promise<T | null> {
+    const triedKeys = new Set<string>();
     const primary = await this.getProvider();
     if (primary) {
+      triedKeys.add(`${primary.name}:${primary.modelName}`);
       const startTime = Date.now();
       try {
         const result = await task(primary);
@@ -129,6 +132,7 @@ export class AIFactory {
 
     const fallback = await this.getFallbackProvider();
     if (fallback) {
+      triedKeys.add(`${fallback.name}:${fallback.modelName}`);
       const startTime = Date.now();
       try {
         console.log(`[AI Execution] [${workflowName}] Routing to FALLBACK provider: '${fallback.name}' (model: ${fallback.modelName})...`);
@@ -138,6 +142,26 @@ export class AIFactory {
         return result;
       } catch (fallbackErr: any) {
         console.warn(`[AI Execution] [${workflowName}] Fallback provider '${fallback.name}' also failed (${fallbackErr.message}).`);
+      }
+    }
+
+    // Cloud safety net (non-test): if DB SystemSettings pointed to an unavailable local provider, try configured cloud APIs
+    if (process.env.NODE_ENV !== 'test') {
+      for (const cloudName of ['groq', 'gemini', 'openai'] as const) {
+        if (Array.from(triedKeys).some((k) => k.startsWith(`${cloudName}:`))) continue;
+        const cloudProvider = this.createProvider(cloudName);
+        if (!cloudProvider) continue;
+        triedKeys.add(`${cloudProvider.name}:${cloudProvider.modelName}`);
+        const startTime = Date.now();
+        try {
+          console.log(`[AI Execution] [${workflowName}] Routing to ENV cloud provider: '${cloudProvider.name}' (model: ${cloudProvider.modelName})...`);
+          const result = await task(cloudProvider);
+          const durationMs = Date.now() - startTime;
+          console.log(`[AI Execution] [${workflowName}] Handled by ENV cloud provider: '${cloudProvider.name}' (model: ${cloudProvider.modelName}, latency: ${durationMs}ms).`);
+          return result;
+        } catch (cloudErr: any) {
+          console.warn(`[AI Execution] [${workflowName}] ENV cloud provider '${cloudProvider.name}' failed (${cloudErr.message}).`);
+        }
       }
     }
 
