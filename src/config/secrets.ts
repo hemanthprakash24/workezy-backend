@@ -177,13 +177,23 @@ export function validateProductionConfig(): void {
   }
 
   // Email/SMS separation
+  const hasSmtp = Boolean(
+    process.env.SMTP_HOST?.trim() &&
+    process.env.SMTP_USER?.trim() &&
+    process.env.SMTP_PASS?.trim()
+  );
   const hasEmailProvider = Boolean(
     process.env.RESEND_API_KEY?.trim() ||
     process.env.SENDGRID_API_KEY?.trim() ||
-    process.env.EMAIL_WEBHOOK_URL?.trim()
+    process.env.EMAIL_WEBHOOK_URL?.trim() ||
+    hasSmtp
   );
-  if (env === 'production' && (!hasEmailProvider || !process.env.EMAIL_FROM?.trim())) {
-    errors.push('[Delivery] Fatal: Production requires an email provider (RESEND_API_KEY, SENDGRID_API_KEY, or EMAIL_WEBHOOK_URL) and EMAIL_FROM.');
+  const hasFromAddress = Boolean(
+    process.env.EMAIL_FROM?.trim() ||
+    (hasSmtp && process.env.SMTP_USER?.trim())
+  );
+  if (env === 'production' && (!hasEmailProvider || !hasFromAddress)) {
+    errors.push('[Delivery] Fatal: Production requires an email provider (RESEND_API_KEY, SENDGRID_API_KEY, EMAIL_WEBHOOK_URL, or SMTP_HOST/SMTP_USER/SMTP_PASS) and EMAIL_FROM.');
   }
   if (env === 'staging' && hasEmailProvider && process.env.EMAIL_SANDBOX_MODE !== 'true' && !process.env.STAGING_EMAIL_ALLOWLIST?.trim()) {
     errors.push('[Delivery] Fatal: Staging with live email credentials requires EMAIL_SANDBOX_MODE=true or STAGING_EMAIL_ALLOWLIST to prevent emailing real users.');

@@ -1,3 +1,4 @@
+import nodemailer from 'nodemailer';
 import { getTargetEnvironment } from '../config/secrets.js';
 
 export class DeliveryProviderError extends Error {
@@ -11,7 +12,7 @@ export class DeliveryProviderError extends Error {
 
 export interface DeliveryResult {
   delivered: boolean;
-  provider: 'resend' | 'sendgrid' | 'webhook' | 'sms_webhook' | 'staging_sandbox' | 'dev_noop';
+  provider: 'resend' | 'sendgrid' | 'webhook' | 'smtp' | 'sms_webhook' | 'staging_sandbox' | 'dev_noop';
 }
 
 export class NotificationDeliveryService {
@@ -51,7 +52,7 @@ export class NotificationDeliveryService {
       }
     }
 
-    const fromAddress = process.env.EMAIL_FROM || 'Workezzy Security <no-reply@workezzy.com>';
+    const fromAddress = process.env.EMAIL_FROM?.trim() || process.env.SMTP_USER?.trim() || 'Workezzy Security <no-reply@workezzy.co.in>';
     const baseSubject =
       purpose === 'password_reset'
         ? 'Workezzy Password Reset Verification Code'
@@ -66,6 +67,9 @@ export class NotificationDeliveryService {
       const resendKey = process.env.RESEND_API_KEY?.trim();
       const sendgridKey = process.env.SENDGRID_API_KEY?.trim();
       const emailWebhook = process.env.EMAIL_WEBHOOK_URL?.trim();
+      const smtpHost = process.env.SMTP_HOST?.trim();
+      const smtpUser = process.env.SMTP_USER?.trim();
+      const smtpPass = process.env.SMTP_PASS?.trim();
 
       if (resendKey) {
         const res = await fetch('https://api.resend.com/emails', {
@@ -118,6 +122,34 @@ export class NotificationDeliveryService {
         }
         return { delivered: true, provider: 'webhook' };
       }
+
+      if (smtpHost && smtpUser && smtpPass) {
+        const smtpPort = Number(process.env.SMTP_PORT || 465);
+        const smtpSecure = process.env.SMTP_SECURE
+          ? process.env.SMTP_SECURE === 'true'
+          : smtpPort === 465;
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpSecure,
+          auth: { user: smtpUser, pass: smtpPass },
+          connectionTimeout: 10_000,
+          greetingTimeout: 10_000,
+          socketTimeout: 15_000,
+        });
+        try {
+          await transporter.sendMail({
+            from: fromAddress,
+            to: email,
+            subject,
+            text: textBody,
+          });
+        } catch (smtpErr: any) {
+          console.error('[Delivery] SMTP send failed:', smtpErr?.message);
+          throw new DeliveryProviderError('Email delivery provider (SMTP) rejected the request.');
+        }
+        return { delivered: true, provider: 'smtp' };
+      }
     }
 
     if (phone && process.env.SMS_WEBHOOK_URL?.trim()) {
@@ -134,7 +166,7 @@ export class NotificationDeliveryService {
 
     if (isProduction) {
       throw new DeliveryProviderError(
-        'No OTP delivery provider (RESEND_API_KEY, SENDGRID_API_KEY, EMAIL_WEBHOOK_URL, or SMS_WEBHOOK_URL) is configured for production.'
+        'No OTP delivery provider (RESEND_API_KEY, SENDGRID_API_KEY, EMAIL_WEBHOOK_URL, SMTP_HOST/SMTP_USER/SMTP_PASS, or SMS_WEBHOOK_URL) is configured for production.'
       );
     }
 
