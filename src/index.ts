@@ -49,6 +49,8 @@ if (process.env.NODE_ENV === 'test' && process.env.RUN_LIVE_RAZORPAY_TESTS !== '
 }
 
 const app = express();
+// Trust Render / reverse-proxy X-Forwarded-For header (1 hop) so express-rate-limit identifies client IPs accurately
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
 // 1. Security HTTP Headers

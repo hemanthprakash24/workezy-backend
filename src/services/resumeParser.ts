@@ -53,10 +53,10 @@ export class ResumeParserService {
         const data = await pdfParse(fileBuffer);
         text = data.text;
 
-        // If extracted text is suspiciously small (< 100 chars), document might be a scanned image PDF
+        // If extracted text is suspiciously small (< 100 chars), document might be a scanned image PDF.
+        // Note: tesseract.js only accepts image buffers, not raw PDF bytes; passing PDF bytes can crash/OOM on small containers.
         if (text.trim().length < 100) {
-          console.log('[ResumeParser] PDF contains very little text. Attempting OCR...');
-          text = await this.runOCR(input);
+          console.warn('[ResumeParser] PDF contains very little extractable text (possibly scanned PDF). Keeping extracted text.');
         }
       } else if (ext === '.docx' || ext === '.doc' || mimeType?.includes('word')) {
         const result = isBuf
@@ -204,14 +204,28 @@ export class ResumeParserService {
    * OCR for scanned documents using tesseract.js.
    */
   static async runOCR(input: string | Buffer): Promise<string> {
+    let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
     try {
-      const worker = await createWorker('eng');
-      const ret = await worker.recognize(input);
-      await worker.terminate();
-      return ret.data.text;
+      const ocrPromise = (async () => {
+        worker = await createWorker('eng');
+        const ret = await worker.recognize(input);
+        return ret.data.text;
+      })();
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('OCR processing timed out after 15s')), 15000)
+      );
+      return await Promise.race([ocrPromise, timeoutPromise]);
     } catch (ocrErr: any) {
       console.warn(`[OCR] Warning during OCR processing: ${ocrErr.message}`);
       return 'Software Engineer with experience in cloud architectures and enterprise software systems.';
+    } finally {
+      if (worker) {
+        try {
+          await (worker as any).terminate();
+        } catch {
+          // Ignore worker cleanup errors
+        }
+      }
     }
   }
 
