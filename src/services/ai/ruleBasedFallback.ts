@@ -444,6 +444,13 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
         break;
       }
     }
+    for (const line of lines.slice(1, 4)) {
+      const m = line.match(titlePattern);
+      if (m) {
+        headerTitle = m[0].trim();
+        break;
+      }
+    }
   }
 
   // 4. City detection
@@ -531,8 +538,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       });
     }
   } else {
-    // B. Section-Based Experience Parsing
-    const expMatchText = text.match(/(?:Professional\s+Experience|Work\s+Experience|Experience)([\s\S]+?)(?=(?:Projects|Academic\s+Projects|Key\s+Projects|Education|Technical\s+Skills|Skills|Achievements|Certifications|$))/i);
+    // B. Section-Based Experience Parsing (anchored to section headings, never mid-sentence "years of experience")
+    const expMatchText = text.match(/(?:^|\n)\s*(?:Professional\s+Experience|Work\s+Experience|Employment\s+History|Experience)\s*:?\s*(?:\r?\n)([\s\S]+?)(?=(?:\r?\n\s*(?:Technical\s+Projects(?:\s*\/\s*Hands-On\s+Labs)?|Academic\s+Projects|Key\s+Projects|Projects|Key\s+Achievements|Achievements|Certifications|Education|Technical\s+Skills|Skills)\s*:?\s*(?:\r?\n|$)|$))/i);
     if (expMatchText) {
       const expLines = expMatchText[1].split('\n').map((l) => l.trim()).filter(Boolean);
       let currentEntry: ExtractedProject | null = null;
@@ -546,18 +553,19 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
 
         if (dMatch && dMatch.index !== undefined) {
           if (currentEntry) projects.push(currentEntry);
-          const company = l.slice(0, dMatch.index).replace(/[–\-|]/g, '').trim();
+          const prefix = l.slice(0, dMatch.index).replace(/[–\-|]\s*$/, '').trim();
           const dateStr = l.slice(dMatch.index).trim();
           const parsedDates = parseExperienceDateRange(dateStr);
+          const prefixLooksLikeRole = /\b(developer|engineer|architect|lead|manager|consultant|analyst|executive|intern|specialist|coordinator|administrator)\b/i.test(prefix);
           currentEntry = {
-            projectName: company || 'Enterprise Client',
-            clientOrCompany: company || 'Enterprise Client',
-            role: '',
+            projectName: prefix || 'Enterprise Client',
+            clientOrCompany: prefixLooksLikeRole ? '' : (prefix || 'Enterprise Client'),
+            role: prefixLooksLikeRole ? prefix : '',
             startDate: parsedDates.startDate,
             endDate: parsedDates.endDate,
             durationMonths: parsedDates.durationMonths,
             isCurrent: isFresherProfile ? false : projects.length === 0,
-            description: `${company}. Professional deliverables and project execution.`,
+            description: `${prefix}. Professional deliverables and project execution.`,
             responsibilities: [],
             technologiesUsed: [],
           };
@@ -565,6 +573,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           currentEntry.responsibilities.push(l.replace(/^[•\-\*●▪▫‣◦]\s*/, '').trim());
         } else if (currentEntry && /^[A-Za-z0-9/&,\s]{3,45}\s:\s+\S+/.test(l) && !/^(?:Location|Phone|Email|LinkedIn)\s*:/i.test(l)) {
           currentEntry.responsibilities.push(l.trim());
+        } else if (currentEntry && !currentEntry.clientOrCompany && l.length < 90 && (l.includes('|') || /\b(pvt|private|limited|ltd|inc|llc|corp|technologies|solutions|systems|venture|services|enterprises|infotech)\b/i.test(l))) {
+          currentEntry.clientOrCompany = l.split('|')[0].trim();
         } else if (currentEntry && !currentEntry.role && l.length < 70 && !l.endsWith('.') && (l.match(/,/g) || []).length <= 1) {
           currentEntry.role = l.replace(/(?:Remote|Onsite|Hybrid|Bengaluru|Bangalore|Hyderabad|Chennai|India)$/i, '').trim();
         } else if (currentEntry && currentEntry.responsibilities.length > 0) {
@@ -573,6 +583,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       }
       if (currentEntry) projects.push(currentEntry);
       for (const p of projects) {
+        if (!p.clientOrCompany) p.clientOrCompany = 'Enterprise Client';
         if (!p.role && p.projectName && p.projectName !== 'Enterprise Client') {
           p.role = p.projectName;
         }
@@ -630,8 +641,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       }
     }
 
-    // D. Projects Section Parsing (including Technical Projects / Hands-On Labs)
-    const projMatchText = text.match(/(?:Technical\s+Projects(?:\s*\/\s*Hands-On\s+Labs)?|Academic\s+Projects|Key\s+Projects|Projects)\s*[:\n]\s*([\s\S]+?)(?=(?:Achievements|Certifications|Education|Experience|Technical\s+Skills|Skills|Key\s+Strengths|$))/i);
+    // D. Projects Section Parsing (anchored to section headings)
+    const projMatchText = text.match(/(?:^|\n)\s*(?:Technical\s+Projects(?:\s*\/\s*Hands-On\s+Labs)?|Academic\s+Projects|Key\s+Projects|Projects)\s*:?\s*(?:\r?\n)([\s\S]+?)(?=(?:\r?\n\s*(?:Key\s+Achievements|Achievements|Certifications|Education|Experience|Technical\s+Skills|Skills|Key\s+Strengths)\s*:?\s*(?:\r?\n|$)|$))/i);
     if (projMatchText) {
       const projLines = projMatchText[1].split('\n').map((l) => l.trim()).filter(Boolean);
       let currentProj: ExtractedProject | null = null;
@@ -902,20 +913,25 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     const eduLines = educationSectionMatch[1].split('\n').map((l) => l.trim()).filter((l) => l.length > 5);
     const seenDegrees = new Set<string>();
 
-    for (const el of eduLines) {
-      const degMatch = el.match(/(Diploma|B\.?Tech|B\.?E\.?|BCA|MCA|MBA|B\.?Sc|M\.?Tech|Bachelor|Master)[^\n]*?(?:(?:in|of)\s+([A-Za-z\s&]+?)(?:\s*\(|\s*—|\s*-|\s*\||\s+CGPA|\s+with|\s+at|\d{4}|$))?/i);
+    for (let i = 0; i < eduLines.length; i++) {
+      const el = eduLines[i];
+      const degMatch = el.match(/(Diploma|B\.?Tech|B\.?E\.?|BCA|MCA|MBA|B\.?Sc|M\.?Tech|Bachelor|Master)[^\n]*?(?:(?:in|of)\s+(?:Engineering\s*\([^)]+\)\s*(?:in\s+)?)?([A-Za-z\s&]+?)(?:\s*\(|\s*—|\s*-|\s*\||\s+CGPA|\s+with|\s+at|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\d{4}|$))?/i);
       if (!degMatch) continue;
 
       const degree = degMatch[1];
-      const field = degMatch[2] ? degMatch[2].trim() : '';
+      const field = degMatch[2] ? degMatch[2].replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/gi, '').trim() : '';
 
-      const yearMatch = el.match(/\b(19\d{2}|20\d{2})\b/);
-      const year = yearMatch ? parseInt(yearMatch[1], 10) : undefined;
+      const yearsFound = el.match(/\b(19\d{2}|20\d{2})\b/g);
+      const year = yearsFound ? parseInt(yearsFound[yearsFound.length - 1], 10) : undefined;
 
-      const lineInstMatch = el.match(/(?:—|–|\bat\b)\s*([A-Za-z0-9\s,&.]+?)(?:\s*\||\s*\d{4}|$)/i);
-      const instMatch = lineInstMatch ||
-                        el.match(/([A-Za-z\s,]+?(?:Institute|University|College|Infotrain|Polytechnic)[A-Za-z\s,]*)/i);
-      const institution = instMatch ? instMatch[1].replace(/[\n]/g, ' ').replace(/,\s*$/, '').trim() : '';
+      const lineInstMatch = el.match(/(?:—|\bat\b)\s*([A-Za-z0-9\s,&.]+?)(?:\s*\||\s*\d{4}|$)/i);
+      const nextLine = eduLines[i + 1] || '';
+      const nextLineInstMatch = nextLine.match(/([A-Za-z0-9\s,&.]+?(?:Institute|University|College|Infotrain|Polytechnic|Academy|School)[A-Za-z0-9\s,&.]*)/i);
+      const instMatch =
+        (lineInstMatch && !/^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/i.test(lineInstMatch[1].trim()) ? lineInstMatch : null) ||
+        el.match(/([A-Za-z0-9\s,&.]+?(?:Institute|University|College|Infotrain|Polytechnic|Academy|School)[A-Za-z0-9\s,&.]*)/i) ||
+        nextLineInstMatch;
+      const institution = instMatch ? instMatch[1].split('|')[0].replace(/[\n]/g, ' ').replace(/,\s*$/, '').trim() : '';
 
       const key = `${degree}-${institution}`;
       if (!seenDegrees.has(key)) {
