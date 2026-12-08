@@ -454,9 +454,10 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   // 5. Total Experience estimation
   const expMatch = text.match(/(\d+(?:\.\d+)?)\+?\s*(?:years|yrs)/i);
   let totalExperienceYears = 0;
+  const isFresherProfile = /fresh\s*graduate|fresher|entry[-\s]*level/i.test(text);
   if (expMatch) {
     totalExperienceYears = parseFloat(expMatch[1]);
-  } else if (/fresh\s*graduate|fresher|entry\s*level/i.test(text)) {
+  } else if (isFresherProfile) {
     totalExperienceYears = 0;
   }
 
@@ -629,13 +630,30 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       }
     }
 
-    // D. Projects Section Parsing
-    const projMatchText = text.match(/(?:Academic\s+Projects|Key\s+Projects|Projects)([\s\S]+?)(?=(?:Achievements|Certifications|Education|Experience|Technical\s+Skills|Skills|$))/i);
+    // D. Projects Section Parsing (including Technical Projects / Hands-On Labs)
+    const projMatchText = text.match(/(?:Technical\s+Projects(?:\s*\/\s*Hands-On\s+Labs)?|Academic\s+Projects|Key\s+Projects|Projects)\s*[:\n]\s*([\s\S]+?)(?=(?:Achievements|Certifications|Education|Experience|Technical\s+Skills|Skills|Key\s+Strengths|$))/i);
     if (projMatchText) {
       const projLines = projMatchText[1].split('\n').map((l) => l.trim()).filter(Boolean);
       let currentProj: ExtractedProject | null = null;
 
       for (const l of projLines) {
+        const colonProjMatch = !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && l.match(/^([A-Z][A-Za-z0-9\s&/\-]{3,55}):\s+(.{15,})/);
+        if (colonProjMatch) {
+          if (currentProj) projects.push(currentProj);
+          const name = colonProjMatch[1].trim();
+          const desc = colonProjMatch[2].trim();
+          currentProj = {
+            projectName: name,
+            clientOrCompany: isFresherProfile ? 'Academic / Hands-On Lab' : 'Engineering Project',
+            role: headerTitle || (/support|network|cloud|admin/i.test(name + ' ' + desc) ? 'IT & Cloud Support Trainee' : 'Project Developer'),
+            isCurrent: projects.length === 0,
+            durationMonths: isFresherProfile ? 3 : 6,
+            description: desc,
+            responsibilities: [desc],
+            technologiesUsed: [],
+          };
+          continue;
+        }
         const isNewProject = l.includes('|') || (/^[A-Z][A-Za-z0-9\s–\-]{4,80}$/.test(l) && !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && !l.startsWith('') && !/built|developed|implemented|designed|utilized|applied|performed|evaluated|secured|solved/i.test(l) && !l.endsWith('.') && !l.endsWith(';') && !l.startsWith('munication') && l !== 'PyMuPDF');
 
         if (isNewProject) {
@@ -706,15 +724,17 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     currentTitle = projects[0].role;
   }
   if (!currentTitle) {
-    currentTitle = isRecruiterOrHR ? 'TA & People Operations' : 'Software Engineer';
+    if (isRecruiterOrHR) currentTitle = 'TA & People Operations';
+    else if (/it\s+support|desktop\s+support|network\s+support|cloud\s+support/i.test(text)) currentTitle = 'IT & Cloud Support';
+    else currentTitle = 'Software Engineer';
   }
 
   // Calculate total experience (prefer summed verified project/work durations when larger than headline claim)
   const totalMonths = projects.reduce((acc, p) => acc + (p.durationMonths || 0), 0);
-  if (totalMonths > 0 && !/fresh\s*graduate|fresher|entry\s*level/i.test(text)) {
+  if (totalMonths > 0 && !isFresherProfile) {
     const computedYears = Math.round((totalMonths / 12) * 10) / 10;
     totalExperienceYears = Math.max(totalExperienceYears, computedYears);
-  } else if (totalExperienceYears === 0 && !/fresh\s*graduate|fresher|entry\s*level/i.test(text)) {
+  } else if (totalExperienceYears === 0 && !isFresherProfile) {
     totalExperienceYears = 1;
   }
 
@@ -870,18 +890,19 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     const seenDegrees = new Set<string>();
 
     for (const el of eduLines) {
-      const degMatch = el.match(/(Diploma|B\.?Tech|B\.?E\.?|BCA|MCA|MBA|B\.?Sc|M\.?Tech|Bachelor|Master)[^\n]*?(?:in\s+([A-Za-z\s&()]+?)(?:\s+CGPA|\s+with|\s+at|\s+in|\d{4}|$))?/i);
+      const degMatch = el.match(/(Diploma|B\.?Tech|B\.?E\.?|BCA|MCA|MBA|B\.?Sc|M\.?Tech|Bachelor|Master)[^\n]*?(?:(?:in|of)\s+([A-Za-z\s&]+?)(?:\s*\(|\s*—|\s*-|\s*\||\s+CGPA|\s+with|\s+at|\d{4}|$))?/i);
       if (!degMatch) continue;
 
       const degree = degMatch[1];
-      const field = degMatch[2] ? degMatch[2].trim() : (isRecruiterOrHR ? 'Human Resource Management' : 'Computer Science and Engineering');
+      const field = degMatch[2] ? degMatch[2].trim() : '';
 
       const yearMatch = el.match(/\b(19\d{2}|20\d{2})\b/);
       const year = yearMatch ? parseInt(yearMatch[1], 10) : undefined;
 
-      const instMatch = el.match(/at\s+([A-Za-z\s]+?(?:College|University|Institute|Polytechnic)[A-Za-z\s]*)/i) ||
-                        text.match(/([A-Za-z\s,]+?(?:Institute|University|College)\s*(?:of\s+[A-Za-z\s,]+)?)/i);
-      const institution = instMatch ? instMatch[1].replace(/[\n,]/g, ' ').trim() : '';
+      const lineInstMatch = el.match(/(?:—|–|\bat\b)\s*([A-Za-z0-9\s,&.]+?)(?:\s*\||\s*\d{4}|$)/i);
+      const instMatch = lineInstMatch ||
+                        el.match(/([A-Za-z\s,]+?(?:Institute|University|College|Infotrain|Polytechnic)[A-Za-z\s,]*)/i);
+      const institution = instMatch ? instMatch[1].replace(/[\n]/g, ' ').replace(/,\s*$/, '').trim() : '';
 
       const key = `${degree}-${institution}`;
       if (!seenDegrees.has(key)) {
@@ -912,10 +933,10 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     certifications.push(isRecruiterOrHR ? 'Certified Talent Acquisition Professional' : 'Certified AI & Software Practitioner');
   }
 
-  const summarySectionMatch = text.match(/(?:Professional\s+Summary|Summary|Career\s+Objective)\s*[:\n]\s*([\s\S]{20,500}?)(?=\n\s*(?:SKILLS|TECHNICAL\s+SKILLS|WORK\s+EXPERIENCE|EXPERIENCE|EDUCATION|PROJECTS|$))/i);
+  const summarySectionMatch = text.match(/(?:Professional\s+Summary|Summary|Career\s+Objective)\s*:?\s*\r?\n\s*([\s\S]{20,1200}?)(?=\r?\n\s*(?:TECHNICAL\s+SKILLS|SKILLS|WORK\s+EXPERIENCE|EXPERIENCE|EDUCATION|TECHNICAL\s+PROJECTS|PROJECTS|$))/i);
   const cleanSummary = summarySectionMatch
     ? summarySectionMatch[1].replace(/\s+/g, ' ').trim()
-    : lines.filter((l) => !/Location\s*:|Phone\s*No\s*:|Email\s*ID\s*:|LinkedIn\s*:/i.test(l)).slice(0, 3).join(' ');
+    : lines.filter((l) => !/Location\s*:|Phone\s*No\s*:|Email\s*ID\s*:|LinkedIn\s*:|linkedin\.com|@|PROFESSIONAL\s+SUMMARY/i.test(l) && !l.includes('|')).slice(0, 3).join(' ');
 
   return {
     fullName,
