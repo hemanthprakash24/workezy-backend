@@ -5,6 +5,7 @@ import mammoth from 'mammoth';
 import { createWorker } from 'tesseract.js';
 import { AIFactory } from './ai/aiFactory.js';
 import { extractWithRuleBasedEngine, ExtractedResumeData } from './ai/ruleBasedFallback.js';
+import { analyzeCareerTracks } from './careerTrackAnalyzer.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
@@ -426,6 +427,18 @@ Return a JSON object conforming to:
     }
     candidate.currentTitle = extractedData.currentTitle;
     candidate.totalExperienceYears = extractedData.totalExperienceYears;
+    const trackAnalysis = analyzeCareerTracks({
+      currentTitle: extractedData.currentTitle,
+      summary: extractedData.summary,
+      totalExperienceYears: extractedData.totalExperienceYears,
+      projects: extractedData.projects,
+      skills: extractedData.skills,
+    });
+    candidate.relevantExperienceYears = trackAnalysis.relevantExperienceYears;
+    candidate.experienceByTrack = trackAnalysis.experienceByTrack;
+    candidate.technicalPercent = trackAnalysis.technicalPercent;
+    candidate.clientFacingPercent = trackAnalysis.clientFacingPercent;
+    candidate.consultantRoleType = trackAnalysis.consultantRoleType;
     candidate.currentCity = extractedData.currentCity;
     candidate.summary = extractedData.summary;
     candidate.education = extractedData.education;

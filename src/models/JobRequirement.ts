@@ -88,6 +88,10 @@ export interface IJobRequirement extends Document {
   diversityPreference?: 'open' | 'women';
   targetCompanies?: string[];
   targetProjectNames?: string[];
+  experienceCountMode?: 'current_track_only' | 'include_related_consultant' | 'total_experience';
+  consultantProfilePreference?: 'any' | 'technical_consultant' | 'techno_functional_consultant' | 'functional_consultant';
+  minTechnicalPercent?: number;
+  minClientFacingPercent?: number;
   employmentType: 'full_time' | 'contract' | 'any';
   postingType?: 'requirement' | 'free_job_posting';
   externalApplyUrl?: string;
@@ -299,6 +303,26 @@ const JobRequirementSchema = new Schema<IJobRequirement>(
     targetProjectNames: {
       type: [String],
       default: [],
+    },
+    experienceCountMode: {
+      type: String,
+      enum: ['current_track_only', 'include_related_consultant', 'total_experience'],
+      default: 'include_related_consultant',
+    },
+    consultantProfilePreference: {
+      type: String,
+      enum: ['any', 'technical_consultant', 'techno_functional_consultant', 'functional_consultant'],
+      default: 'any',
+    },
+    minTechnicalPercent: {
+      type: Number,
+      min: 0,
+      max: 100,
+    },
+    minClientFacingPercent: {
+      type: Number,
+      min: 0,
+      max: 100,
     },
     employmentType: {
       type: String,

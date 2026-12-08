@@ -387,9 +387,21 @@ export class MatchingEngine {
     });
     let mandatoryPassed = skillMandatoryPassed;
 
-    // 2. Experience Match Score
+    // 2. Experience Match Score (respecting multi-track career switches & consultant preference)
     let experienceMatchScore = 100;
-    const candExp = candidate.totalExperienceYears || 0;
+    const expMode = requirement.experienceCountMode || 'include_related_consultant';
+    const trackList: Array<{ track: string; years: number; isCurrentTrack: boolean }> = Array.isArray(candidate.experienceByTrack)
+      ? candidate.experienceByTrack
+      : [];
+    const currentTrackYears = trackList.find((t) => t.isCurrentTrack)?.years;
+    const candExp =
+      expMode === 'total_experience'
+        ? candidate.totalExperienceYears || 0
+        : expMode === 'current_track_only'
+        ? (currentTrackYears !== undefined ? currentTrackYears : candidate.relevantExperienceYears ?? candidate.totalExperienceYears ?? 0)
+        : (candidate.relevantExperienceYears !== undefined && candidate.relevantExperienceYears !== null
+            ? candidate.relevantExperienceYears
+            : candidate.totalExperienceYears || 0);
     const reqMinExp = requirement.minExperienceYears;
     const reqMaxExp = requirement.maxExperienceYears;
 
@@ -518,6 +530,25 @@ export class MatchingEngine {
 
     if (designationMatched) {
       explanationParts.push(`Role Alignment: Candidate designation '${matchedDesignationName}' satisfies requirement '${reqTitle}' (via alternate designations).`);
+    }
+
+    // 6B. Consultant Role & Technical vs Client-Facing Ratio Filter
+    const consultantPref = requirement.consultantProfilePreference || 'any';
+    const candTechPct = typeof candidate.technicalPercent === 'number' ? candidate.technicalPercent : undefined;
+    const candClientPct = typeof candidate.clientFacingPercent === 'number' ? candidate.clientFacingPercent : undefined;
+    if (consultantPref !== 'any' && candidate.consultantRoleType && candidate.consultantRoleType !== consultantPref) {
+      mandatoryPassed = false;
+      explanationParts.push(
+        `Consultant Orientation: Profile is '${candidate.consultantRoleType.replace(/_/g, ' ')}' (${candTechPct ?? '?'}% Technical / ${candClientPct ?? '?'}% Client-Facing), while recruiter requested '${consultantPref.replace(/_/g, ' ')}'.`
+      );
+    }
+    if (typeof requirement.minTechnicalPercent === 'number' && candTechPct !== undefined && candTechPct < requirement.minTechnicalPercent) {
+      mandatoryPassed = false;
+      explanationParts.push(`Technical Ratio: ${candTechPct}% Technical is below recruiter minimum ${requirement.minTechnicalPercent}%.`);
+    }
+    if (typeof requirement.minClientFacingPercent === 'number' && candClientPct !== undefined && candClientPct < requirement.minClientFacingPercent) {
+      mandatoryPassed = false;
+      explanationParts.push(`Client-Facing Ratio: ${candClientPct}% Client-Facing is below recruiter minimum ${requirement.minClientFacingPercent}%.`);
     }
 
     // 7. Compute Final Overall Match Score (0 - 100%)

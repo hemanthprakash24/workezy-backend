@@ -1051,6 +1051,14 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       diversityPreference: diversityPreference === 'women' ? 'women' : 'open',
       targetCompanies: Array.isArray(targetCompanies) ? targetCompanies.map((c: string) => String(c).trim()).filter(Boolean) : [],
       targetProjectNames: Array.isArray(targetProjectNames) ? targetProjectNames.map((p: string) => String(p).trim()).filter(Boolean) : [],
+      experienceCountMode: ['current_track_only', 'include_related_consultant', 'total_experience'].includes(req.body.experienceCountMode)
+        ? req.body.experienceCountMode
+        : 'include_related_consultant',
+      consultantProfilePreference: ['any', 'technical_consultant', 'techno_functional_consultant', 'functional_consultant'].includes(req.body.consultantProfilePreference)
+        ? req.body.consultantProfilePreference
+        : 'any',
+      minTechnicalPercent: req.body.minTechnicalPercent !== undefined && req.body.minTechnicalPercent !== '' ? Number(req.body.minTechnicalPercent) : undefined,
+      minClientFacingPercent: req.body.minClientFacingPercent !== undefined && req.body.minClientFacingPercent !== '' ? Number(req.body.minClientFacingPercent) : undefined,
       employmentType: employmentType || 'full_time',
       openingsCount: openingsCount || 1,
       status: REQUIREMENT_STATUS.ACTIVE,
@@ -1432,6 +1440,11 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
           scoreCategory: m.scoreCategory,
           scoreBandLabel: formatScoreBandLabel(m.scoreCategory),
           matchedSkillCount: Array.isArray(m.skillMatches) ? m.skillMatches.filter((s: any) => s.matched).length : 0,
+          relevantExperienceYears: cand?.relevantExperienceYears,
+          experienceByTrack: cand?.experienceByTrack || [],
+          technicalPercent: cand?.technicalPercent,
+          clientFacingPercent: cand?.clientFacingPercent,
+          consultantRoleType: cand?.consultantRoleType,
           isRevealed: false,
           appliedViaJobAssist: false,
         };
@@ -1446,6 +1459,11 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
         resumeUrl: cand?.originalResumeUrl,
         currentTitle: cand?.currentTitle,
         totalExperienceYears: cand?.totalExperienceYears,
+        relevantExperienceYears: cand?.relevantExperienceYears,
+        experienceByTrack: cand?.experienceByTrack || [],
+        technicalPercent: cand?.technicalPercent,
+        clientFacingPercent: cand?.clientFacingPercent,
+        consultantRoleType: cand?.consultantRoleType,
         currentCity: cand?.currentCity,
         overallScore: m.overallScore,
         mandatoryPassed: m.mandatoryPassed,

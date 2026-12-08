@@ -36,6 +36,15 @@ export interface ICandidate extends Document {
   gender?: 'female' | 'male' | 'other' | 'prefer_not_to_say';
   currentTitle?: string;
   totalExperienceYears: number;
+  relevantExperienceYears?: number;
+  experienceByTrack?: Array<{
+    track: string;
+    years: number;
+    isCurrentTrack: boolean;
+  }>;
+  technicalPercent?: number;
+  clientFacingPercent?: number;
+  consultantRoleType?: 'technical_consultant' | 'techno_functional_consultant' | 'functional_consultant' | 'standard';
   currentCity?: string;
   summary?: string;
   education: Array<{
@@ -103,6 +112,31 @@ const CandidateSchema = new Schema<ICandidate>(
     totalExperienceYears: {
       type: Number,
       default: 0,
+    },
+    relevantExperienceYears: {
+      type: Number,
+    },
+    experienceByTrack: [
+      {
+        track: { type: String, trim: true },
+        years: { type: Number, default: 0 },
+        isCurrentTrack: { type: Boolean, default: false },
+      },
+    ],
+    technicalPercent: {
+      type: Number,
+      min: 0,
+      max: 100,
+    },
+    clientFacingPercent: {
+      type: Number,
+      min: 0,
+      max: 100,
+    },
+    consultantRoleType: {
+      type: String,
+      enum: ['technical_consultant', 'techno_functional_consultant', 'functional_consultant', 'standard'],
+      default: 'standard',
     },
     currentCity: {
       type: String,
