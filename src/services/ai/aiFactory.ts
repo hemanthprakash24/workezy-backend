@@ -20,7 +20,7 @@ export class AIFactory {
     switch (norm) {
       case 'gemini': {
         const key = options?.apiKey || process.env.GEMINI_API_KEY;
-        if (key) return new GeminiProvider(key, modelName || 'gemini-1.5-flash');
+        if (key) return new GeminiProvider(key, modelName || 'gemini-2.0-flash');
         return null;
       }
       case 'groq': {

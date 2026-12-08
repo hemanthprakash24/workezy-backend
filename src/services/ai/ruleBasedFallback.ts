@@ -437,9 +437,9 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   }
 
   // 4. City detection
-  const cityRegex = /(Bengaluru|Bangalore|Chennai|Hyderabad|Pune|Mumbai|Delhi|Noida|Gurgaon|Coimbatore|Kochi|Kolkata|Karimnagar)/i;
+  const cityRegex = /(Bengaluru|Bangalore|Chennai|Hyderabad|Pune|Mumbai|Delhi|Noida|Gurugram|Gurgaon|Coimbatore|Kochi|Trivandrum|Thiruvananthapuram|Kozhikode|Calicut|Mangalore|Mysuru|Madurai|Trichy|Kolkata|Karimnagar|Kerala|Tamil Nadu)/i;
   const cityMatch = text.match(cityRegex);
-  const currentCity = cityMatch ? cityMatch[0] : 'Bengaluru';
+  const currentCity = cityMatch ? cityMatch[0] : '';
 
   // 5. Total Experience estimation
   const expMatch = text.match(/(\d+(?:\.\d+)?)\+?\s*(?:years|yrs)/i);
@@ -790,19 +790,28 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
 
   // 8.1 Open-Vocabulary Dynamic Discovery:
   // Dynamically extract novel technologies and tools directly listed in the candidate's Technical Skills section
-  const skillsSectionMatch = textForSkills.match(/(?:Technical\s+Skills|Key\s+Skills|Skills\s*&|Skills)([\s\S]+?)(?=(?:Experience|Projects|Education|Achievements|Certifications|Declaration|$))/i);
+  const skillsSectionMatch = textForSkills.match(/(?:Technical\s+Skills|Key\s+Skills|Skills\s*&|Skills)\s*[:\n]\s*([\s\S]+?)(?=(?:\bWork\s+Experience\b|\bProfessional\s+Experience\b|\bExperience\b|\bProjects\b|\bTechnical\s+Projects\b|\bEducation\b|\bAchievements\b|\bCertifications\b|\bDeclaration\b|$))/i);
   if (skillsSectionMatch && !isRecruiterOrHR) {
     const rawSkillsText = skillsSectionMatch[1];
     const candidateLines = rawSkillsText.split('\n').map((l) => l.trim()).filter(Boolean);
     for (const line of candidateLines) {
+      if (/^(?:work\s+experience|professional\s+experience|professional\s+summary|summary|experience|education|projects|certifications)$/i.test(line)) {
+        break;
+      }
       const parts = line.split(/:\s*/);
       const skillListStr = parts.length > 1 ? parts.slice(1).join(' ') : parts[0];
-      const tokens = skillListStr.split(/[,•|/]/).map((t) => t.trim().replace(/\(.*?\)/g, '')).filter((t) => t.length > 1 && t.length < 35);
+      // Strip parenthetical sub-lists like "(RIP, EIGRP, OSPF)" before splitting, and avoid splitting version numbers like "Windows 10/11" into "11"
+      const cleanedLine = skillListStr.replace(/\([^)]*\)/g, '');
+      const tokens = cleanedLine
+        .split(/[,•|]/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 1 && t.length < 35);
 
       for (const token of tokens) {
-        if (/languages|frameworks|libraries|databases|tools|platforms|operating\s*systems|ai & ml/i.test(token)) continue;
+        if (/^(?:work|experience|languages|frameworks|libraries|databases|tools|platforms|operating\s*systems|ai & ml|\d+)$/i.test(token)) continue;
+        if (/[()]/.test(token)) continue;
         const cleanToken = token.replace(/^[•\-\*]\s*/, '').replace(/\.$/, '').trim();
-        if (cleanToken.length < 2 || cleanToken.length > 30) continue;
+        if (cleanToken.length < 2 || cleanToken.length > 30 || /^\d+$/.test(cleanToken)) continue;
         const normalized = cleanToken.toLowerCase();
         if (extractedSkills.some((s) => s.normalizedSkillName === normalized || s.skillName.toLowerCase() === normalized)) continue;
 
@@ -849,7 +858,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
 
       const instMatch = el.match(/at\s+([A-Za-z\s]+?(?:College|University|Institute|Polytechnic)[A-Za-z\s]*)/i) ||
                         text.match(/([A-Za-z\s,]+?(?:Institute|University|College)\s*(?:of\s+[A-Za-z\s,]+)?)/i);
-      const institution = instMatch ? instMatch[1].replace(/[\n,]/g, ' ').trim() : 'State Technological University';
+      const institution = instMatch ? instMatch[1].replace(/[\n,]/g, ' ').trim() : '';
 
       const key = `${degree}-${institution}`;
       if (!seenDegrees.has(key)) {
@@ -864,14 +873,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     }
   }
 
-  if (education.length === 0) {
-    education.push({
-      institution: 'State Technological University',
-      degree: 'Bachelor of Technology',
-      fieldOfStudy: isRecruiterOrHR ? 'Human Resource Management' : 'Computer Science and Engineering',
-      graduationYear: 2026,
-    });
-  }
+  // Do not fabricate placeholder education (e.g. "State Technological University") when none is present in the CV.
 
   // 10. Extract Real Accolades & Certifications
   const certifications: string[] = [];
