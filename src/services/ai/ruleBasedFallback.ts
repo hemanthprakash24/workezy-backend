@@ -556,7 +556,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
             startDate: parsedDates.startDate,
             endDate: parsedDates.endDate,
             durationMonths: parsedDates.durationMonths,
-            isCurrent: projects.length === 0,
+            isCurrent: isFresherProfile ? false : projects.length === 0,
             description: `${company}. Professional deliverables and project execution.`,
             responsibilities: [],
             technologiesUsed: [],
@@ -646,7 +646,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
             projectName: name,
             clientOrCompany: isFresherProfile ? 'Academic / Hands-On Lab' : 'Engineering Project',
             role: headerTitle || (/support|network|cloud|admin/i.test(name + ' ' + desc) ? 'IT & Cloud Support Trainee' : 'Project Developer'),
-            isCurrent: projects.length === 0,
+            isCurrent: isFresherProfile ? false : projects.length === 0,
             durationMonths: isFresherProfile ? 3 : 6,
             description: desc,
             responsibilities: [desc],
@@ -665,7 +665,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
             projectName: name,
             clientOrCompany: 'Engineering Project',
             role: headerTitle || 'AI/ML Project Lead',
-            isCurrent: projects.length === 0,
+            isCurrent: isFresherProfile ? false : projects.length === 0,
             durationMonths: 6,
             description: `Key technical initiative: ${name}`,
             responsibilities: [],
@@ -751,8 +751,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     }
   }
 
-  const currentProj = projects.find((p) => p.isCurrent) || projects[0];
-  const previousProjs = projects.filter((p) => p !== currentProj);
+  const currentProj = isFresherProfile ? projects.find((p) => p.isCurrent) : (projects.find((p) => p.isCurrent) || projects[0]);
+  const previousProjs = currentProj ? projects.filter((p) => p !== currentProj) : projects;
 
   const currentProjContext = currentProj ? `${currentProj.projectName} ${currentProj.role} ${currentProj.technologiesUsed.join(' ')} ${currentProj.responsibilities.join(' ')}` : '';
   const prevProjsContext = previousProjs.map((p) => `${p.projectName} ${p.role} ${p.technologiesUsed.join(' ')} ${p.responsibilities.join(' ')}`).join(' ');
@@ -815,8 +815,14 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       evidenceStrength = 'weak';
     }
 
-    const years = category === 'current_project' ? Math.max(2, Math.round(totalExperienceYears)) :
-                  category === 'previous_project' ? Math.max(1, Math.round(totalExperienceYears * 0.6)) : 2;
+    const years =
+      totalExperienceYears === 0
+        ? 0
+        : category === 'current_project'
+        ? Math.max(2, Math.round(totalExperienceYears))
+        : category === 'previous_project'
+        ? Math.max(1, Math.round(totalExperienceYears * 0.6))
+        : 2;
 
     extractedSkills.push({
       skillName: sk.name,
@@ -825,7 +831,9 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       evidenceStrength,
       yearsExperience: years,
       responsibilityEvidence: allRespMatches.length > 0 ? allRespMatches.slice(0, 2) : [
-        `Demonstrated in professional deliverables for ${associatedProjects[0] || 'client accounts'}.`
+        totalExperienceYears === 0
+          ? `Practiced in academic / hands-on lab for ${associatedProjects[0] || 'coursework'}.`
+          : `Demonstrated in professional deliverables for ${associatedProjects[0] || 'client accounts'}.`
       ],
       projectNames: associatedProjects,
     });
@@ -868,7 +876,12 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           normalizedSkillName: normalized,
           category,
           evidenceStrength,
-          yearsExperience: category === 'current_project' ? totalExperienceYears : Math.max(1, Math.round(totalExperienceYears * 0.6)),
+          yearsExperience:
+            totalExperienceYears === 0
+              ? 0
+              : category === 'current_project'
+              ? totalExperienceYears
+              : Math.max(1, Math.round(totalExperienceYears * 0.6)),
           responsibilityEvidence: inCurrent ? [`Demonstrated in active deliverables for ${currentProj?.projectName || 'current project'}.`] : [],
           projectNames: inCurrent && currentProj ? [currentProj.projectName] : [],
         });
