@@ -469,7 +469,7 @@ Return a JSON object conforming to:
         startDate: p.startDate ? new Date(p.startDate) : undefined,
         endDate: p.endDate ? new Date(p.endDate) : undefined,
         isCurrent: p.isCurrent,
-        durationMonths: p.durationMonths || 12,
+        durationMonths: p.durationMonths ?? 0,
         description: p.description,
         responsibilities: p.responsibilities,
         technologiesUsed: p.technologiesUsed,

@@ -647,7 +647,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
             clientOrCompany: isFresherProfile ? 'Academic / Hands-On Lab' : 'Engineering Project',
             role: headerTitle || (/support|network|cloud|admin/i.test(name + ' ' + desc) ? 'IT & Cloud Support Trainee' : 'Project Developer'),
             isCurrent: isFresherProfile ? false : projects.length === 0,
-            durationMonths: isFresherProfile ? 3 : 6,
+            durationMonths: 0,
             description: desc,
             responsibilities: [desc],
             technologiesUsed: [],
@@ -809,7 +809,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           associatedProjects.push(p.projectName);
         }
       }
-      evidenceStrength = prevRespMatches.length > 0 ? 'strong' : 'partial';
+      evidenceStrength = isFresherProfile ? 'partial' : (prevRespMatches.length > 0 ? 'strong' : 'partial');
     } else {
       category = 'general';
       evidenceStrength = 'weak';
@@ -869,7 +869,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
         const inCurrent = currentProjContext.toLowerCase().includes(normalized);
         const inPrevious = prevProjsContext.toLowerCase().includes(normalized);
         const category = inCurrent ? 'current_project' : inPrevious ? 'previous_project' : 'general';
-        const evidenceStrength = inCurrent || inPrevious ? 'strong' : 'weak';
+        const evidenceStrength = isFresherProfile ? (inCurrent || inPrevious ? 'partial' : 'weak') : (inCurrent || inPrevious ? 'strong' : 'weak');
 
         extractedSkills.push({
           skillName: cleanToken,
