@@ -21,6 +21,11 @@ export async function seedInitialData() {
     // 1. Seed System Settings
     let settings = await SystemSettings.findOne();
     const isProduction = process.env.NODE_ENV === 'production';
+    const isStrict = isProduction || process.env.APP_ENV === 'staging' || process.env.NODE_ENV === 'staging';
+    if (settings && isStrict && process.env.FORCE_SEED !== 'true') {
+      console.log('[Seed] Existing strict-environment database detected; skipping heavy UAT re-seed.');
+      return;
+    }
     if (!settings) {
       settings = await SystemSettings.create({
         requirementSlotPriceRupees: 2500,

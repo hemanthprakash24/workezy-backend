@@ -190,18 +190,6 @@ async function startServer() {
   try {
     await connectDB();
     console.log('[Workessy Server] Database connected successfully.');
-
-    console.log('[Workessy Server] Running idempotent database initialization & seed checks...');
-    await seedInitialData();
-    console.log('[Workessy Server] Seed and schema integrity checks verified.');
-
-    console.log('[Workessy Server] Synchronizing dynamic skill knowledge base...');
-    const learnedCount = await SkillKnowledgeService.syncWithDatabase();
-    console.log(`[Workessy Server] Dynamic skill knowledge base loaded (${learnedCount} learned technologies).`);
-
-    console.log('[Workessy Server] Initializing background processing queues...');
-    await BackgroundProcessingEngine.initialize();
-    console.log('[Workessy Server] Background processing engine initialized.');
   } catch (err: any) {
     const errorMsg = sanitizeMongoError(err);
     console.error(`[Workessy Server] Fatal database initialization failure: ${errorMsg}`);
@@ -217,6 +205,26 @@ async function startServer() {
   const server = app.listen(PORT, HOST, () => {
     console.log(`[Workessy Server] Server running on http://${HOST}:${PORT}`);
     console.log(`[Workessy Server] Health endpoint: http://${HOST}:${PORT}/api/health`);
+
+    // Run idempotent seed, skill KB sync, and background queues after HTTP port is bound
+    // so Render health/port checks succeed immediately without waiting for remote Atlas seed loops.
+    void (async () => {
+      try {
+        console.log('[Workessy Server] Running idempotent database initialization & seed checks...');
+        await seedInitialData();
+        console.log('[Workessy Server] Seed and schema integrity checks verified.');
+
+        console.log('[Workessy Server] Synchronizing dynamic skill knowledge base...');
+        const learnedCount = await SkillKnowledgeService.syncWithDatabase();
+        console.log(`[Workessy Server] Dynamic skill knowledge base loaded (${learnedCount} learned technologies).`);
+
+        console.log('[Workessy Server] Initializing background processing queues...');
+        await BackgroundProcessingEngine.initialize();
+        console.log('[Workessy Server] Background processing engine initialized.');
+      } catch (initErr: any) {
+        console.error('[Workessy Server] Post-bind initialization warning:', sanitizeMongoError(initErr));
+      }
+    })();
   });
 
   const gracefulShutdown = (signal: string) => {
