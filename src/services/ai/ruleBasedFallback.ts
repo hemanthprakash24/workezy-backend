@@ -255,6 +255,16 @@ const SKILL_CATALOG: SkillDefinition[] = [
 
   // --- Software Engineering & Web Technologies ---
   { name: 'Java', categoryHint: 'current_project', domain: 'tech', synonyms: ['java', 'core java', 'java 17'] },
+  // --- Networking, NOC, IT Support & Cloud Infrastructure ---
+  { name: 'SolarWinds', categoryHint: 'current_project', domain: 'tech', synonyms: ['solarwinds', 'npm', 'nta', 'ncm', 'ipam', 'netflow'] },
+  { name: 'Cisco Networking', categoryHint: 'current_project', domain: 'tech', synonyms: ['cisco', 'cisco routers', 'cisco switches', 'ccna', 'packet tracer'] },
+  { name: 'TCP/IP & Subnetting', categoryHint: 'current_project', domain: 'tech', synonyms: ['tcp/ip', 'ipv4', 'subnetting', 'osi model', 'wan/lan', 'routing', 'vlan', 'acl', 'nat'] },
+  { name: 'DNS & DHCP', categoryHint: 'current_project', domain: 'tech', synonyms: ['dns', 'dhcp', 'active directory', 'group policy'] },
+  { name: 'ServiceNow / ITSM', categoryHint: 'current_project', domain: 'tech', synonyms: ['servicenow', 'itsm', 'incident ticketing', 'ticketing tools'] },
+  { name: 'Windows Server', categoryHint: 'current_project', domain: 'tech', synonyms: ['windows server', 'windows 10', 'windows 11', 'os deployment'] },
+  { name: 'IT Help Desk & L1/L2 Support', categoryHint: 'previous_project', domain: 'tech', synonyms: ['help desk', 'l1/l2', 'l1 technical support', 'desktop support', 'remote support', 'anydesk', 'teamviewer', 'rdp', 'hardware troubleshooting'] },
+  { name: 'Incident & Outage Management', categoryHint: 'previous_project', domain: 'tech', synonyms: ['incident management', 'major outage', 'sla targets', 'p1/p2', 'shift handover'] },
+  // --- Core Software & AI Skills ---
   { name: 'Spring Boot', categoryHint: 'current_project', domain: 'tech', synonyms: ['spring boot', 'spring framework', 'spring data jpa'] },
   { name: 'Microservices', categoryHint: 'current_project', domain: 'tech', synonyms: ['microservices', 'microservice architecture'] },
   { name: 'Python', categoryHint: 'current_project', domain: 'tech', synonyms: ['python', 'python3'] },
@@ -527,12 +537,15 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       let currentEntry: ExtractedProject | null = null;
 
       for (const l of expLines) {
+        if (/^(?:EDUCATION|TECHNICAL\s+TRAINING|CERTIFICATIONS|LANGUAGE|KEY\s+STRENGTHS)\b/i.test(l)) {
+          continue;
+        }
         const dateRegex = /(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?:'\d{2}|\b\d{4})\b/i;
         const dMatch = l.match(dateRegex);
 
         if (dMatch && dMatch.index !== undefined) {
           if (currentEntry) projects.push(currentEntry);
-          const company = l.slice(0, dMatch.index).replace(/[–\-]/g, '').trim();
+          const company = l.slice(0, dMatch.index).replace(/[–\-|]/g, '').trim();
           const dateStr = l.slice(dMatch.index).trim();
           const parsedDates = parseExperienceDateRange(dateStr);
           currentEntry = {
@@ -547,15 +560,22 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
             responsibilities: [],
             technologiesUsed: [],
           };
-        } else if (currentEntry && !currentEntry.role && !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && !l.startsWith('')) {
+        } else if (currentEntry && /^[•\-\*●▪▫‣◦]/.test(l)) {
+          currentEntry.responsibilities.push(l.replace(/^[•\-\*●▪▫‣◦]\s*/, '').trim());
+        } else if (currentEntry && /^[A-Za-z0-9/&,\s]{3,45}\s:\s+\S+/.test(l) && !/^(?:Location|Phone|Email|LinkedIn)\s*:/i.test(l)) {
+          currentEntry.responsibilities.push(l.trim());
+        } else if (currentEntry && !currentEntry.role && l.length < 70 && !l.endsWith('.') && (l.match(/,/g) || []).length <= 1) {
           currentEntry.role = l.replace(/(?:Remote|Onsite|Hybrid|Bengaluru|Bangalore|Hyderabad|Chennai|India)$/i, '').trim();
-        } else if (currentEntry && (l.startsWith('•') || l.startsWith('-') || l.startsWith('*') || l.startsWith(''))) {
-          currentEntry.responsibilities.push(l.replace(/^[•\-\*]\s*/, '').trim());
         } else if (currentEntry && currentEntry.responsibilities.length > 0) {
           currentEntry.responsibilities[currentEntry.responsibilities.length - 1] += ' ' + l;
         }
       }
       if (currentEntry) projects.push(currentEntry);
+      for (const p of projects) {
+        if (!p.role && p.projectName && p.projectName !== 'Enterprise Client') {
+          p.role = p.projectName;
+        }
+      }
     }
 
     // C. Narrative-Based Experience (e.g. "Worked as ... with ...")
@@ -689,10 +709,13 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     currentTitle = isRecruiterOrHR ? 'TA & People Operations' : 'Software Engineer';
   }
 
-  // Calculate total experience
-  if (totalExperienceYears === 0 && !/fresh\s*graduate|fresher|entry\s*level/i.test(text)) {
-    const totalMonths = projects.reduce((acc, p) => acc + (p.durationMonths || 0), 0);
-    totalExperienceYears = Math.max(1, Math.round(totalMonths / 12));
+  // Calculate total experience (prefer summed verified project/work durations when larger than headline claim)
+  const totalMonths = projects.reduce((acc, p) => acc + (p.durationMonths || 0), 0);
+  if (totalMonths > 0 && !/fresh\s*graduate|fresher|entry\s*level/i.test(text)) {
+    const computedYears = Math.round((totalMonths / 12) * 10) / 10;
+    totalExperienceYears = Math.max(totalExperienceYears, computedYears);
+  } else if (totalExperienceYears === 0 && !/fresh\s*graduate|fresher|entry\s*level/i.test(text)) {
+    totalExperienceYears = 1;
   }
 
   // 8. Skill Extraction with "Skills Hired" Isolation & 3-Category Mapping
@@ -889,14 +912,19 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     certifications.push(isRecruiterOrHR ? 'Certified Talent Acquisition Professional' : 'Certified AI & Software Practitioner');
   }
 
+  const summarySectionMatch = text.match(/(?:Professional\s+Summary|Summary|Career\s+Objective)\s*[:\n]\s*([\s\S]{20,500}?)(?=\n\s*(?:SKILLS|TECHNICAL\s+SKILLS|WORK\s+EXPERIENCE|EXPERIENCE|EDUCATION|PROJECTS|$))/i);
+  const cleanSummary = summarySectionMatch
+    ? summarySectionMatch[1].replace(/\s+/g, ' ').trim()
+    : lines.filter((l) => !/Location\s*:|Phone\s*No\s*:|Email\s*ID\s*:|LinkedIn\s*:/i.test(l)).slice(0, 3).join(' ');
+
   return {
     fullName,
-    email: email || 'candidate@example.com',
-    phone: phone || '+91 9876543210',
+    email: email || '',
+    phone: phone || '',
     currentTitle,
     totalExperienceYears,
     currentCity,
-    summary: lines.slice(0, 3).join(' ') || `${fullName} is a professional ${currentTitle} with verified project evidence.`,
+    summary: cleanSummary || `${fullName} is a professional ${currentTitle} with verified project evidence.`,
     education,
     certifications,
     projects,

@@ -58,8 +58,15 @@ export class ResumeParserService {
           text = '';
         }
 
-        // If extracted text is suspiciously small (< 100 chars) or pdf-parse threw (e.g. bad XRef entry),
-        // try Gemini Multimodal Vision first (zero native memory overhead on Render); never pass PDF bytes to tesseract.js.
+        // If pdf-parse threw (e.g. bad XRef entry) or extracted very little text, try free pdfjs-dist first
+        if (text.trim().length < 100) {
+          const pdfjsText = await this.extractTextWithPdfJs(fileBuffer);
+          if (pdfjsText.trim().length > text.trim().length) {
+            text = pdfjsText;
+          }
+        }
+
+        // Only if local free extractors still yielded < 100 chars (scanned image PDF), try Gemini Vision if configured
         if (text.trim().length < 100) {
           console.warn('[ResumeParser] PDF contains very little extractable text. Attempting Gemini document extraction...');
           const visionText = await this.extractTextWithGeminiVision(fileBuffer, 'application/pdf');
@@ -210,6 +217,31 @@ export class ResumeParserService {
       'Unsupported JD document format. Please upload a valid PDF, DOC, or DOCX file.',
       400
     );
+  }
+
+  /**
+   * Free local PDF text extraction fallback using Mozilla pdfjs-dist (handles malformed XRef tables that trip pdf-parse).
+   */
+  static async extractTextWithPdfJs(fileBuffer: Buffer): Promise<string> {
+    try {
+      const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
+      const loadingTask = pdfjs.getDocument({
+        data: new Uint8Array(fileBuffer),
+        verbosity: 0,
+        useSystemFonts: true,
+      });
+      const doc = await loadingTask.promise;
+      let out = '';
+      for (let i = 1; i <= doc.numPages; i++) {
+        const page = await doc.getPage(i);
+        const content = await page.getTextContent();
+        out += content.items.map((it: any) => `${it.str || ''}${it.hasEOL ? '\n' : ' '}`).join('') + '\n';
+      }
+      return out.trim();
+    } catch (err: any) {
+      console.warn(`[ResumeParser] pdfjs-dist extraction warning: ${err?.message}`);
+      return '';
+    }
   }
 
   /**
@@ -386,8 +418,12 @@ Return a JSON object conforming to:
     if (!candidate) throw new Error('Candidate not found.');
 
     candidate.fullName = extractedData.fullName || candidate.fullName;
-    candidate.email = extractedData.email || candidate.email;
-    candidate.phone = extractedData.phone || candidate.phone;
+    if (extractedData.email && extractedData.email !== 'candidate@example.com') {
+      candidate.email = extractedData.email;
+    }
+    if (extractedData.phone && extractedData.phone !== '+91 9876543210') {
+      candidate.phone = extractedData.phone;
+    }
     candidate.currentTitle = extractedData.currentTitle;
     candidate.totalExperienceYears = extractedData.totalExperienceYears;
     candidate.currentCity = extractedData.currentCity;
