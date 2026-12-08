@@ -182,10 +182,13 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
-    const { fullName, phone, currentTitle, totalExperienceYears, currentCity, summary, education, certifications, noticePeriodDays, gender } = req.body;
+    const { fullName, phone, linkedinUrl, githubUrl, portfolioUrl, currentTitle, totalExperienceYears, currentCity, summary, education, certifications, noticePeriodDays, gender } = req.body;
 
     if (fullName) candidate.fullName = fullName;
     if (phone) candidate.phone = phone;
+    if (linkedinUrl !== undefined) candidate.linkedinUrl = linkedinUrl;
+    if (githubUrl !== undefined) candidate.githubUrl = githubUrl;
+    if (portfolioUrl !== undefined) candidate.portfolioUrl = portfolioUrl;
     if (currentTitle) candidate.currentTitle = currentTitle;
     if (typeof totalExperienceYears === 'number') candidate.totalExperienceYears = totalExperienceYears;
     if (currentCity !== undefined) candidate.currentCity = currentCity;

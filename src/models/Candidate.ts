@@ -33,6 +33,9 @@ export interface ICandidate extends Document {
   fullName: string;
   email: string;
   phone: string;
+  linkedinUrl?: string;
+  githubUrl?: string;
+  portfolioUrl?: string;
   gender?: 'female' | 'male' | 'other' | 'prefer_not_to_say';
   currentTitle?: string;
   totalExperienceYears: number;
@@ -97,6 +100,18 @@ const CandidateSchema = new Schema<ICandidate>(
       index: true,
     },
     phone: {
+      type: String,
+      trim: true,
+    },
+    linkedinUrl: {
+      type: String,
+      trim: true,
+    },
+    githubUrl: {
+      type: String,
+      trim: true,
+    },
+    portfolioUrl: {
       type: String,
       trim: true,
     },

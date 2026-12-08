@@ -27,6 +27,9 @@ export interface ExtractedResumeData {
   fullName: string;
   email: string;
   phone: string;
+  linkedinUrl?: string;
+  githubUrl?: string;
+  portfolioUrl?: string;
   currentTitle: string;
   totalExperienceYears: number;
   currentCity: string;
@@ -418,10 +421,16 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
   const email = emailMatch ? emailMatch[0].toLowerCase() : '';
 
-  // 2. Phone extraction (handling spaced digits like "78 456 6 0408" and +91 formats)
+  // 2. Phone & Social Links extraction (handling spaced digits like "78 456 6 0408" and +91 formats)
   const phoneMatch = text.match(/(?:\+91[\-\s]?)?[6-9]\d{9}|\b\d{2}\s*\d{3}\s*\d{1}\s*\d{4}\b|\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/);
   let phone = phoneMatch ? phoneMatch[0].replace(/\s+/g, '') : '';
   if (phone.length === 10) phone = '+91 ' + phone;
+
+  const linkedinMatch = text.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[a-zA-Z0-9._%-]+/i);
+  const linkedinUrl = linkedinMatch ? (linkedinMatch[0].startsWith('http') ? linkedinMatch[0] : `https://${linkedinMatch[0]}`) : '';
+
+  const githubMatch = text.match(/(?:https?:\/\/)?(?:www\.)?github\.com\/[a-zA-Z0-9._-]+/i);
+  const githubUrl = githubMatch ? (githubMatch[0].startsWith('http') ? githubMatch[0] : `https://${githubMatch[0]}`) : '';
 
   // 3. Name & Header Title extraction
   let fullName = 'Candidate';
@@ -543,9 +552,13 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     if (expMatchText) {
       const expLines = expMatchText[1].split('\n').map((l) => l.trim()).filter(Boolean);
       let currentEntry: ExtractedProject | null = null;
+      let prevCompanyCandidate = '';
 
       for (const l of expLines) {
         if (/^(?:EDUCATION|TECHNICAL\s+TRAINING|CERTIFICATIONS|LANGUAGE|KEY\s+STRENGTHS)\b/i.test(l)) {
+          continue;
+        }
+        if (/^(?:Cisco\s+Certified|Microsoft\s+Certified|AWS\s+Cloud\s+Practitioner|Linux\s+System\s+Administration)/i.test(l)) {
           continue;
         }
         const dateRegex = /(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?:'\d{2}|\b\d{4})\b/i;
@@ -559,7 +572,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           const prefixLooksLikeRole = /\b(developer|engineer|architect|lead|manager|consultant|analyst|executive|intern|specialist|coordinator|administrator)\b/i.test(prefix);
           currentEntry = {
             projectName: prefix || 'Enterprise Client',
-            clientOrCompany: prefixLooksLikeRole ? '' : (prefix || 'Enterprise Client'),
+            clientOrCompany: prefixLooksLikeRole ? prevCompanyCandidate : (prefix || 'Enterprise Client'),
             role: prefixLooksLikeRole ? prefix : '',
             startDate: parsedDates.startDate,
             endDate: parsedDates.endDate,
@@ -569,6 +582,14 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
             responsibilities: [],
             technologiesUsed: [],
           };
+          prevCompanyCandidate = '';
+        } else if (!/^[•\-\*●▪▫‣◦]/.test(l) && l.length < 90 && (l.includes('|') || /\b(pvt|private|limited|ltd|inc|llc|corp|technologies|solutions|systems|venture|services|enterprises|enterprices|infotech)\b/i.test(l))) {
+          const compName = l.split('|')[0].trim();
+          if (currentEntry && !currentEntry.clientOrCompany) {
+            currentEntry.clientOrCompany = compName;
+          } else {
+            prevCompanyCandidate = compName;
+          }
         } else if (currentEntry && /^[•\-\*●▪▫‣◦]/.test(l)) {
           currentEntry.responsibilities.push(l.replace(/^[•\-\*●▪▫‣◦]\s*/, '').trim());
         } else if (currentEntry && /^[A-Za-z0-9/&,\s]{3,45}\s:\s+\S+/.test(l) && !/^(?:Location|Phone|Email|LinkedIn)\s*:/i.test(l)) {
@@ -665,7 +686,35 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           };
           continue;
         }
-        const isNewProject = l.includes('|') || (/^[A-Z][A-Za-z0-9\s–\-]{4,80}$/.test(l) && !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && !l.startsWith('') && !/built|developed|implemented|designed|utilized|applied|performed|evaluated|secured|solved/i.test(l) && !l.endsWith('.') && !l.endsWith(';') && !l.startsWith('munication') && l !== 'PyMuPDF');
+        const projDateRegex = /(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?:'\d{2}|\b\d{4})\b/i;
+        const projDateMatch = !/^[•\-\*●▪▫‣◦]/.test(l) ? l.match(projDateRegex) : null;
+        if (projDateMatch && projDateMatch.index !== undefined) {
+          if (currentProj) projects.push(currentProj);
+          const titlePart = l.slice(0, projDateMatch.index).trim();
+          const dateStr = l.slice(projDateMatch.index).trim();
+          const parsedDates = parseExperienceDateRange(dateStr);
+          const dashSplit = titlePart.split(/\s+—\s+|\s+–\s+/);
+          const name = dashSplit[0].trim();
+          const company = dashSplit[1]?.trim() || 'Engineering Project';
+          currentProj = {
+            projectName: name,
+            clientOrCompany: company,
+            role: headerTitle || 'Developer',
+            startDate: parsedDates.startDate,
+            endDate: parsedDates.endDate,
+            isCurrent: isFresherProfile ? false : projects.length === 0,
+            durationMonths: parsedDates.durationMonths,
+            description: `${name} (${company})`,
+            responsibilities: [],
+            technologiesUsed: [],
+          };
+          continue;
+        }
+        if (currentProj && l.includes('·') && !/^[•\-\*●▪▫‣◦]/.test(l)) {
+          currentProj.technologiesUsed.push(...l.split('·').map((t) => t.trim()).filter(Boolean));
+          continue;
+        }
+        const isNewProject = l.includes('|') || (/^[A-Z][A-Za-z0-9\s&()–\-]{4,80}$/.test(l) && !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && !l.startsWith('') && !/built|developed|implemented|designed|utilized|applied|performed|evaluated|secured|solved/i.test(l) && !l.endsWith('.') && !l.endsWith(';') && !l.startsWith('munication') && l !== 'PyMuPDF');
 
         if (isNewProject) {
           if (currentProj) projects.push(currentProj);
@@ -677,13 +726,13 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
             clientOrCompany: 'Engineering Project',
             role: headerTitle || 'AI/ML Project Lead',
             isCurrent: isFresherProfile ? false : projects.length === 0,
-            durationMonths: 6,
+            durationMonths: 0,
             description: `Key technical initiative: ${name}`,
             responsibilities: [],
             technologiesUsed: techs,
           };
-        } else if (currentProj && (l.startsWith('•') || l.startsWith('-') || l.startsWith('*') || l.startsWith(''))) {
-          currentProj.responsibilities.push(l.replace(/^[•\-\*]\s*/, '').trim());
+        } else if (currentProj && /^[•\-\*●▪▫‣◦]/.test(l)) {
+          currentProj.responsibilities.push(l.replace(/^[•\-\*●▪▫‣◦]\s*/, '').trim());
         } else if (currentProj && currentProj.responsibilities.length > 0) {
           currentProj.responsibilities[currentProj.responsibilities.length - 1] += ' ' + l;
         } else if (currentProj && currentProj.responsibilities.length === 0 && currentProj.technologiesUsed.length > 0) {
@@ -971,6 +1020,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     fullName,
     email: email || '',
     phone: phone || '',
+    linkedinUrl: linkedinUrl || undefined,
+    githubUrl: githubUrl || undefined,
     currentTitle,
     totalExperienceYears,
     currentCity,

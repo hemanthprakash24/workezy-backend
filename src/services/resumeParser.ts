@@ -425,6 +425,9 @@ Return a JSON object conforming to:
     if (extractedData.phone && extractedData.phone !== '+91 9876543210') {
       candidate.phone = extractedData.phone;
     }
+    if (extractedData.linkedinUrl) candidate.linkedinUrl = extractedData.linkedinUrl;
+    if (extractedData.githubUrl) candidate.githubUrl = extractedData.githubUrl;
+    if (extractedData.portfolioUrl) candidate.portfolioUrl = extractedData.portfolioUrl;
     candidate.currentTitle = extractedData.currentTitle;
     candidate.totalExperienceYears = extractedData.totalExperienceYears;
     const trackAnalysis = analyzeCareerTracks({
