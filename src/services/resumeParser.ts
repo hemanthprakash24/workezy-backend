@@ -330,9 +330,9 @@ export class ResumeParserService {
    * Parse resume text into structured Workessy profile with 3-category skills & evidence strength.
    */
   static async parseResumeIntelligence(rawText: string): Promise<ExtractedResumeData> {
-    const resumeEnvelope = wrapUntrustedDocument('RESUME', rawText, 4000);
+    const resumeEnvelope = wrapUntrustedDocument('RESUME', rawText, 10000);
     const prompt = `
-Extract structured candidate resume intelligence concisely.
+Extract structured candidate resume intelligence accurately from the entire resume.
 ${resumeEnvelope.securityInstruction}
 
 MANDATORY RULES:
@@ -344,7 +344,13 @@ MANDATORY RULES:
    - "strong": Explicitly demonstrated in listed responsibilities.
    - "partial": Appears in role tools, technologies, or client accounts.
    - "weak": Appears only in general skills section.
-3. Keep project/role responsibilities to top 2-3 bullet points per role. Extract top 10 core skills matching the candidate's ACTUAL profession (e.g. IT Recruitment, Talent Acquisition, Sourcing, Team Handling, RPO if in recruitment/HR; or relevant software/cloud skills if in software engineering). DO NOT hallucinate software engineering skills if the candidate is in recruitment, human resources, or operations.
+3. For EVERY employer/company in PROFESSIONAL EXPERIENCE and EVERY project in PROJECTS:
+   - "clientOrCompany": MUST be the exact employer/company name from the resume (e.g. "Populus Empowerment Network Pvt Ltd, Chennai"). NEVER put bullet text, responsibility fragments, or generic placeholders like "Enterprise Client". For personal/standalone projects without an employer, use "Personal / Independent Project" or "Engineering Project".
+   - "role": The exact job title held (e.g. "Software Engineer").
+   - "projectName": The specific project name (e.g. "Warroom Dashboard"), or "<Role> Deliverables" for general company work.
+   - "startDate" & "endDate": ISO date string (YYYY-MM-DD) or "Present" when ongoing; "durationMonths": integer duration in months.
+   - "responsibilities": Top 3-6 concise responsibility bullets verbatim/faithfully summarized from the resume.
+4. Extract top 10-20 core skills matching the candidate's ACTUAL profession. DO NOT hallucinate skills not present in the resume.
 
 Resume Document:
 ${resumeEnvelope.wrappedContent}
@@ -356,14 +362,30 @@ Return a JSON object conforming to:
   "fullName": string,
   "email": string,
   "phone": string,
+  "linkedinUrl": string,
+  "githubUrl": string,
   "currentTitle": string,
   "totalExperienceYears": number,
   "currentCity": string,
+  "summary": string,
+  "education": [
+    {
+      "degree": string,
+      "fieldOfStudy": string,
+      "institution": string,
+      "graduationYear": number
+    }
+  ],
   "projects": [
     {
       "projectName": string,
+      "clientOrCompany": string,
       "role": string,
+      "startDate": string,
+      "endDate": string,
+      "durationMonths": number,
       "isCurrent": boolean,
+      "description": string,
       "responsibilities": [string],
       "technologiesUsed": [string]
     }
@@ -390,13 +412,50 @@ Return a JSON object conforming to:
       throw new Error('AI parser returned empty or invalid skills payload.');
     }, 'Candidate Resume Parsing');
 
+    const deterministic = extractWithRuleBasedEngine(rawText);
+
     if (result) {
-      return result;
+      const isBadCompanyName = (name?: string) => {
+        const s = String(name || '').trim();
+        if (!s || s === 'Enterprise Client') return true;
+        if (/^[a-z]/.test(s) || s.endsWith('.') || s.length > 90) return true;
+        return false;
+      };
+
+      // Sanitize LLM projects & enrich missing dates/companies from deterministic parser
+      const cleanProjects = (result.projects || []).map((p, idx) => {
+        const detMatch = deterministic.projects[idx];
+        const company = isBadCompanyName(p.clientOrCompany)
+          ? detMatch?.clientOrCompany || 'Engineering Project'
+          : p.clientOrCompany;
+        return {
+          ...p,
+          clientOrCompany: company,
+          startDate: p.startDate || detMatch?.startDate,
+          endDate: p.endDate || detMatch?.endDate,
+          durationMonths: p.durationMonths && p.durationMonths > 0 ? p.durationMonths : detMatch?.durationMonths || 0,
+        };
+      });
+
+      return {
+        ...result,
+        email: result.email || deterministic.email,
+        phone: result.phone || deterministic.phone,
+        linkedinUrl: result.linkedinUrl || deterministic.linkedinUrl,
+        githubUrl: result.githubUrl || deterministic.githubUrl,
+        summary: result.summary || deterministic.summary,
+        education: result.education && result.education.length > 0 ? result.education : deterministic.education,
+        totalExperienceYears:
+          result.totalExperienceYears && result.totalExperienceYears > 0
+            ? result.totalExperienceYears
+            : deterministic.totalExperienceYears,
+        projects: cleanProjects.length > 0 ? cleanProjects : deterministic.projects,
+      };
     }
 
     // Deterministic fallback if all AI providers fail or are unconfigured
     console.warn('[ResumeParser] AI provider error, falling back to deterministic rule engine.');
-    return extractWithRuleBasedEngine(rawText);
+    return deterministic;
   }
 
   /**
