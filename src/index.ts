@@ -15,6 +15,7 @@ import agencyRoutes from './routes/agency.routes.js';
 import requirementsRoutes from './routes/requirements.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
+import demoRoutes from './routes/demo.routes.js';
 import { seedInitialData } from './utils/seed.js';
 import { BackgroundProcessingEngine } from './services/queueService.js';
 import { SkillKnowledgeService } from './services/skillKnowledgeService.js';
@@ -165,6 +166,7 @@ app.use('/api/requirements', requirementsRoutes);
 app.use('/api/jobs', requirementsRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/demo', demoRoutes);
 
 // Central Error Handler
 app.use(errorHandler);

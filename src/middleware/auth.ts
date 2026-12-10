@@ -71,6 +71,14 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     const token = authHeader.split(' ')[1];
     const payload = verifyToken(token);
 
+    // Strict isolation: Demo tokens can never access production APIs
+    if ((payload.isDemo || payload.role === 'demo_recruiter') && !req.originalUrl.startsWith('/api/demo')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Demo sessions are strictly isolated and cannot access production APIs.',
+      });
+    }
+
     if (payload.jti) {
       if (getTargetEnvironment() === 'production') {
         const revStatus = await UpstashRedisService.checkRevokedKeyStrict(`jwt:revoked:${payload.jti}`);
@@ -124,6 +132,13 @@ export function requireRole(...allowedRoles: string[]) {
       return res.status(401).json({ success: false, message: 'Authentication required.' });
     }
 
+    if (req.user.isDemo || req.user.role === 'demo_recruiter') {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Demo sessions cannot access production resources.',
+      });
+    }
+
     if (!allowedRoles.includes(req.user.role) && req.user.role !== 'super_admin') {
       return res.status(403).json({
         success: false,
@@ -142,6 +157,13 @@ export function requireRole(...allowedRoles: string[]) {
 export function enforceAgencyIsolation(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   if (!req.user) {
     return res.status(401).json({ success: false, message: 'Authentication required.' });
+  }
+
+  if (req.user.isDemo || req.user.role === 'demo_recruiter') {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: Demo sessions cannot access production agency resources.',
+    });
   }
 
   // Super admin has global platform oversight
