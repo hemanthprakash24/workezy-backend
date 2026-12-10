@@ -17,6 +17,7 @@ export interface CareerTrackAnalysis {
   clientFacingPercent: number;
   consultantRoleType: ConsultantRoleType;
   isConsultantProfile: boolean;
+  roleSpecialization: string;
 }
 
 interface TrackRule {
@@ -230,5 +231,51 @@ export function analyzeCareerTracks(params: {
     clientFacingPercent,
     consultantRoleType,
     isConsultantProfile,
+    roleSpecialization: classifyRoleSpecialization(fullText, params.currentTitle || '', consultantRoleType),
   };
+}
+
+export function classifyRoleSpecialization(
+  fullText: string,
+  currentTitle: string,
+  consultantRoleType: ConsultantRoleType = 'standard'
+): string {
+  const titleLower = (currentTitle || '').toLowerCase();
+  const text = `${currentTitle || ''} ${fullText || ''}`;
+
+  if (/\b(sdet|software\s+development\s+engineer\s+in\s+test|test\s+automation\s+engineer)\b/i.test(titleLower) ||
+      (/\b(sdet|software\s+development\s+engineer\s+in\s+test)\b/i.test(text) && /\b(playwright|selenium|cypress|rest\s*assured)\b/i.test(text))) {
+    return 'SDET';
+  }
+  if (/\b(qa|quality\s+assurance|test\s+engineer|qa\s+analyst|software\s+tester|manual\s+testing)\b/i.test(titleLower)) {
+    return 'Testing / QA';
+  }
+  if (/\b(devops|sre|site\s+reliability|cloud\s+engineer|platform\s+engineer|infrastructure\s+engineer)\b/i.test(titleLower)) {
+    return 'DevOps / Cloud';
+  }
+  if (consultantRoleType !== 'standard') {
+    if (consultantRoleType === 'technical_consultant') return 'Technical Consultant';
+    if (consultantRoleType === 'techno_functional_consultant') return 'Techno-Functional Consultant';
+    return 'Functional Consultant';
+  }
+  if (/\b(data\s+scientist|machine\s+learning|ml\s+engineer|data\s+analyst|data\s+engineer)\b/i.test(titleLower)) {
+    return 'Data / AI';
+  }
+  if (/\b(network\s+engineer|system\s+admin|it\s+support|help\s+desk|l1\/l2)\b/i.test(titleLower)) {
+    return 'IT Support / Networking';
+  }
+
+  const isDev = /\b(developer|software\s+engineer|full[\s\-]*stack|backend|frontend|programmer|coder|java|python|react|node\.?js|fastapi|spring\s+boot|typescript|angular|c\+\+|golang)\b/i.test(text);
+  if (isDev) {
+    const hasCoreCs = /\b(oops?|object[\s\-]oriented|data\s+structures?|algorithms?|dsa|linked\s+list|binary\s+tree|graph\s+theory|hash\s*map|dynamic\s+programming|recursion|time\s+complexity|memory\s+management|multithreading|concurrency|operating\s+systems?|system\s+design|design\s+patterns?)\b/i.test(text);
+    return hasCoreCs ? 'Development • Core Developer' : 'Development';
+  }
+
+  if (/\b(selenium|playwright|cypress|testng|jmeter|postman|manual\s+testing)\b/i.test(text)) {
+    return 'Testing / QA';
+  }
+  if (/\b(kubernetes|terraform|docker|ci\/cd|jenkins|argocd)\b/i.test(text)) {
+    return 'DevOps / Cloud';
+  }
+  return 'Software & Engineering';
 }

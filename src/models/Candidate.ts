@@ -48,6 +48,7 @@ export interface ICandidate extends Document {
   technicalPercent?: number;
   clientFacingPercent?: number;
   consultantRoleType?: 'technical_consultant' | 'techno_functional_consultant' | 'functional_consultant' | 'standard';
+  roleSpecialization?: string;
   currentCity?: string;
   summary?: string;
   education: Array<{
@@ -152,6 +153,10 @@ const CandidateSchema = new Schema<ICandidate>(
       type: String,
       enum: ['technical_consultant', 'techno_functional_consultant', 'functional_consultant', 'standard'],
       default: 'standard',
+    },
+    roleSpecialization: {
+      type: String,
+      trim: true,
     },
     currentCity: {
       type: String,

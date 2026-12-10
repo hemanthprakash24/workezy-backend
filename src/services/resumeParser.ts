@@ -442,6 +442,7 @@ Return a JSON object conforming to:
     candidate.technicalPercent = trackAnalysis.technicalPercent;
     candidate.clientFacingPercent = trackAnalysis.clientFacingPercent;
     candidate.consultantRoleType = trackAnalysis.consultantRoleType;
+    candidate.roleSpecialization = trackAnalysis.roleSpecialization;
     candidate.currentCity = extractedData.currentCity;
     candidate.summary = extractedData.summary;
     candidate.education = extractedData.education;

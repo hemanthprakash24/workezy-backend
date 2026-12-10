@@ -569,23 +569,52 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           const prefix = l.slice(0, dMatch.index).replace(/[–\-|]\s*$/, '').trim();
           const dateStr = l.slice(dMatch.index).trim();
           const parsedDates = parseExperienceDateRange(dateStr);
-          const prefixLooksLikeRole = /\b(developer|engineer|architect|lead|manager|consultant|analyst|executive|intern|specialist|coordinator|administrator)\b/i.test(prefix);
+
+          // Handle "Role — Company, City" or "Role @ Company" or "Company — Role" on the same line
+          const sepParts = prefix.split(/\s+[—–]\s+|\s+at\s+|\s+@\s+/i).map((s) => s.trim()).filter(Boolean);
+          const roleRegex = /\b(developer|engineer|architect|lead|manager|consultant|analyst|executive|intern|specialist|coordinator|administrator)\b/i;
+          let extractedRole = '';
+          let extractedCompany = '';
+          if (sepParts.length >= 2) {
+            if (roleRegex.test(sepParts[0]) && !roleRegex.test(sepParts[1])) {
+              extractedRole = sepParts[0];
+              extractedCompany = sepParts.slice(1).join(' — ');
+            } else if (roleRegex.test(sepParts[1]) && !roleRegex.test(sepParts[0])) {
+              extractedCompany = sepParts[0];
+              extractedRole = sepParts.slice(1).join(' — ');
+            } else {
+              extractedRole = sepParts[0];
+              extractedCompany = sepParts.slice(1).join(' — ');
+            }
+          }
+
+          const prefixLooksLikeRole = roleRegex.test(prefix);
+          const resolvedCompany = extractedCompany || (prefixLooksLikeRole ? prevCompanyCandidate : prefix) || 'Enterprise Client';
+          const resolvedRole = extractedRole || (prefixLooksLikeRole ? prefix : '');
+
           currentEntry = {
-            projectName: prefix || 'Enterprise Client',
-            clientOrCompany: prefixLooksLikeRole ? prevCompanyCandidate : (prefix || 'Enterprise Client'),
-            role: prefixLooksLikeRole ? prefix : '',
+            projectName: resolvedCompany !== 'Enterprise Client' ? `${resolvedRole || 'Engineering'} Deliverables` : (prefix || 'Enterprise Client'),
+            clientOrCompany: resolvedCompany,
+            role: resolvedRole,
             startDate: parsedDates.startDate,
             endDate: parsedDates.endDate,
             durationMonths: parsedDates.durationMonths,
             isCurrent: isFresherProfile ? false : projects.length === 0,
-            description: `${prefix}. Professional deliverables and project execution.`,
+            description: `${resolvedRole ? `${resolvedRole} at ` : ''}${resolvedCompany}.`,
             responsibilities: [],
             technologiesUsed: [],
           };
           prevCompanyCandidate = '';
-        } else if (!/^[•\-\*●▪▫‣◦]/.test(l) && l.length < 90 && (l.includes('|') || /\b(pvt|private|limited|ltd|inc|llc|corp|technologies|solutions|systems|venture|services|enterprises|enterprices|infotech)\b/i.test(l))) {
+        } else if (
+          !/^[•\-\*●▪▫‣◦]/.test(l) &&
+          !/^[a-z]/.test(l) &&
+          !l.endsWith('.') &&
+          l.length < 90 &&
+          !(currentEntry && currentEntry.responsibilities.length > 0 && /\b(and|with|for|to|across|using|bugs|optimize|performance)\b/i.test(l)) &&
+          (l.includes('|') || /\b(pvt|private|limited|ltd|inc|llc|corp|technologies|solutions|systems|venture|services|enterprises|enterprices|infotech)\b/i.test(l))
+        ) {
           const compName = l.split('|')[0].trim();
-          if (currentEntry && !currentEntry.clientOrCompany) {
+          if (currentEntry && (!currentEntry.clientOrCompany || currentEntry.clientOrCompany === 'Enterprise Client')) {
             currentEntry.clientOrCompany = compName;
           } else {
             prevCompanyCandidate = compName;
@@ -669,7 +698,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       let currentProj: ExtractedProject | null = null;
 
       for (const l of projLines) {
-        const colonProjMatch = !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && l.match(/^([A-Z][A-Za-z0-9\s&/\-]{3,55}):\s+(.{15,})/);
+        const colonProjMatch = !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && l.match(/^([A-Z][A-Za-z0-9\s&/\-()]{3,70}):\s+(.{15,})/);
         if (colonProjMatch) {
           if (currentProj) projects.push(currentProj);
           const name = colonProjMatch[1].trim();
