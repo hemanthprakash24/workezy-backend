@@ -7,6 +7,7 @@ import { ROLES } from '../config/constants.js';
 import { upload } from '../middleware/upload.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
+import { CandidateResumeFile } from '../models/CandidateResumeFile.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import { CandidateMatch } from '../models/CandidateMatch.js';
 import { JobApplication } from '../models/JobApplication.js';
@@ -100,6 +101,20 @@ router.post(
             mimeType: validation.detectedMime || req.file.mimetype,
             fileSizeBytes: storageResult.fileSize,
           }
+        );
+
+        // Also store original PDF/Word resume binary in MongoDB for durable backup & download
+        await CandidateResumeFile.findOneAndUpdate(
+          { candidateId: candidate._id },
+          {
+            $set: {
+              originalFileName: req.file.originalname,
+              mimeType: validation.detectedMime || req.file.mimetype,
+              fileSizeBytes: req.file.buffer.length,
+              data: req.file.buffer,
+            },
+          },
+          { upsert: true, new: true }
         );
       } catch (dbErr) {
         // Compensating transaction: Clean up newly uploaded object if database persistence fails
@@ -883,6 +898,15 @@ router.get('/documents/:candidateId/resume', requireAuth, async (req: Authentica
 
     if (fs.existsSync(fullFilePath)) {
       return res.download(fullFilePath, candidate.originalFileName || 'Candidate_Resume.pdf');
+    }
+
+    // 4. Durable MongoDB binary fallback (ensures uploaded PDF/Word CVs are always downloadable)
+    const dbResume = await CandidateResumeFile.findOne({ candidateId: candidate._id });
+    if (dbResume && dbResume.data) {
+      const safeName = (dbResume.originalFileName || candidate.originalFileName || 'Candidate_Resume.pdf').replace(/"/g, '');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.setHeader('Content-Type', dbResume.mimeType || candidate.mimeType || 'application/pdf');
+      return res.send(dbResume.data);
     }
 
     res.status(404).json({ success: false, message: 'Document file not found on server.' });
