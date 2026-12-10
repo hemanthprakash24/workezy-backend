@@ -92,6 +92,8 @@ export interface IJobRequirement extends Document {
   consultantProfilePreference?: 'any' | 'technical_consultant' | 'techno_functional_consultant' | 'functional_consultant';
   minTechnicalPercent?: number;
   minClientFacingPercent?: number;
+  sourceCurrentLocation?: string;
+  preferredRelocationLocation?: string;
   employmentType: 'full_time' | 'contract' | 'any';
   postingType?: 'requirement' | 'free_job_posting';
   externalApplyUrl?: string;
@@ -323,6 +325,14 @@ const JobRequirementSchema = new Schema<IJobRequirement>(
       type: Number,
       min: 0,
       max: 100,
+    },
+    sourceCurrentLocation: {
+      type: String,
+      trim: true,
+    },
+    preferredRelocationLocation: {
+      type: String,
+      trim: true,
     },
     employmentType: {
       type: String,

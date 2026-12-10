@@ -198,6 +198,7 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
       noticePeriodDays,
       currentSalaryLPA,
       expectedSalaryLPA,
+      targetLocations,
       gender,
     } = req.body;
 
@@ -248,6 +249,15 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
         ensurePreferences();
         candidate.preferences.expectedSalaryLPA = Math.round(parsedExpectedCtc * 100) / 100;
       }
+    }
+    if (targetLocations !== undefined) {
+      ensurePreferences();
+      const locArray = Array.isArray(targetLocations)
+        ? targetLocations
+        : String(targetLocations).split(',');
+      candidate.preferences.targetLocations = Array.from(
+        new Set(locArray.map((l: any) => String(l || '').trim()).filter(Boolean))
+      );
     }
 
     await candidate.save();

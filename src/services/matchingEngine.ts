@@ -424,15 +424,56 @@ export class MatchingEngine {
       explanationParts.push(`Experience: ${candExp} yrs (JD experience unspecified; no experience penalty applied).`);
     }
 
-    // 3. Location Match
+    // 3. Location & Relocation Sourcing Filter
+    const normalizeCity = (val: string) => {
+      const c = String(val || '').trim().toLowerCase();
+      if (!c) return '';
+      if (c === 'bangalore' || c === 'bengaluru' || c === 'blr') return 'bengaluru';
+      if (c === 'gurgaon' || c === 'gurugram') return 'gurugram';
+      if (c === 'bombay' || c === 'mumbai') return 'mumbai';
+      if (c === 'madras' || c === 'chennai') return 'chennai';
+      if (c === 'calcutta' || c === 'kolkata') return 'kolkata';
+      if (c === 'trivandrum' || c === 'thiruvananthapuram') return 'thiruvananthapuram';
+      if (c === 'cochin' || c === 'kochi') return 'kochi';
+      if (c === 'new delhi' || c === 'delhi' || c === 'delhi ncr') return 'delhi';
+      return c;
+    };
+
+    const cityMatches = (a: string, b: string) => {
+      const na = normalizeCity(a);
+      const nb = normalizeCity(b);
+      if (!na || !nb) return false;
+      return na === nb || na.includes(nb) || nb.includes(na);
+    };
+
     let locationMatch = true;
-    if (!requirement.openToRemote && requirement.location) {
-      const candCity = (candidate.currentCity || '').toLowerCase();
-      const reqCity = requirement.location.toLowerCase();
-      const prefersLocation = candidate.preferences?.targetLocations?.some(
-        (loc: string) => loc.toLowerCase().includes(reqCity) || reqCity.includes(loc.toLowerCase())
-      );
-      locationMatch = candCity.includes(reqCity) || reqCity.includes(candCity) || Boolean(prefersLocation);
+    const reqSourceCity = String(requirement.sourceCurrentLocation || '').trim();
+    const reqPreferredCity = String(requirement.preferredRelocationLocation || '').trim();
+    const candCurrentCity = String(candidate.currentCity || '').trim();
+    const candTargetLocs: string[] = Array.isArray(candidate.preferences?.targetLocations)
+      ? candidate.preferences.targetLocations
+      : [];
+
+    if (reqSourceCity) {
+      if (!candCurrentCity || !cityMatches(candCurrentCity, reqSourceCity)) {
+        locationMatch = false;
+        mandatoryPassed = false;
+        explanationParts.push(`Current Location Filter: Candidate is in '${candCurrentCity || 'unspecified'}', not '${reqSourceCity}'.`);
+      }
+    }
+
+    if (reqPreferredCity) {
+      const matchesPreferred = candTargetLocs.some((loc: string) => cityMatches(loc, reqPreferredCity));
+      if (!matchesPreferred) {
+        locationMatch = false;
+        mandatoryPassed = false;
+        explanationParts.push(`Preferred Relocation Filter: Candidate has not listed '${reqPreferredCity}' as a preferred location.`);
+      }
+    }
+
+    if (!reqSourceCity && !reqPreferredCity && !requirement.openToRemote && requirement.location) {
+      const prefersLocation = candTargetLocs.some((loc: string) => cityMatches(loc, requirement.location));
+      locationMatch = cityMatches(candCurrentCity, requirement.location) || Boolean(prefersLocation);
     }
 
     // 4. Salary Match
@@ -640,9 +681,42 @@ export class MatchingEngine {
     const reqSkills = await JobRequirementSkill.find({ requirementId }).lean();
     
     // Only candidates whose consent allows visibility to agencies
-    const candidates = await Candidate.find({
+    const allVisibleCandidates = await Candidate.find({
       'consent.profileVisibility': { $ne: 'private' },
     }).lean();
+
+    // Pre-filter by recruiter's Current Location & Preferred Relocation Location if specified
+    const normCity = (val: string) => {
+      const c = String(val || '').trim().toLowerCase();
+      if (!c) return '';
+      if (c === 'bangalore' || c === 'bengaluru' || c === 'blr') return 'bengaluru';
+      if (c === 'gurgaon' || c === 'gurugram') return 'gurugram';
+      if (c === 'bombay' || c === 'mumbai') return 'mumbai';
+      if (c === 'madras' || c === 'chennai') return 'chennai';
+      if (c === 'calcutta' || c === 'kolkata') return 'kolkata';
+      if (c === 'trivandrum' || c === 'thiruvananthapuram') return 'thiruvananthapuram';
+      if (c === 'cochin' || c === 'kochi') return 'kochi';
+      if (c === 'new delhi' || c === 'delhi' || c === 'delhi ncr') return 'delhi';
+      return c;
+    };
+    const isCityMatch = (a: string, b: string) => {
+      const na = normCity(a);
+      const nb = normCity(b);
+      return Boolean(na && nb && (na === nb || na.includes(nb) || nb.includes(na)));
+    };
+    const srcLoc = String((requirement as any).sourceCurrentLocation || '').trim();
+    const prefLoc = String((requirement as any).preferredRelocationLocation || '').trim();
+
+    const candidates = allVisibleCandidates.filter((cand: any) => {
+      if (srcLoc && !isCityMatch(cand.currentCity || '', srcLoc)) return false;
+      if (prefLoc) {
+        const targets: string[] = Array.isArray(cand.preferences?.targetLocations)
+          ? cand.preferences.targetLocations
+          : [];
+        if (!targets.some((loc) => isCityMatch(loc, prefLoc))) return false;
+      }
+      return true;
+    });
 
     let tier80Plus = 0;
     let tier70To79 = 0;

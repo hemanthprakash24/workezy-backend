@@ -1064,6 +1064,8 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
         : 'any',
       minTechnicalPercent: req.body.minTechnicalPercent !== undefined && req.body.minTechnicalPercent !== '' ? Number(req.body.minTechnicalPercent) : undefined,
       minClientFacingPercent: req.body.minClientFacingPercent !== undefined && req.body.minClientFacingPercent !== '' ? Number(req.body.minClientFacingPercent) : undefined,
+      sourceCurrentLocation: req.body.sourceCurrentLocation ? String(req.body.sourceCurrentLocation).trim() : undefined,
+      preferredRelocationLocation: req.body.preferredRelocationLocation ? String(req.body.preferredRelocationLocation).trim() : undefined,
       employmentType: employmentType || 'full_time',
       openingsCount: openingsCount || 1,
       status: REQUIREMENT_STATUS.ACTIVE,

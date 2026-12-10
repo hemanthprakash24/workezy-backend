@@ -212,4 +212,79 @@ describe('Project-to-Requirement Intelligence Matching Engine', () => {
     // Ultra fast: 250 candidates evaluated in under 200ms
     expect(duration).toBeLessThan(1000);
   });
+
+  it('filters candidates by current location (Coimbatore) and preferred relocation location (Bangalore/Bengaluru)', () => {
+    const req: any = {
+      title: 'Java Developer',
+      minExperienceYears: 2,
+      maxExperienceYears: 6,
+      location: 'Bengaluru',
+      openToRemote: false,
+      sourceCurrentLocation: 'Coimbatore',
+      preferredRelocationLocation: 'Bangalore',
+    };
+    const reqSkills: any = [
+      {
+        skillName: 'Java',
+        normalizedSkillName: 'java',
+        matchRule: MATCH_RULES.MANDATORY_CURRENT_PROJECT,
+        weight: 10,
+      },
+    ];
+    const candSkills: any = [
+      {
+        skillName: 'Java',
+        normalizedSkillName: 'java',
+        category: 'current_project',
+        evidenceStrength: EVIDENCE_STRENGTH.STRONG,
+        yearsExperience: 4,
+        responsibilityEvidence: ['Built Java microservices'],
+      },
+    ];
+
+    // Candidate 1: Currently in Coimbatore, prefers Bengaluru -> PASS
+    const matchCand = MatchingEngine.evaluateCandidateInMemory(
+      req,
+      {
+        _id: 'c1',
+        totalExperienceYears: 4,
+        currentCity: 'Coimbatore',
+        preferences: { targetLocations: ['Bengaluru', 'Chennai'] },
+      },
+      reqSkills,
+      candSkills
+    );
+    expect(matchCand.mandatoryPassed).toBe(true);
+    expect(matchCand.locationMatch).toBe(true);
+
+    // Candidate 2: Currently in Coimbatore, prefers Chennai only -> FAIL
+    const wrongPrefCand = MatchingEngine.evaluateCandidateInMemory(
+      req,
+      {
+        _id: 'c2',
+        totalExperienceYears: 4,
+        currentCity: 'Coimbatore',
+        preferences: { targetLocations: ['Chennai'] },
+      },
+      reqSkills,
+      candSkills
+    );
+    expect(wrongPrefCand.mandatoryPassed).toBe(false);
+    expect(wrongPrefCand.locationMatch).toBe(false);
+
+    // Candidate 3: Currently in Chennai, prefers Bengaluru -> FAIL
+    const wrongCurrentCand = MatchingEngine.evaluateCandidateInMemory(
+      req,
+      {
+        _id: 'c3',
+        totalExperienceYears: 4,
+        currentCity: 'Chennai',
+        preferences: { targetLocations: ['Bengaluru'] },
+      },
+      reqSkills,
+      candSkills
+    );
+    expect(wrongCurrentCand.mandatoryPassed).toBe(false);
+    expect(wrongCurrentCand.locationMatch).toBe(false);
+  });
 });
