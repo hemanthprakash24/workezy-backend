@@ -182,7 +182,24 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
-    const { fullName, email, phone, linkedinUrl, githubUrl, portfolioUrl, currentTitle, totalExperienceYears, currentCity, summary, education, certifications, noticePeriodDays, gender } = req.body;
+    const {
+      fullName,
+      email,
+      phone,
+      linkedinUrl,
+      githubUrl,
+      portfolioUrl,
+      currentTitle,
+      totalExperienceYears,
+      currentCity,
+      summary,
+      education,
+      certifications,
+      noticePeriodDays,
+      currentSalaryLPA,
+      expectedSalaryLPA,
+      gender,
+    } = req.body;
 
     if (fullName) candidate.fullName = fullName;
     if (email) candidate.email = String(email).trim().toLowerCase();
@@ -191,13 +208,19 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
     if (githubUrl !== undefined) candidate.githubUrl = githubUrl;
     if (portfolioUrl !== undefined) candidate.portfolioUrl = portfolioUrl;
     if (currentTitle) candidate.currentTitle = currentTitle;
-    if (typeof totalExperienceYears === 'number') candidate.totalExperienceYears = totalExperienceYears;
+    if (totalExperienceYears !== undefined && totalExperienceYears !== null && totalExperienceYears !== '') {
+      const parsedExp = Number(totalExperienceYears);
+      if (Number.isFinite(parsedExp) && parsedExp >= 0) {
+        candidate.totalExperienceYears = Math.round(parsedExp * 10) / 10;
+      }
+    }
     if (currentCity !== undefined) candidate.currentCity = currentCity;
     if (summary !== undefined) candidate.summary = summary;
     if (Array.isArray(education)) candidate.education = education;
     if (Array.isArray(certifications)) candidate.certifications = certifications;
     if (gender) candidate.gender = gender;
-    if (noticePeriodDays !== undefined && noticePeriodDays !== null && noticePeriodDays !== '') {
+
+    const ensurePreferences = () => {
       if (!candidate.preferences) {
         candidate.preferences = {
           targetJobTitles: [],
@@ -206,7 +229,25 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
           preferredEmploymentType: 'full_time',
         };
       }
+    };
+
+    if (noticePeriodDays !== undefined && noticePeriodDays !== null && noticePeriodDays !== '') {
+      ensurePreferences();
       candidate.preferences.noticePeriodDays = Number(noticePeriodDays);
+    }
+    if (currentSalaryLPA !== undefined && currentSalaryLPA !== null && currentSalaryLPA !== '') {
+      const parsedCurrentCtc = Number(currentSalaryLPA);
+      if (Number.isFinite(parsedCurrentCtc) && parsedCurrentCtc >= 0) {
+        ensurePreferences();
+        candidate.preferences.currentSalaryLPA = Math.round(parsedCurrentCtc * 100) / 100;
+      }
+    }
+    if (expectedSalaryLPA !== undefined && expectedSalaryLPA !== null && expectedSalaryLPA !== '') {
+      const parsedExpectedCtc = Number(expectedSalaryLPA);
+      if (Number.isFinite(parsedExpectedCtc) && parsedExpectedCtc >= 0) {
+        ensurePreferences();
+        candidate.preferences.expectedSalaryLPA = Math.round(parsedExpectedCtc * 100) / 100;
+      }
     }
 
     await candidate.save();
