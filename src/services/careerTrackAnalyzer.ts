@@ -74,10 +74,9 @@ const TECHNICAL_SIGNALS = [
 ];
 
 const CLIENT_FACING_SIGNALS = [
-  /\b(client|stakeholder|customer|workshop|requirement\s+gathering|blueprint|business\s+process|fit[-\s]?gap)\b/gi,
-  /\b(uat|user\s+acceptance|training|end[-\s]?user|documentation|functional\s+spec|fsd|demo|presentation|pre[-\s]?sales)\b/gi,
-  /\b(vendor|escalation|sla|coordination|consulting|advisory|go[-\s]?live\s+support|hypercare|change\s+management)\b/gi,
-  /\b(finance|accounting|recruitment|hiring|sales|procurement|billing|payroll|ledger|reconciliation)\b/gi,
+  /\b(client[-\s]?facing|client\s+(?:workshop|meeting|interaction|communication|escalation|coordination|handling|audit|demo|presentation)|stakeholder\s+(?:management|communication|workshop|alignment)|workshop|requirement\s+gathering|blueprint|business\s+process|fit[-\s]?gap)\b/gi,
+  /\b(uat|user\s+acceptance|end[-\s]?user\s+training|functional\s+spec|fsd|pre[-\s]?sales|solution\s+demo|client\s+presentation)\b/gi,
+  /\b(vendor\s+management|escalation\s+management|sla\s+management|consulting|advisory|go[-\s]?live\s+support|hypercare|change\s+management)\b/gi,
 ];
 
 function classifyTrack(text: string): TrackRule {
@@ -170,8 +169,12 @@ export function analyzeCareerTracks(params: {
   // 2. Technical % vs Client-Facing %
   const techHits = countPatternHits(fullText, TECHNICAL_SIGNALS);
   const clientHits = countPatternHits(fullText, CLIENT_FACING_SIGNALS);
-  let technicalPercent = 50;
-  if (techHits + clientHits > 0) {
+  let technicalPercent = 100;
+  if (techHits > 0 && clientHits === 0) {
+    technicalPercent = 100;
+  } else if (clientHits > 0 && techHits === 0) {
+    technicalPercent = 10;
+  } else if (techHits + clientHits > 0) {
     technicalPercent = Math.round((techHits / (techHits + clientHits)) * 100);
     technicalPercent = Math.max(10, Math.min(95, technicalPercent));
   } else if (
@@ -179,7 +182,7 @@ export function analyzeCareerTracks(params: {
   ) {
     technicalPercent = 20;
   } else {
-    technicalPercent = 75;
+    technicalPercent = 100;
   }
   const clientFacingPercent = 100 - technicalPercent;
 

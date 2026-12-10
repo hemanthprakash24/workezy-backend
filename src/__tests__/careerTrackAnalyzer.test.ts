@@ -145,4 +145,30 @@ describe('CareerTrackAnalyzer & Consultant Technical/Client-Facing Split', () =>
     );
     expect(technoFuncResult.mandatoryPassed).toBe(true);
   });
+
+  it('assigns 100% Technical / 0% Client-Facing and standard role for pure software developers', () => {
+    const result = analyzeCareerTracks({
+      currentTitle: 'Full Stack Developer',
+      summary: 'Built REST APIs, React dashboards, Python-ROS robotics platforms, and Docker deployments.',
+      totalExperienceYears: 2,
+      projects: [
+        {
+          projectName: 'Robotics Control Platform',
+          role: 'Full Stack Developer',
+          isCurrent: true,
+          durationMonths: 24,
+          responsibilities: [
+            'Integrated REST APIs, WebSocket streams, and client-side 3D visualization.',
+            'Containerized services with Docker and mentored junior developers.',
+          ],
+          technologiesUsed: ['React', 'Python', 'Node.js', 'Docker'],
+        },
+      ],
+    });
+
+    expect(result.isConsultantProfile).toBe(false);
+    expect(result.consultantRoleType).toBe('standard');
+    expect(result.technicalPercent).toBe(100);
+    expect(result.clientFacingPercent).toBe(0);
+  });
 });
