@@ -25,6 +25,143 @@ export class NotificationDeliveryService {
   }
 
   /**
+   * General transactional email sender reusing Workezzy's configured provider
+   * (Resend, SendGrid, Email Webhook, or SMTP) with staging/sandbox isolation.
+   */
+  static async sendEmail(params: {
+    to: string;
+    subject: string;
+    text: string;
+    html?: string;
+    purpose?: string;
+  }): Promise<DeliveryResult> {
+    const { to, subject, text, html, purpose = 'transactional' } = params;
+    const env = getTargetEnvironment();
+    const isProduction = env === 'production';
+    const isStaging = env === 'staging';
+
+    if (isStaging) {
+      if (process.env.EMAIL_SANDBOX_MODE === 'true') {
+        return { delivered: true, provider: 'staging_sandbox' };
+      }
+      if (!this.isStagingRecipientAllowed(to)) {
+        throw new DeliveryProviderError(
+          'Staging delivery blocked: recipient is not in STAGING_EMAIL_ALLOWLIST.',
+          403
+        );
+      }
+    }
+
+    const fromAddress =
+      process.env.EMAIL_FROM?.trim() ||
+      process.env.SMTP_USER?.trim() ||
+      'Workezzy Notifications <no-reply@workezzy.co.in>';
+    const finalSubject = isStaging ? `[STAGING] ${subject}` : subject;
+
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+    const sendgridKey = process.env.SENDGRID_API_KEY?.trim();
+    const emailWebhook = process.env.EMAIL_WEBHOOK_URL?.trim();
+    const smtpHost = process.env.SMTP_HOST?.trim();
+    const smtpUser = process.env.SMTP_USER?.trim();
+    const smtpPass = process.env.SMTP_PASS?.trim();
+
+    if (resendKey) {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [to],
+          subject: finalSubject,
+          text,
+          ...(html ? { html } : {}),
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new DeliveryProviderError(`Email delivery provider (Resend) rejected the request: ${errBody.slice(0, 150)}`);
+      }
+      return { delivered: true, provider: 'resend' };
+    }
+
+    if (sendgridKey) {
+      const content = [{ type: 'text/plain', value: text }];
+      if (html) content.push({ type: 'text/html', value: html });
+      const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${sendgridKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          personalizations: [{ to: [{ email: to }] }],
+          from: {
+            email: fromAddress.includes('<')
+              ? fromAddress.match(/<([^>]+)>/)?.[1] || 'no-reply@workezzy.co.in'
+              : fromAddress,
+          },
+          subject: finalSubject,
+          content,
+        }),
+      });
+      if (!res.ok) {
+        throw new DeliveryProviderError('Email delivery provider (SendGrid) rejected the request.');
+      }
+      return { delivered: true, provider: 'sendgrid' };
+    }
+
+    if (emailWebhook) {
+      const res = await fetch(emailWebhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to, subject: finalSubject, text, html, purpose }),
+      });
+      if (!res.ok) {
+        throw new DeliveryProviderError('Email webhook delivery provider failed.');
+      }
+      return { delivered: true, provider: 'webhook' };
+    }
+
+    if (smtpHost && smtpUser && smtpPass) {
+      const smtpPort = Number(process.env.SMTP_PORT || 465);
+      const smtpSecure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : smtpPort === 465;
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpSecure,
+        auth: { user: smtpUser, pass: smtpPass },
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
+      });
+      try {
+        await transporter.sendMail({
+          from: fromAddress,
+          to,
+          subject: finalSubject,
+          text,
+          ...(html ? { html } : {}),
+        });
+      } catch (smtpErr: any) {
+        console.error('[Delivery] SMTP send failed:', smtpErr?.message);
+        throw new DeliveryProviderError('Email delivery provider (SMTP) rejected the request.');
+      }
+      return { delivered: true, provider: 'smtp' };
+    }
+
+    if (isProduction) {
+      throw new DeliveryProviderError(
+        'No email delivery provider (RESEND_API_KEY, SENDGRID_API_KEY, EMAIL_WEBHOOK_URL, or SMTP_HOST/SMTP_USER/SMTP_PASS) is configured for production.'
+      );
+    }
+
+    return { delivered: true, provider: 'dev_noop' };
+  }
+
+  /**
    * Sends a verification or password-reset OTP to the recipient via configured production provider.
    * Never logs OTP values in production. Fails safely with DeliveryProviderError when unavailable.
    */

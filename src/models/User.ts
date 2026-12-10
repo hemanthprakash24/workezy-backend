@@ -23,6 +23,9 @@ export interface IUser extends Document {
   failedLoginAttempts: number;
   loginLockUntil?: Date;
   lastLoginAt?: Date;
+  notificationPreferences?: {
+    applicationEmails: 'immediate' | 'daily_summary' | 'disabled';
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -111,6 +114,13 @@ const UserSchema = new Schema<IUser>(
     },
     lastLoginAt: {
       type: Date,
+    },
+    notificationPreferences: {
+      applicationEmails: {
+        type: String,
+        enum: ['immediate', 'daily_summary', 'disabled'],
+        default: 'immediate',
+      },
     },
   },
   {

@@ -2,6 +2,7 @@ import { Queue, Worker, Job } from 'bullmq';
 import Redis from 'ioredis';
 import { BillingService } from './billingService.js';
 import { JobAssistService } from './jobAssistService.js';
+import { ApplicationNotificationService } from './applicationNotificationService.js';
 import { JobExecutionLock } from '../models/JobExecutionLock.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { getTargetEnvironment } from '../config/secrets.js';
@@ -200,6 +201,15 @@ export class BackgroundProcessingEngine {
     });
   }
 
+  static async runDailyApplicationSummary(dateStr?: string): Promise<JobExecutionResult> {
+    const dateKey = dateStr || new Date().toISOString().slice(0, 10);
+    const executionKey = `${getTargetEnvironment()}:daily_app_summary_${dateKey}`;
+
+    return this.executeWithLock('daily_application_summary', executionKey, async () => {
+      return await ApplicationNotificationService.sendDailyApplicationSummaries();
+    });
+  }
+
   // --- In-Process Scheduler Fallback ---
 
   private static startInProcessScheduler() {
@@ -210,6 +220,7 @@ export class BackgroundProcessingEngine {
           this.runDailyWalletExpiry(),
           this.runSlotLifecycleReminders(),
           this.runJobAssistCycle(),
+          this.runDailyApplicationSummary(),
         ]);
       } catch (e: any) {
         console.error('[InProcessScheduler Error]', e.message);
@@ -235,6 +246,8 @@ export class BackgroundProcessingEngine {
             return await this.runSlotLifecycleReminders(job.data?.dateStr);
           case 'job-assist':
             return await this.runJobAssistCycle(job.data?.cycleKey);
+          case 'daily-application-summary':
+            return await this.runDailyApplicationSummary(job.data?.dateStr);
           default:
             throw new Error(`Unknown job type: ${job.name}`);
         }

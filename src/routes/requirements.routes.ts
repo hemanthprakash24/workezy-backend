@@ -7,6 +7,7 @@ import { RequirementSlot } from '../models/RequirementSlot.js';
 import { Agency } from '../models/Agency.js';
 import { CandidateMatch } from '../models/CandidateMatch.js';
 import { Candidate } from '../models/Candidate.js';
+import { CandidateSkill } from '../models/CandidateSkill.js';
 import { ProfilePackage } from '../models/ProfilePackage.js';
 import { JobApplication } from '../models/JobApplication.js';
 import { AuditLog } from '../models/AuditLog.js';
@@ -21,6 +22,7 @@ import { ResumeParserService, JdExtractionError } from '../services/resumeParser
 import { SkillKnowledgeService } from '../services/skillKnowledgeService.js';
 import { StorageServiceFactory } from '../services/storageService.js';
 import { UpstashRedisService, UpstashRateLimitStore } from '../services/upstashRedisService.js';
+import { ApplicationNotificationService } from '../services/applicationNotificationService.js';
 
 const router = Router();
 
@@ -402,6 +404,9 @@ async function handleCandidateApply(req: AuthenticatedRequest, res: any, next: a
       notes: req.body?.notes || 'Direct candidate application from job discovery',
       appliedAt: new Date(),
     });
+
+    // Asynchronously dispatch email notification to the authenticated job owner (never rolls back application)
+    ApplicationNotificationService.enqueueApplicationNotification(application._id.toString());
 
     res.status(201).json({
       success: true,
@@ -1606,7 +1611,7 @@ router.post('/:id/reveal-profiles', requireAuth, enforceAgencyIsolation, async (
   }
 });
 
-// 9. Get Applications received for this Requirement
+// 9. Get Applications received for this Requirement or Free Job Posting
 router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
     const reqId = req.params.id as string;
@@ -1617,18 +1622,88 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
     if (!requirement) {
       return res.status(404).json({ success: false, message: 'Requirement not found or access denied.' });
     }
-    if (requirement.postingType === 'free_job_posting') {
-      return res.status(400).json({
-        success: false,
-        message: 'Free job postings do not run AI profile or keyword matching search.',
-      });
+
+    const rawApplications = await JobApplication.find({ requirementId: reqId })
+      .populate('candidateId')
+      .sort({ appliedAt: -1 })
+      .lean();
+
+    const candidateIds = rawApplications
+      .map((a: any) => a.candidateId?._id)
+      .filter(Boolean);
+
+    const [matches, allSkills] = await Promise.all([
+      candidateIds.length > 0
+        ? CandidateMatch.find({ requirementId: reqId, candidateId: { $in: candidateIds } })
+            .select('candidateId isRevealed')
+            .lean()
+        : Promise.resolve([]),
+      candidateIds.length > 0
+        ? CandidateSkill.find({ candidateId: { $in: candidateIds } })
+            .select('candidateId skillName category')
+            .lean()
+        : Promise.resolve([]),
+    ]);
+
+    const revealedMap = new Map(matches.map((m: any) => [m.candidateId.toString(), Boolean(m.isRevealed)]));
+    const skillsByCand = new Map<string, string[]>();
+    for (const sk of allSkills as any[]) {
+      const cid = sk.candidateId.toString();
+      const arr = skillsByCand.get(cid) || [];
+      if (arr.length < 8 && !arr.includes(sk.skillName)) arr.push(sk.skillName);
+      skillsByCand.set(cid, arr);
     }
 
-    const applications = await JobApplication.find({ requirementId: reqId })
-      .populate('candidateId')
-      .sort({ appliedAt: -1 });
+    const applications = rawApplications.map((app: any) => {
+      const cand = app.candidateId;
+      const cid = cand?._id?.toString();
+      const isRevealed = cid ? Boolean(revealedMap.get(cid)) : false;
+      const canViewPii = Boolean(isRevealed || app.source === 'job_assist_auto');
+      const canAccessCv = Boolean(
+        (canViewPii || cand?.consent?.allowResumeSharing) && cand?.originalResumeUrl
+      );
 
-    res.json({ success: true, applications });
+      const sanitizedCandidate = cand
+        ? {
+            _id: canViewPii ? cand._id : undefined,
+            fullName: cand.fullName || 'Candidate Profile',
+            currentTitle: cand.currentTitle,
+            totalExperienceYears: cand.totalExperienceYears,
+            relevantExperienceYears: cand.relevantExperienceYears,
+            currentCity: cand.currentCity,
+            skills: cid ? skillsByCand.get(cid) || [] : [],
+            isRevealed: canViewPii,
+            canAccessCv,
+            email: canViewPii ? cand.email : undefined,
+            phone: canViewPii ? cand.phone : undefined,
+            originalResumeUrl: canAccessCv ? cand.originalResumeUrl : undefined,
+          }
+        : null;
+
+      return {
+        ...app,
+        candidateId: sanitizedCandidate,
+        matchScore:
+          requirement.postingType !== 'free_job_posting' && typeof app.matchScore === 'number' && app.matchScore > 0
+            ? app.matchScore
+            : undefined,
+      };
+    });
+
+    const summary = {
+      total: applications.length,
+      new: applications.filter((a: any) => a.status === 'submitted').length,
+      reviewed: applications.filter((a: any) => a.status === 'under_review').length,
+      shortlisted: applications.filter((a: any) => a.status === 'shortlisted').length,
+      rejected: applications.filter((a: any) => a.status === 'rejected').length,
+    };
+
+    res.json({
+      success: true,
+      jobTitle: requirement.title,
+      summary,
+      applications,
+    });
   } catch (err: any) {
     if (
       err?.message?.includes('matchIds are invalid') ||

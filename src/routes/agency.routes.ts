@@ -382,4 +382,56 @@ router.post('/wallet/add-funds', requireAuth, requireRole(ROLES.SUPER_ADMIN), as
   }
 });
 
+// Recruiter Notification Preferences (scoped strictly to the authenticated recruiter user)
+router.get('/notification-preferences', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const user = await User.findById(req.user?.userId).select('email fullName notificationPreferences').lean();
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+    res.json({
+      success: true,
+      email: user.email,
+      notificationPreferences: {
+        applicationEmails: user.notificationPreferences?.applicationEmails || 'immediate',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/notification-preferences', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const applicationEmails = req.body?.applicationEmails;
+    const ALLOWED = ['immediate', 'daily_summary', 'disabled'];
+    if (!applicationEmails || !ALLOWED.includes(applicationEmails)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid applicationEmails preference. Allowed values: ${ALLOWED.join(', ')}.`,
+      });
+    }
+
+    const updated = await User.findByIdAndUpdate(
+      req.user?.userId,
+      { $set: { 'notificationPreferences.applicationEmails': applicationEmails } },
+      { new: true }
+    ).select('email notificationPreferences');
+
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Notification preferences updated.',
+      notificationPreferences: {
+        applicationEmails: updated.notificationPreferences?.applicationEmails || 'immediate',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;
