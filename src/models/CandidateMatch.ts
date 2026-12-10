@@ -32,6 +32,10 @@ export interface ICandidateMatch extends Document {
   revealedAt?: Date;
   revealedByRecruiterId?: mongoose.Types.ObjectId;
   packageId?: mongoose.Types.ObjectId;
+  recruiterStatus?: 'none' | 'shortlisted' | 'offered' | 'rejected';
+  recruiterStatusUpdatedAt?: Date;
+  offeredAt?: Date;
+  lastOfferedDigestSentAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -118,6 +122,21 @@ const CandidateMatchSchema = new Schema<ICandidateMatch>(
     packageId: {
       type: Schema.Types.ObjectId,
       ref: 'ProfilePackage',
+    },
+    recruiterStatus: {
+      type: String,
+      enum: ['none', 'shortlisted', 'offered', 'rejected'],
+      default: 'none',
+      index: true,
+    },
+    recruiterStatusUpdatedAt: {
+      type: Date,
+    },
+    offeredAt: {
+      type: Date,
+    },
+    lastOfferedDigestSentAt: {
+      type: Date,
     },
   },
   {

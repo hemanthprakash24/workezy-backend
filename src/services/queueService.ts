@@ -210,6 +210,15 @@ export class BackgroundProcessingEngine {
     });
   }
 
+  static async runWeeklyOfferedCandidatesDigest(dateStr?: string): Promise<JobExecutionResult> {
+    const dateKey = dateStr || new Date().toISOString().slice(0, 10);
+    const executionKey = `${getTargetEnvironment()}:weekly_offered_digest_${dateKey}`;
+
+    return this.executeWithLock('weekly_offered_candidates_digest', executionKey, async () => {
+      return await ApplicationNotificationService.sendWeeklyOfferedCandidatesDigests();
+    });
+  }
+
   // --- In-Process Scheduler Fallback ---
 
   private static startInProcessScheduler() {
@@ -221,6 +230,7 @@ export class BackgroundProcessingEngine {
           this.runSlotLifecycleReminders(),
           this.runJobAssistCycle(),
           this.runDailyApplicationSummary(),
+          this.runWeeklyOfferedCandidatesDigest(),
         ]);
       } catch (e: any) {
         console.error('[InProcessScheduler Error]', e.message);
@@ -248,6 +258,8 @@ export class BackgroundProcessingEngine {
             return await this.runJobAssistCycle(job.data?.cycleKey);
           case 'daily-application-summary':
             return await this.runDailyApplicationSummary(job.data?.dateStr);
+          case 'weekly-offered-digest':
+            return await this.runWeeklyOfferedCandidatesDigest(job.data?.dateStr);
           default:
             throw new Error(`Unknown job type: ${job.name}`);
         }

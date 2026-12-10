@@ -88,6 +88,7 @@ router.get('/public', async (req, res, next) => {
       employmentType,
       minExp,
       maxExp,
+      freshness,
       page = '1',
       limit = '10',
       sortBy = 'recent',
@@ -103,7 +104,7 @@ router.get('/public', async (req, res, next) => {
     if (isCacheablePublic && UpstashRedisService.isEnabled()) {
       const ver = await UpstashRedisService.getNamespaceVersion('jobs');
       const querySig = UpstashRedisService.hashKeyPart(
-        JSON.stringify({ search, skills, location, remote, employmentType, minExp, maxExp, pageNum, limitNum, sortBy })
+        JSON.stringify({ search, skills, location, remote, employmentType, minExp, maxExp, freshness, pageNum, limitNum, sortBy })
       );
       publicCacheKey = `jobs:public:v${ver}:${querySig}`;
       const cached = await UpstashRedisService.get<any>(publicCacheKey);
@@ -149,6 +150,20 @@ router.get('/public', async (req, res, next) => {
     }
     if (maxExp !== undefined && !isNaN(Number(maxExp))) {
       filter.minExperienceYears = { $lte: Number(maxExp) };
+    }
+
+    if (freshness && typeof freshness === 'string') {
+      const hoursMap: Record<string, number> = {
+        '24h': 24,
+        '1d': 24,
+        '3d': 72,
+        '7d': 24 * 7,
+        '30d': 24 * 30,
+      };
+      const hours = hoursMap[freshness];
+      if (hours) {
+        filter.createdAt = { $gte: new Date(Date.now() - hours * 60 * 60 * 1000) };
+      }
     }
 
     // Filter by skills
@@ -1455,6 +1470,9 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
           noticePeriodDays: cand?.preferences?.noticePeriodDays,
           education: Array.isArray(cand?.education) ? cand.education : [],
           gender: cand?.gender,
+          lastActiveAt: cand?.lastActiveAt,
+          recruiterStatus: m.recruiterStatus || 'none',
+          offeredAt: m.offeredAt,
           isRevealed: false,
           appliedViaJobAssist: false,
         };
@@ -1486,6 +1504,9 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
         matchingExplanation: m.matchingExplanation,
         isRevealed: true,
         revealedAt: m.revealedAt,
+        lastActiveAt: cand?.lastActiveAt,
+        recruiterStatus: m.recruiterStatus || 'none',
+        offeredAt: m.offeredAt,
         appliedViaJobAssist: appliedSource === 'job_assist_auto',
       };
     });
@@ -1719,6 +1740,62 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
   }
 });
 
+// 9b. Update Matched Candidate Recruiter Pipeline Status (Shortlisted / Offered / Rejected)
+router.patch(
+  '/:id/matches/:candidateId/status',
+  requireAuth,
+  enforceAgencyIsolation,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const { id: reqId, candidateId } = req.params;
+      const { recruiterStatus } = req.body;
+      const ALLOWED = ['none', 'shortlisted', 'offered', 'rejected'];
+      if (!recruiterStatus || !ALLOWED.includes(recruiterStatus)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid recruiterStatus. Allowed: ${ALLOWED.join(', ')}.`,
+        });
+      }
+
+      const requirement = await JobRequirement.findOne({
+        _id: reqId,
+        agencyId: req.user?.agencyId,
+      });
+      if (!requirement) {
+        return res.status(404).json({
+          success: false,
+          message: 'Job requirement not found or access denied for this agency.',
+        });
+      }
+
+      const updateFields: any = {
+        recruiterStatus,
+        recruiterStatusUpdatedAt: new Date(),
+      };
+      if (recruiterStatus === 'offered') {
+        updateFields.offeredAt = new Date();
+      }
+
+      const updated = await CandidateMatch.findOneAndUpdate(
+        { requirementId: reqId, candidateId },
+        { $set: updateFields },
+        { new: true }
+      );
+      if (!updated) {
+        return res.status(404).json({ success: false, message: 'Candidate match not found.' });
+      }
+
+      res.json({
+        success: true,
+        recruiterStatus: updated.recruiterStatus,
+        offeredAt: updated.offeredAt,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // 9b. Update Application Status & History (Recruiter Workflow)
 router.patch(
   '/:id/applications/:appId/status',
@@ -1729,7 +1806,7 @@ router.patch(
       const { id: reqId, appId } = req.params;
       const { status, notes } = req.body;
 
-      const VALID_RECRUITER_STATUSES = ['under_review', 'shortlisted', 'interview', 'hired', 'rejected'];
+      const VALID_RECRUITER_STATUSES = ['under_review', 'shortlisted', 'interview', 'offered', 'hired', 'rejected'];
 
       if (!status || !VALID_RECRUITER_STATUSES.includes(status)) {
         return res.status(400).json({
@@ -1798,6 +1875,9 @@ router.patch(
 
       application.statusHistory.push(historyEntry);
       application.status = status as any;
+      if (status === 'offered' && !application.offeredAt) {
+        application.offeredAt = new Date();
+      }
       if (notes) {
         application.notes = String(notes).trim();
       }

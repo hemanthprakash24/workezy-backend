@@ -163,6 +163,11 @@ router.get('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
       return res.status(404).json({ success: false, message: 'Candidate profile not found.' });
     }
 
+    // Opening the profile marks the candidate as recently active for recruiter prioritization
+    const now = new Date();
+    candidate.lastActiveAt = now;
+    await Candidate.updateOne({ _id: candidate._id }, { $set: { lastActiveAt: now } });
+
     const [projects, skills, activeSubscription] = await Promise.all([
       CandidateProject.find({ candidateId: candidate._id }).sort({ isCurrent: -1, startDate: -1 }),
       CandidateSkill.find({ candidateId: candidate._id }),

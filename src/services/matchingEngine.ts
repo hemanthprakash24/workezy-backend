@@ -592,10 +592,17 @@ export class MatchingEngine {
       explanationParts.push(`Client-Facing Ratio: ${candClientPct}% Client-Facing is below recruiter minimum ${requirement.minClientFacingPercent}%.`);
     }
 
-    // 7. Compute Final Overall Match Score (0 - 100%)
+    // 7. Compute Final Overall Match Score (0 - 100%) with Activity Recency Prioritization
     const designationBonus = designationMatched ? 5 : 0;
     const projectBonus = projectNameMatched ? 5 : 0;
-    let rawScore = (skillScorePercent * 0.70) + (experienceMatchScore * 0.15) + (locationMatch ? 10 : 0) + designationBonus + projectBonus;
+    let activityBonus = 0;
+    if (candidate.lastActiveAt) {
+      const hoursSinceActive = (Date.now() - new Date(candidate.lastActiveAt).getTime()) / (1000 * 60 * 60);
+      if (hoursSinceActive <= 24) activityBonus = 4;
+      else if (hoursSinceActive <= 24 * 7) activityBonus = 2;
+      else if (hoursSinceActive <= 24 * 30) activityBonus = 1;
+    }
+    let rawScore = (skillScorePercent * 0.70) + (experienceMatchScore * 0.15) + (locationMatch ? 10 : 0) + designationBonus + projectBonus + activityBonus;
     let overallScore = Math.min(100, Math.max(0, Math.round(rawScore)));
 
     // CRITICAL REQUIREMENT: A candidate with high overall match score MUST NOT pass if a mandatory skill condition is not satisfied.

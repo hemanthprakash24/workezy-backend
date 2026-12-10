@@ -1,7 +1,7 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IStatusHistoryItem {
-  status: 'submitted' | 'under_review' | 'shortlisted' | 'interview' | 'rejected' | 'hired';
+  status: 'submitted' | 'under_review' | 'shortlisted' | 'interview' | 'offered' | 'rejected' | 'hired';
   changedBy: mongoose.Types.ObjectId;
   changedByRole: string;
   changedAt: Date;
@@ -13,12 +13,14 @@ export interface IJobApplication extends Document {
   requirementId: mongoose.Types.ObjectId;
   candidateId: mongoose.Types.ObjectId;
   source: 'job_assist_auto' | 'candidate_manual' | 'recruiter_sourced';
-  status: 'submitted' | 'under_review' | 'shortlisted' | 'interview' | 'rejected' | 'hired';
+  status: 'submitted' | 'under_review' | 'shortlisted' | 'interview' | 'offered' | 'rejected' | 'hired';
   statusHistory: IStatusHistoryItem[];
   matchScore: number;
   matchExplanation: string;
   isEligible: boolean;
   notes?: string;
+  offeredAt?: Date;
+  lastOfferedDigestSentAt?: Date;
   appliedAt: Date;
   updatedAt: Date;
 }
@@ -45,7 +47,7 @@ const JobApplicationSchema = new Schema<IJobApplication>(
     },
     status: {
       type: String,
-      enum: ['submitted', 'under_review', 'shortlisted', 'interview', 'rejected', 'hired'],
+      enum: ['submitted', 'under_review', 'shortlisted', 'interview', 'offered', 'rejected', 'hired'],
       default: 'submitted',
       index: true,
     },
@@ -53,7 +55,7 @@ const JobApplicationSchema = new Schema<IJobApplication>(
       {
         status: {
           type: String,
-          enum: ['submitted', 'under_review', 'shortlisted', 'interview', 'rejected', 'hired'],
+          enum: ['submitted', 'under_review', 'shortlisted', 'interview', 'offered', 'rejected', 'hired'],
           required: true,
         },
         changedBy: {
@@ -88,6 +90,12 @@ const JobApplicationSchema = new Schema<IJobApplication>(
     },
     notes: {
       type: String,
+    },
+    offeredAt: {
+      type: Date,
+    },
+    lastOfferedDigestSentAt: {
+      type: Date,
     },
     appliedAt: {
       type: Date,

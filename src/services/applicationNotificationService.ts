@@ -1,4 +1,5 @@
 import { JobApplication } from '../models/JobApplication.js';
+import { CandidateMatch } from '../models/CandidateMatch.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { Candidate } from '../models/Candidate.js';
 import { User } from '../models/User.js';
@@ -367,5 +368,181 @@ export class ApplicationNotificationService {
     }
 
     return { processedRecruiters: recruiters.length, emailsSent };
+  }
+
+  /**
+   * Every 7 days, sends each recruiter a status digest for candidates they marked as 'offered',
+   * reporting when each offered candidate was last active and whether they are still active.
+   */
+  static async sendWeeklyOfferedCandidatesDigests(referenceDate: Date = new Date()): Promise<{
+    recruitersNotified: number;
+    offeredCandidatesIncluded: number;
+  }> {
+    const sevenDaysAgo = new Date(referenceDate.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const digestFilter = {
+      $or: [
+        { lastOfferedDigestSentAt: { $exists: false } },
+        { lastOfferedDigestSentAt: null },
+        { lastOfferedDigestSentAt: { $lte: sevenDaysAgo } },
+      ],
+    };
+
+    const [offeredMatches, offeredApps] = await Promise.all([
+      CandidateMatch.find({ recruiterStatus: 'offered', ...digestFilter })
+        .select('_id requirementId candidateId offeredAt')
+        .lean(),
+      JobApplication.find({ status: 'offered', ...digestFilter })
+        .select('_id requirementId candidateId offeredAt')
+        .lean(),
+    ]);
+
+    if (offeredMatches.length === 0 && offeredApps.length === 0) {
+      return { recruitersNotified: 0, offeredCandidatesIncluded: 0 };
+    }
+
+    const reqIds = Array.from(
+      new Set([
+        ...offeredMatches.map((m) => m.requirementId.toString()),
+        ...offeredApps.map((a) => a.requirementId.toString()),
+      ])
+    );
+    const candIds = Array.from(
+      new Set([
+        ...offeredMatches.map((m) => m.candidateId.toString()),
+        ...offeredApps.map((a) => a.candidateId.toString()),
+      ])
+    );
+
+    const [reqs, cands] = await Promise.all([
+      JobRequirement.find({ _id: { $in: reqIds } })
+        .select('_id title createdById')
+        .lean(),
+      Candidate.find({ _id: { $in: candIds } })
+        .select('_id fullName lastActiveAt updatedAt')
+        .lean(),
+    ]);
+
+    const reqMap = new Map(reqs.map((r) => [r._id.toString(), r]));
+    const candMap = new Map(cands.map((c) => [c._id.toString(), c]));
+
+    const ownerIds = Array.from(
+      new Set(reqs.map((r) => r.createdById?.toString()).filter(Boolean) as string[])
+    );
+    const owners = await User.find({ _id: { $in: ownerIds }, status: 'active' })
+      .select('_id email fullName')
+      .lean();
+    const ownerMap = new Map(owners.map((u) => [u._id.toString(), u]));
+
+    type OfferedRow = {
+      sourceType: 'match' | 'app';
+      recordId: any;
+      candidateName: string;
+      jobTitle: string;
+      offeredAt?: Date;
+      lastActiveAt?: Date;
+      isStillActive: boolean;
+    };
+
+    const byRecruiter = new Map<string, OfferedRow[]>();
+    const pushItem = (sourceType: 'match' | 'app', record: any) => {
+      const reqDoc = reqMap.get(record.requirementId.toString());
+      if (!reqDoc?.createdById) return;
+      const ownerId = reqDoc.createdById.toString();
+      if (!ownerMap.has(ownerId)) return;
+      const cand = candMap.get(record.candidateId.toString());
+      const lastActive = cand?.lastActiveAt || cand?.updatedAt;
+      const isStillActive = Boolean(
+        lastActive && new Date(lastActive).getTime() >= sevenDaysAgo.getTime()
+      );
+      const list = byRecruiter.get(ownerId) || [];
+      list.push({
+        sourceType,
+        recordId: record._id,
+        candidateName: cand?.fullName || 'Candidate',
+        jobTitle: reqDoc.title,
+        offeredAt: record.offeredAt,
+        lastActiveAt: lastActive,
+        isStillActive,
+      });
+      byRecruiter.set(ownerId, list);
+    };
+
+    offeredMatches.forEach((m) => pushItem('match', m));
+    offeredApps.forEach((a) => pushItem('app', a));
+
+    let recruitersNotified = 0;
+    let offeredCandidatesIncluded = 0;
+    const weekKey = referenceDate.toISOString().slice(0, 10);
+
+    for (const [ownerId, rows] of byRecruiter.entries()) {
+      const owner = ownerMap.get(ownerId);
+      if (!owner?.email) continue;
+
+      const executionKey = `offered-digest:${ownerId}:${weekKey}`;
+      const lockRes = await BackgroundProcessingEngine.executeWithLock(
+        'weekly-offered-candidates-digest',
+        executionKey,
+        async () => {
+          const lines = rows.map((r) => {
+            const lastActiveStr = r.lastActiveAt
+              ? new Date(r.lastActiveAt).toLocaleString('en-IN', {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                  timeZone: 'Asia/Kolkata',
+                })
+              : 'No recent activity recorded';
+            const statusLabel = r.isStillActive
+              ? 'Still Active (opened profile in last 7 days)'
+              : 'Inactive (not active in last 7 days)';
+            return `- ${r.candidateName} | Role: ${r.jobTitle} | Last Active: ${lastActiveStr} | Status: ${statusLabel}`;
+          });
+
+          const text = [
+            `Hello ${owner.fullName || 'Recruiter'},`,
+            '',
+            'Here is your 7-day Workezzy Offered Candidates Activity Report:',
+            '',
+            ...lines,
+            '',
+            `Log in to your Workezzy dashboard to review offered candidates: ${getFrontendBaseUrl()}/agency`,
+          ].join('\n');
+
+          await sendWithRetry(() =>
+            NotificationDeliveryService.sendEmail({
+              to: owner.email,
+              subject: `Workezzy 7-Day Offered Candidates Activity Update (${rows.length})`,
+              text,
+              purpose: 'weekly_offered_candidates_digest',
+            })
+          );
+
+          const matchIds = rows.filter((r) => r.sourceType === 'match').map((r) => r.recordId);
+          const appIds = rows.filter((r) => r.sourceType === 'app').map((r) => r.recordId);
+          await Promise.all([
+            matchIds.length > 0
+              ? CandidateMatch.updateMany(
+                  { _id: { $in: matchIds } },
+                  { $set: { lastOfferedDigestSentAt: referenceDate } }
+                )
+              : Promise.resolve(),
+            appIds.length > 0
+              ? JobApplication.updateMany(
+                  { _id: { $in: appIds } },
+                  { $set: { lastOfferedDigestSentAt: referenceDate } }
+                )
+              : Promise.resolve(),
+          ]);
+
+          return true;
+        }
+      );
+
+      if (lockRes.executed) {
+        recruitersNotified++;
+        offeredCandidatesIncluded += rows.length;
+      }
+    }
+
+    return { recruitersNotified, offeredCandidatesIncluded };
   }
 }

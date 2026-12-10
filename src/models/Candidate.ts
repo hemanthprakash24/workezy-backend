@@ -75,6 +75,7 @@ export interface ICandidate extends Document {
   preferences: ICandidatePreferences;
   hasActiveJobAssist: boolean;
   jobAssistExpiresAt?: Date;
+  lastActiveAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -272,6 +273,11 @@ const CandidateSchema = new Schema<ICandidate>(
     },
     jobAssistExpiresAt: {
       type: Date,
+    },
+    lastActiveAt: {
+      type: Date,
+      default: Date.now,
+      index: true,
     },
   },
   {
