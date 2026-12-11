@@ -609,11 +609,12 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           }
 
           const prefixLooksLikeRole = roleRegex.test(prefix);
-          const resolvedCompany = extractedCompany || (prefixLooksLikeRole ? prevCompanyCandidate : prefix) || 'Enterprise Client';
+          const fallbackCompany = isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project';
+          const resolvedCompany = extractedCompany || (prefixLooksLikeRole ? prevCompanyCandidate : prefix) || fallbackCompany;
           const resolvedRole = extractedRole || (prefixLooksLikeRole ? prefix : '');
 
           currentEntry = {
-            projectName: resolvedCompany !== 'Enterprise Client' ? `${resolvedRole || 'Engineering'} Deliverables` : (prefix || 'Enterprise Client'),
+            projectName: resolvedCompany !== fallbackCompany ? `${resolvedRole || 'Engineering'} Deliverables` : (prefix || fallbackCompany),
             clientOrCompany: resolvedCompany,
             role: resolvedRole,
             startDate: parsedDates.startDate,
@@ -634,7 +635,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           (l.includes('|') || /\b(pvt|private|limited|ltd|inc|llc|corp|technologies|solutions|systems|venture|services|enterprises|enterprices|infotech)\b/i.test(l))
         ) {
           const compName = l.split('|')[0].trim();
-          if (currentEntry && (!currentEntry.clientOrCompany || currentEntry.clientOrCompany === 'Enterprise Client')) {
+          if (currentEntry && (!currentEntry.clientOrCompany || currentEntry.clientOrCompany === 'Engineering Project' || currentEntry.clientOrCompany === 'Academic / Personal Project')) {
             currentEntry.clientOrCompany = compName;
           } else {
             prevCompanyCandidate = compName;
@@ -661,8 +662,9 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       }
       if (currentEntry) projects.push(currentEntry);
       for (const p of projects) {
-        if (!p.clientOrCompany) p.clientOrCompany = 'Enterprise Client';
-        if (!p.role && p.projectName && p.projectName !== 'Enterprise Client') {
+        const fallbackComp = isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project';
+        if (!p.clientOrCompany) p.clientOrCompany = fallbackComp;
+        if (!p.role && p.projectName && p.projectName !== fallbackComp) {
           p.role = p.projectName;
         }
       }
@@ -683,8 +685,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
         const isCurrent = projects.length === 0;
 
         projects.push({
-          projectName: company || 'Enterprise Client',
-          clientOrCompany: company || 'Enterprise Client',
+          projectName: company || (isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project'),
+          clientOrCompany: company || (isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project'),
           role: rawRole,
           startDate: parsedDates.startDate,
           endDate: isCurrent && !dateMatch ? undefined : parsedDates.endDate,
