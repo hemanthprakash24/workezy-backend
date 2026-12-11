@@ -408,5 +408,30 @@ describe('Workezzy AI Search Intelligence — Master Remediation & Regression Su
       expect(merged.totalMonths).toBe(58);
       expect(Math.round((merged.totalMonths / 12) * 10) / 10).toBe(4.8);
     });
+
+    it('preserves responsibilities and trainee/intern companies when 2-column PDF interleaves SKILLS inside EXPERIENCE', () => {
+      const twoColInterleaved = `
+        GOKULAPRIYAN BHARATH
+        gokul@example.com | +91 9345752327
+        SUMMARY
+        Full-Stack Developer with 3 years of experience.
+        EXPERIENCE
+        DCKAP Technologies - Product Developer Apr 2024 - July 2026 | Chennai
+        SKILLS
+        TECHNICAL STACK: PYTHON, DJANGO, POSTGRESQL, REST APIS
+        STRENGTHS: PROBLEM-SOLVING, DEBUGGING
+        Designed and developed scalable backend services and REST APIs using Python, Django, and PostgreSQL.
+        DCKAP Palli - Software Developer Trainee & Intern Sep 2022 - Mar 2024 | Chennai
+        Built multiple full-stack learning projects using HTML, CSS, JavaScript, PHP, MySQL, and Node.js.
+        EDUCATION & CERTIFICATION
+        Bachelor of Computer Applications (BCA)
+      `;
+      const parsed = extractWithRuleBasedEngine(twoColInterleaved);
+      expect(parsed.totalExperienceYears).toBeGreaterThanOrEqual(3.8);
+      expect(parsed.projects.some((p) => p.clientOrCompany === 'DCKAP Technologies' && p.responsibilities.length > 0)).toBe(true);
+      expect(parsed.projects.some((p) => p.clientOrCompany === 'DCKAP Palli')).toBe(true);
+      expect(parsed.skills.some((s) => s.category === 'current_project')).toBe(true);
+      expect(parsed.skills.some((s) => s.category === 'previous_project')).toBe(true);
+    });
   });
 });

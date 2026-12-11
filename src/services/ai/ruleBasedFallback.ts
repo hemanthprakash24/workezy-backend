@@ -563,14 +563,19 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     }
   } else {
     // B. Section-Based Experience Parsing (anchored to section headings, never mid-sentence "years of experience")
-    const expMatchText = text.match(/(?:^|\n)\s*(?:Professional\s+Experience|Work\s+Experience|Employment\s+History|Internship\s+Experience|Experience)\s*:?\s*(?:\r?\n)([\s\S]+?)(?=(?:\r?\n\s*(?:Technical\s+Projects(?:\s*\/\s*Hands-On\s+Labs)?|Academic\s+Projects|Key\s+Projects|Projects|Key\s+Achievements|Achievements|Certifications|Education|Technical\s+Skills|Skills)\s*:?\s*(?:\r?\n|$)|$))/i);
+    const expMatchText = text.match(/(?:^|\n)\s*(?:Professional\s+Experience|Work\s+Experience|Employment\s+History|Internship\s+Experience|Experience)\s*:?\s*(?:\r?\n)([\s\S]+?)(?=(?:\r?\n\s*(?:Technical\s+Projects(?:\s*\/\s*Hands-On\s+Labs)?|Academic\s+Projects|Key\s+Projects|Projects|Key\s+Achievements|Achievements|Certifications|Education(?:\s*&\s*Certification)?|Declaration)\s*:?\s*(?:\r?\n|$)|$))/i);
     if (expMatchText) {
       const expLines = expMatchText[1].split('\n').map((l) => l.trim()).filter(Boolean);
       let currentEntry: ExtractedProject | null = null;
       let prevCompanyCandidate = '';
+      let insideInterleavedSkills = false;
 
       for (const l of expLines) {
         if (/^(?:EDUCATION|TECHNICAL\s+TRAINING|CERTIFICATIONS|LANGUAGE|KEY\s+STRENGTHS)\b/i.test(l)) {
+          continue;
+        }
+        if (/^(?:SKILLS|TECHNICAL\s+STACK|TOOLS|AI-ASSISTED\s+DEVELOPMENT|STRENGTHS|CORE\s+COMPETENCIES)\s*:?\s*$/i.test(l) || /^(?:TECHNICAL\s+STACK|TOOLS|AI-ASSISTED\s+DEVELOPMENT|STRENGTHS|CORE\s+COMPETENCIES)\s*:/i.test(l)) {
+          insideInterleavedSkills = true;
           continue;
         }
         if (/^(?:Cisco\s+Certified|Microsoft\s+Certified|AWS\s+Cloud\s+Practitioner|Linux\s+System\s+Administration)/i.test(l)) {
@@ -580,13 +585,14 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
         const dMatch = l.match(dateRegex);
 
         if (dMatch && dMatch.index !== undefined) {
+          insideInterleavedSkills = false;
           if (currentEntry) projects.push(currentEntry);
           const prefix = l.slice(0, dMatch.index).replace(/[–\-|]\s*$/, '').trim();
           const dateStr = l.slice(dMatch.index).trim();
           const parsedDates = parseExperienceDateRange(dateStr);
 
-          // Handle "Role — Company, City", "Role, Company", or "Role @ Company" on the same line
-          let sepParts = prefix.split(/\s+[—–]\s+|\s+at\s+|\s+@\s+/i).map((s) => s.trim()).filter(Boolean);
+          // Handle "Role — Company", "Company - Role", "Role, Company", or "Role @ Company" on the same line
+          let sepParts = prefix.split(/\s+[—–-]\s+|\s*-\s+(?=[A-Z])|\s+at\s+|\s+@\s+/i).map((s) => s.trim()).filter(Boolean);
           const roleRegex = /\b(developer|engineer|architect|lead|manager|consultant|analyst|executive|intern|specialist|coordinator|administrator)\b/i;
           if (sepParts.length < 2 && prefix.includes(',')) {
             const commaParts = prefix.split(',').map((s) => s.trim()).filter(Boolean);
@@ -641,6 +647,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           } else {
             prevCompanyCandidate = compName;
           }
+        } else if (insideInterleavedSkills && /^[A-Z0-9\s,&+\-/.]+$/.test(l) && l.includes(',')) {
+          continue;
         } else if (currentEntry && /^Project\s*:\s*(.+)/i.test(l)) {
           const pName = l.replace(/^Project\s*:\s*/i, '').trim();
           if (pName) currentEntry.projectName = pName;

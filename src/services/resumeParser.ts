@@ -467,6 +467,8 @@ Return a JSON object conforming to:
           startDate,
           endDate,
           durationMonths,
+          responsibilities: p.responsibilities && p.responsibilities.length > 0 ? p.responsibilities : (detMatch?.responsibilities || []),
+          technologiesUsed: p.technologiesUsed && p.technologiesUsed.length > 0 ? p.technologiesUsed : (detMatch?.technologiesUsed || []),
         };
       });
 
@@ -476,6 +478,59 @@ Return a JSON object conforming to:
           : cleanProjects.length > 0
           ? cleanProjects
           : deterministic.projects;
+
+      // Append any work companies/internships found by deterministic parser that LLM missed
+      if (resolvedProjects !== deterministic.projects && deterministic.projects.length > 0) {
+        const existingCompanies = new Set(resolvedProjects.map((p) => String(p.clientOrCompany || '').toLowerCase().trim()));
+        for (const dp of deterministic.projects) {
+          const compKey = String(dp.clientOrCompany || '').toLowerCase().trim();
+          if (compKey && !/^(?:academic|personal|engineering)\b/i.test(compKey) && !existingCompanies.has(compKey)) {
+            resolvedProjects.push(dp);
+            existingCompanies.add(compKey);
+          }
+        }
+      }
+
+      // If skills landed in 'general' (or have no project evidence), classify them from project responsibilities & tech
+      const currentProjs = resolvedProjects.filter((p) => p.isCurrent);
+      const prevProjs = resolvedProjects.filter((p) => !p.isCurrent);
+      const escapeReg = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const matchProjectText = (skName: string, projs: typeof resolvedProjects) => {
+        const rx = new RegExp(`(?:^|[^a-zA-Z0-9])${escapeReg(skName)}(?:$|[^a-zA-Z0-9])`, 'i');
+        for (const pr of projs) {
+          const matchedBullet = (pr.responsibilities || []).find((b) => rx.test(b));
+          if (matchedBullet) return { projectName: pr.projectName, evidence: matchedBullet, strength: 'strong' as const };
+          if ((pr.technologiesUsed || []).some((t) => rx.test(t)) || rx.test(pr.description || '')) {
+            return { projectName: pr.projectName, evidence: pr.description || pr.projectName, strength: 'partial' as const };
+          }
+        }
+        return null;
+      };
+
+      const resolvedSkills = (result.skills && result.skills.length > 0 ? result.skills : deterministic.skills).map((sk) => {
+        if (sk.category !== 'general') return sk;
+        const currMatch = matchProjectText(sk.skillName, currentProjs);
+        if (currMatch) {
+          return {
+            ...sk,
+            category: 'current_project' as const,
+            evidenceStrength: currMatch.strength,
+            responsibilityEvidence: sk.responsibilityEvidence?.length ? sk.responsibilityEvidence : [currMatch.evidence],
+            projectNames: sk.projectNames?.length ? sk.projectNames : [currMatch.projectName],
+          };
+        }
+        const prevMatch = matchProjectText(sk.skillName, prevProjs);
+        if (prevMatch) {
+          return {
+            ...sk,
+            category: 'previous_project' as const,
+            evidenceStrength: prevMatch.strength,
+            responsibilityEvidence: sk.responsibilityEvidence?.length ? sk.responsibilityEvidence : [prevMatch.evidence],
+            projectNames: sk.projectNames?.length ? sk.projectNames : [prevMatch.projectName],
+          };
+        }
+        return sk;
+      });
 
       const resolvedTitle =
         isFresher && /\b(senior|lead|manager|architect|principal)\b/i.test(result.currentTitle || '')
@@ -501,6 +556,7 @@ Return a JSON object conforming to:
           ? result.totalExperienceYears
           : deterministic.totalExperienceYears,
         projects: resolvedProjects,
+        skills: resolvedSkills,
       };
     }
 
