@@ -6,6 +6,15 @@ import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateMatch, ICandidateMatch, ISkillMatchItem } from '../models/CandidateMatch.js';
 import { MATCH_RULES, EVIDENCE_STRENGTH } from '../config/constants.js';
 import { SkillKnowledgeService } from './skillKnowledgeService.js';
+import { computeMergedSkillExperienceMonths } from './careerTrackAnalyzer.js';
+
+function formatMonthsLabel(totalMonths: number): string {
+  const yrs = Math.floor(totalMonths / 12);
+  const mos = totalMonths % 12;
+  if (yrs > 0 && mos > 0) return `${yrs} yr${yrs > 1 ? 's' : ''} ${mos} mo${mos > 1 ? 's' : ''}`;
+  if (yrs > 0) return `${yrs} yr${yrs > 1 ? 's' : ''}`;
+  return `${mos} mo${mos !== 1 ? 's' : ''}`;
+}
 
 export class MatchingEngine {
   /**
@@ -23,6 +32,7 @@ export class MatchingEngine {
       skillName: string;
       weight?: number;
       matchRule: string;
+      minYearsExperience?: number;
       synonyms?: string[];
       groupType?: 'single' | 'or_alternative' | 'and_composite';
       groupId?: string;
@@ -145,7 +155,7 @@ export class MatchingEngine {
       if (matchedCandSkill && !compositeDeficit) {
         candidateCategory = matchedCandSkill.category;
         evidenceStrength = matchedCandSkill.evidenceStrength || EVIDENCE_STRENGTH.PARTIAL;
-        candExpYears = matchedCandSkill.yearsExperience || 0;
+        candExpYears = matchedCandSkill.yearsExperience ?? (matchedCandSkill as any).yearsOfExperience ?? 0;
         demonstratedResponsibilities = matchedCandSkill.responsibilityEvidence || [];
 
         // Architecture Evidence Verification: Verify architecture-specific actions
@@ -187,6 +197,11 @@ export class MatchingEngine {
           false
         );
 
+        const reqMinYears = Number(reqSkill.minYearsExperience || 0);
+        const reqMinMonths = reqMinYears > 0 ? Math.round(reqMinYears * 12) : 0;
+        const candExpMonths = Math.max(0, Math.round(Number(candExpYears || 0) * 12));
+        const hasSufficientExp = reqMinMonths === 0 || candExpMonths >= reqMinMonths;
+
         // Evaluate according to recruiter-defined match rule:
         switch (reqSkill.matchRule) {
           case MATCH_RULES.MANDATORY_CURRENT_PROJECT:
@@ -197,6 +212,14 @@ export class MatchingEngine {
                 mandatoryPassed = false;
                 contribution = weight * 0.8;
                 reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied by exact skill. Candidate demonstrated technical component evidence '${matchedCandSkill.skillName}' (partial evidence credit awarded), but technical evidence is not configured to satisfy this mandatory gate.`;
+              } else if (!hasSufficientExp) {
+                ruleSatisfied = false;
+                mandatoryPassed = false;
+                contribution = 0;
+                reason =
+                  candExpMonths === 0
+                    ? `Mandatory '${reqSkill.skillName}' experience requires ${formatMonthsLabel(reqMinMonths)}, but project dates/duration are missing or unverified${altNote}.`
+                    : `Insufficient mandatory '${reqSkill.skillName}' experience: demonstrated ${formatMonthsLabel(candExpMonths)}, requires at least ${formatMonthsLabel(reqMinMonths)}${altNote}.`;
               } else {
                 ruleSatisfied = true;
                 const strengthMultiplier = isTechnicalEvidenceMatch
@@ -225,6 +248,14 @@ export class MatchingEngine {
                 mandatoryPassed = false;
                 contribution = weight * 0.8;
                 reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied by exact skill. Candidate demonstrated technical component evidence '${matchedCandSkill.skillName}' (partial evidence credit awarded), but technical evidence is not configured to satisfy this mandatory gate.`;
+              } else if (!hasSufficientExp) {
+                ruleSatisfied = false;
+                mandatoryPassed = false;
+                contribution = 0;
+                reason =
+                  candExpMonths === 0
+                    ? `Mandatory '${reqSkill.skillName}' experience requires ${formatMonthsLabel(reqMinMonths)}, but project dates/duration are missing or unverified${altNote}.`
+                    : `Insufficient mandatory '${reqSkill.skillName}' experience: demonstrated ${formatMonthsLabel(candExpMonths)}, requires at least ${formatMonthsLabel(reqMinMonths)}${altNote}.`;
               } else {
                 ruleSatisfied = true;
                 const multiplier = isTechnicalEvidenceMatch ? 0.8 : (evidenceStrength === EVIDENCE_STRENGTH.STRONG ? 1.0 : 0.85);
@@ -241,15 +272,19 @@ export class MatchingEngine {
 
           case MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS:
             if (candidateCategory === 'current_project') {
-              ruleSatisfied = true;
-              const prefMultiplier = isTechnicalEvidenceMatch ? 0.8 : 1.0;
+              ruleSatisfied = hasSufficientExp;
+              const prefMultiplier = (isTechnicalEvidenceMatch ? 0.8 : 1.0) * (hasSufficientExp ? 1.0 : Math.max(0.25, candExpMonths / Math.max(1, reqMinMonths)));
               contribution = weight * prefMultiplier;
-              reason = `Preferred skill present in current project (${evidenceStrength} evidence)${altNote}${techEvidenceNote}.`;
+              reason = hasSufficientExp
+                ? `Preferred skill present in current project (${evidenceStrength} evidence)${altNote}${techEvidenceNote}.`
+                : `Preferred skill in current project (${formatMonthsLabel(candExpMonths)}), below preferred ${formatMonthsLabel(reqMinMonths)}${altNote}.`;
             } else if (candidateCategory === 'previous_project') {
-              ruleSatisfied = true;
-              const prefMultiplier = isTechnicalEvidenceMatch ? 0.7 : 0.85;
+              ruleSatisfied = hasSufficientExp;
+              const prefMultiplier = (isTechnicalEvidenceMatch ? 0.7 : 0.85) * (hasSufficientExp ? 1.0 : Math.max(0.25, candExpMonths / Math.max(1, reqMinMonths)));
               contribution = weight * prefMultiplier;
-              reason = `Preferred skill present in previous project (${evidenceStrength} evidence)${altNote}${techEvidenceNote}.`;
+              reason = hasSufficientExp
+                ? `Preferred skill present in previous project (${evidenceStrength} evidence)${altNote}${techEvidenceNote}.`
+                : `Preferred skill in previous project (${formatMonthsLabel(candExpMonths)}), below preferred ${formatMonthsLabel(reqMinMonths)}${altNote}.`;
             } else if (candidateCategory === 'general') {
               ruleSatisfied = true;
               contribution = weight * 0.4;
@@ -761,8 +796,17 @@ export class MatchingEngine {
       const bulkOps: any[] = [];
 
       for (const candidate of chunk) {
-        const candSkills = skillsByCand.get(candidate._id.toString()) || [];
+        const rawCandSkills = skillsByCand.get(candidate._id.toString()) || [];
         const candProjects = projectsByCand.get(candidate._id.toString()) || [];
+        const candSkills = rawCandSkills.map((cs: any) => {
+          if (candProjects.length > 0 && cs.category !== 'general') {
+            const mergedMonths = computeMergedSkillExperienceMonths(candProjects, cs.skillName);
+            if (mergedMonths > 0) {
+              return { ...cs, yearsExperience: Math.round((mergedMonths / 12) * 100) / 100 };
+            }
+          }
+          return cs;
+        });
         const evaluation = this.evaluateCandidateInMemory(requirement, candidate, reqSkills, candSkills, candProjects);
 
         if (evaluation.scoreCategory === '80_plus') tier80Plus++;

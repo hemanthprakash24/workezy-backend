@@ -1438,10 +1438,19 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
     const matches = cappedLimit > 0
       ? await CandidateMatch.find(query)
           .populate('candidateId')
-          .sort({ overallScore: -1 })
+          .sort({ overallScore: -1, _id: 1 })
           .skip(skip)
           .limit(cappedLimit)
       : [];
+
+    // Stable tie-breaker within equal overallScore: prioritize more recently active candidates
+    matches.sort((a: any, b: any) => {
+      if (b.overallScore !== a.overallScore) return b.overallScore - a.overallScore;
+      const aTime = a.candidateId?.lastActiveAt ? new Date(a.candidateId.lastActiveAt).getTime() : 0;
+      const bTime = b.candidateId?.lastActiveAt ? new Date(b.candidateId.lastActiveAt).getTime() : 0;
+      if (bTime !== aTime) return bTime - aTime;
+      return String(a._id).localeCompare(String(b._id));
+    });
 
     // Fetch applications for this requirement to unlock profiles submitted via Job Assist
     const appliedApps = await JobApplication.find({ requirementId: reqId }).select('candidateId source').lean();
@@ -1461,7 +1470,9 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
           experienceBand: formatExperienceBand(cand?.totalExperienceYears),
           scoreCategory: m.scoreCategory,
           scoreBandLabel: formatScoreBandLabel(m.scoreCategory),
-          matchedSkillCount: Array.isArray(m.skillMatches) ? m.skillMatches.filter((s: any) => s.matched).length : 0,
+          matchedSkillCount: Array.isArray(m.skillMatches)
+            ? m.skillMatches.filter((s: any) => Boolean(s.ruleSatisfied)).length
+            : 0,
           relevantExperienceYears: cand?.relevantExperienceYears,
           experienceByTrack: cand?.experienceByTrack || [],
           technicalPercent: cand?.technicalPercent,

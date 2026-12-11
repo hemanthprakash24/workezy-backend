@@ -4,6 +4,8 @@ export interface TrackExperienceItem {
   isCurrentTrack: boolean;
 }
 
+import { SkillKnowledgeService } from './skillKnowledgeService.js';
+
 export type ConsultantRoleType =
   | 'technical_consultant'
   | 'techno_functional_consultant'
@@ -103,16 +105,122 @@ function countPatternHits(text: string, patterns: RegExp[]): number {
  * consultant profiles (e.g., Finance/HR -> SAP Techno-Functional vs Technical Consultant),
  * computing separate track durations and Technical vs Client-Facing percentages.
  */
+export interface DateInterval {
+  start: Date;
+  end: Date;
+}
+
+/**
+ * Merges overlapping or adjacent [start, end] intervals and returns total non-overlapping months.
+ */
+export function mergeDateIntervals(intervals: DateInterval[]): {
+  merged: DateInterval[];
+  totalMonths: number;
+} {
+  const valid = intervals
+    .filter((iv) => iv.start instanceof Date && iv.end instanceof Date && !isNaN(iv.start.getTime()) && !isNaN(iv.end.getTime()) && iv.end.getTime() >= iv.start.getTime())
+    .sort((a, b) => a.start.getTime() - b.start.getTime());
+
+  if (valid.length === 0) return { merged: [], totalMonths: 0 };
+
+  const merged: DateInterval[] = [{ start: new Date(valid[0].start), end: new Date(valid[0].end) }];
+  for (let i = 1; i < valid.length; i++) {
+    const curr = valid[i];
+    const last = merged[merged.length - 1];
+    if (curr.start.getTime() <= last.end.getTime()) {
+      if (curr.end.getTime() > last.end.getTime()) {
+        last.end = new Date(curr.end);
+      }
+    } else {
+      merged.push({ start: new Date(curr.start), end: new Date(curr.end) });
+    }
+  }
+
+  let totalMonths = 0;
+  for (const iv of merged) {
+    const months =
+      (iv.end.getUTCFullYear() - iv.start.getUTCFullYear()) * 12 +
+      (iv.end.getUTCMonth() - iv.start.getUTCMonth());
+    totalMonths += Math.max(1, months + 1);
+  }
+  return { merged, totalMonths };
+}
+
+export function parseProjectInterval(
+  proj: { startDate?: string | Date; endDate?: string | Date; isCurrent?: boolean },
+  referenceDate: Date = new Date()
+): DateInterval | null {
+  if (!proj.startDate) return null;
+  const start = new Date(proj.startDate);
+  if (isNaN(start.getTime())) return null;
+
+  let end: Date;
+  if (proj.endDate && String(proj.endDate).toLowerCase() !== 'present') {
+    end = new Date(proj.endDate);
+    if (isNaN(end.getTime())) return null;
+  } else if (proj.isCurrent) {
+    end = new Date(referenceDate);
+  } else {
+    return null;
+  }
+
+  if (end.getTime() < start.getTime()) return null;
+  return { start, end };
+}
+
+/**
+ * Computes non-overlapping months of experience for a canonical skill across dated projects.
+ * Overlapping/concurrent projects and synonymous technology mentions are merged, never double-counted.
+ */
+export function computeMergedSkillExperienceMonths(
+  projects: Array<{
+    projectName?: string;
+    description?: string;
+    responsibilities?: string[];
+    technologiesUsed?: string[];
+    startDate?: string | Date;
+    endDate?: string | Date;
+    isCurrent?: boolean;
+  }>,
+  skillName: string,
+  referenceDate: Date = new Date()
+): number {
+  if (!skillName || !Array.isArray(projects) || projects.length === 0) return 0;
+  const intervals: DateInterval[] = [];
+  const escapedSkill = skillName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const textRegex = new RegExp(`\\b${escapedSkill}\\b`, 'i');
+
+  for (const p of projects) {
+    const iv = parseProjectInterval(p, referenceDate);
+    if (!iv) continue;
+
+    const techMatched = (p.technologiesUsed || []).some((t) =>
+      SkillKnowledgeService.areSkillsEquivalent(t, skillName)
+    );
+    const prose = `${p.projectName || ''} ${p.description || ''} ${(p.responsibilities || []).join(' ')}`;
+    const proseMatched = textRegex.test(prose);
+
+    if (techMatched || proseMatched) {
+      intervals.push(iv);
+    }
+  }
+
+  return mergeDateIntervals(intervals).totalMonths;
+}
+
 export function analyzeCareerTracks(params: {
   currentTitle?: string;
   summary?: string;
   totalExperienceYears?: number;
+  referenceDate?: Date;
   projects?: Array<{
     projectName?: string;
     role?: string;
     description?: string;
     responsibilities?: string[];
     technologiesUsed?: string[];
+    startDate?: string | Date;
+    endDate?: string | Date;
     durationMonths?: number;
     isCurrent?: boolean;
   }>;
@@ -120,6 +228,7 @@ export function analyzeCareerTracks(params: {
 }): CareerTrackAnalysis {
   const projects = params.projects || [];
   const skills = params.skills || [];
+  const referenceDate = params.referenceDate || new Date();
   const headlineText = `${params.currentTitle || ''} ${params.summary || ''}`.trim();
   const fullText = [
     headlineText,
@@ -130,8 +239,10 @@ export function analyzeCareerTracks(params: {
     ...skills.map((s) => `${s.skillName || ''} ${(s.responsibilityEvidence || []).join(' ')}`),
   ].join(' ');
 
-  // 1. Group project durations by profession track
-  const trackMonths = new Map<string, number>();
+  // 1. Group project durations by profession track, merging overlapping date intervals per track
+  const trackIntervals = new Map<string, DateInterval[]>();
+  const trackFallbackMonths = new Map<string, number>();
+  const seenUndatedKeys = new Set<string>();
   let currentTrack = classifyTrack(
     projects.find((p) => p.isCurrent)
       ? `${projects.find((p) => p.isCurrent)!.role || ''} ${projects.find((p) => p.isCurrent)!.projectName || ''} ${(projects.find((p) => p.isCurrent)!.technologiesUsed || []).join(' ')} ${headlineText}`
@@ -145,8 +256,28 @@ export function analyzeCareerTracks(params: {
     if (i === 0 || p.isCurrent) {
       currentTrack = rule.track;
     }
-    const months = Math.max(0, Number(p.durationMonths || 0));
-    trackMonths.set(rule.track, (trackMonths.get(rule.track) || 0) + months);
+    const iv = parseProjectInterval(p, referenceDate);
+    if (iv) {
+      const list = trackIntervals.get(rule.track) || [];
+      list.push(iv);
+      trackIntervals.set(rule.track, list);
+    } else {
+      const dedupKey = `${rule.track}:${(p.projectName || '').toLowerCase()}:${p.durationMonths || 0}`;
+      if (!seenUndatedKeys.has(dedupKey)) {
+        seenUndatedKeys.add(dedupKey);
+        const months = Math.max(0, Number(p.durationMonths || 0));
+        trackFallbackMonths.set(rule.track, (trackFallbackMonths.get(rule.track) || 0) + months);
+      }
+    }
+  }
+
+  const allTracks = new Set([...trackIntervals.keys(), ...trackFallbackMonths.keys()]);
+  const trackMonths = new Map<string, number>();
+  for (const track of allTracks) {
+    const dated = trackIntervals.get(track) || [];
+    const mergedDatedMonths = dated.length > 0 ? mergeDateIntervals(dated).totalMonths : 0;
+    const undatedMonths = dated.length === 0 ? trackFallbackMonths.get(track) || 0 : 0;
+    trackMonths.set(track, mergedDatedMonths + undatedMonths);
   }
 
   const experienceByTrack: TrackExperienceItem[] = Array.from(trackMonths.entries())
