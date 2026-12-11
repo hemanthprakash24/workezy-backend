@@ -414,6 +414,16 @@ export function parseExperienceDateRange(raw: string): {
   return { durationMonths: 12 };
 }
 
+export function isFresherResumeText(text: string): boolean {
+  if (/fresh\s*graduate|fresher|entry[-\s]*level|final[\s\-]*year\b[^.\n]{0,60}\bstudent|undergraduate\s+student|b\.?\s*tech\s+student|b\.?\s*e\.?\s+student|pursuing\s+(?:b\.?\s*e|b\.?\s*tech|m\.?\s*tech|bca|mca|b\.?\s*sc|m\.?\s*sc)/i.test(text)) {
+    return true;
+  }
+  const hasFullTimeExpHeading = /(?:^|\n)\s*(?:Professional\s+Experience|Work\s+Experience|Employment\s+History)\s*:?\s*(?:\r?\n|$)/i.test(text);
+  const hasInternshipOrProjectsOnly = /(?:^|\n)\s*(?:Internship\s+Experience|Internships?|Academic\s+Projects|Projects)\s*:?\s*(?:\r?\n|$)/i.test(text);
+  const hasExplicitYearsExp = /\b([1-9]\d*(?:\.\d+)?)\+?\s*(?:years|yrs)\s+(?:of\s+)?(?:experience|exp)\b/i.test(text);
+  return !hasFullTimeExpHeading && hasInternshipOrProjectsOnly && !hasExplicitYearsExp;
+}
+
 export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
 
@@ -470,11 +480,11 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   // 5. Total Experience estimation
   const expMatch = text.match(/(\d+(?:\.\d+)?)\+?\s*(?:years|yrs)/i);
   let totalExperienceYears = 0;
-  const isFresherProfile = /fresh\s*graduate|fresher|entry[-\s]*level/i.test(text);
-  if (expMatch) {
-    totalExperienceYears = parseFloat(expMatch[1]);
-  } else if (isFresherProfile) {
+  const isFresherProfile = isFresherResumeText(text);
+  if (isFresherProfile) {
     totalExperienceYears = 0;
+  } else if (expMatch) {
+    totalExperienceYears = parseFloat(expMatch[1]);
   }
 
   // 6. Professional Domain & Current Title Detection
@@ -483,11 +493,11 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
   // 7. Parse Projects and Work Experience Entries
   const projects: ExtractedProject[] = [];
 
-  // A. Check for "Project 1:", "Project 2:" indexed blocks (standard technical resumes)
+  // A. Check for numbered "Project 1:", "Project 2:" indexed blocks (never hijack a single "Project: ..." line inside Internship/Work Experience)
   const projectIndices: { name: string; lineIndex: number }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    if (l.match(/^project\s*[\d:]+/i) || (l.match(/^project\b/i) && l.length < 60)) {
+    if (l.match(/^project\s*\d+\s*[:\-\s]/i)) {
       projectIndices.push({ name: l, lineIndex: i });
     }
   }
@@ -527,17 +537,21 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       const companyLine = projLines.find((l) => /company:\s*(.*)/i.test(l) || /client:\s*(.*)/i.test(l));
       const roleLine = projLines.find((l) => /role:\s*(.*)/i.test(l));
 
-      const company = companyLine ? companyLine.replace(/^(?:company|client):\s*/i, '').trim() : 'Enterprise Client';
-      const role = roleLine ? roleLine.replace(/^role:\s*/i, '').trim() : (isCurrent ? 'Technical Lead / Senior Engineer' : 'Software Engineer');
+      const company = companyLine
+        ? companyLine.replace(/^(?:company|client):\s*/i, '').trim()
+        : (isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project');
+      const role = roleLine
+        ? roleLine.replace(/^role:\s*/i, '').trim()
+        : (isFresherProfile ? 'Student / Project Developer' : 'Software Engineer');
 
       projects.push({
         projectName: projectIndices[p].name.replace(/^(project\s*\d*[:\s]*)/i, '').trim() || `Project ${p + 1}`,
         clientOrCompany: company,
         role,
-        startDate: isCurrent ? '2022-01-01' : '2018-01-01',
-        endDate: isCurrent ? undefined : '2022-12-01',
-        isCurrent,
-        durationMonths: isCurrent ? 24 : 48,
+        startDate: isFresherProfile ? undefined : (isCurrent ? '2022-01-01' : '2018-01-01'),
+        endDate: isFresherProfile ? undefined : (isCurrent ? undefined : '2022-12-01'),
+        isCurrent: isFresherProfile ? false : isCurrent,
+        durationMonths: isFresherProfile ? 0 : (isCurrent ? 24 : 48),
         description: projLines.slice(0, 3).join(' '),
         responsibilities: responsibilities.length > 0 ? responsibilities : [
           'Engineered core business components and microservices architecture.',
@@ -548,7 +562,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     }
   } else {
     // B. Section-Based Experience Parsing (anchored to section headings, never mid-sentence "years of experience")
-    const expMatchText = text.match(/(?:^|\n)\s*(?:Professional\s+Experience|Work\s+Experience|Employment\s+History|Experience)\s*:?\s*(?:\r?\n)([\s\S]+?)(?=(?:\r?\n\s*(?:Technical\s+Projects(?:\s*\/\s*Hands-On\s+Labs)?|Academic\s+Projects|Key\s+Projects|Projects|Key\s+Achievements|Achievements|Certifications|Education|Technical\s+Skills|Skills)\s*:?\s*(?:\r?\n|$)|$))/i);
+    const expMatchText = text.match(/(?:^|\n)\s*(?:Professional\s+Experience|Work\s+Experience|Employment\s+History|Internship\s+Experience|Experience)\s*:?\s*(?:\r?\n)([\s\S]+?)(?=(?:\r?\n\s*(?:Technical\s+Projects(?:\s*\/\s*Hands-On\s+Labs)?|Academic\s+Projects|Key\s+Projects|Projects|Key\s+Achievements|Achievements|Certifications|Education|Technical\s+Skills|Skills)\s*:?\s*(?:\r?\n|$)|$))/i);
     if (expMatchText) {
       const expLines = expMatchText[1].split('\n').map((l) => l.trim()).filter(Boolean);
       let currentEntry: ExtractedProject | null = null;
@@ -570,9 +584,15 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           const dateStr = l.slice(dMatch.index).trim();
           const parsedDates = parseExperienceDateRange(dateStr);
 
-          // Handle "Role — Company, City" or "Role @ Company" or "Company — Role" on the same line
-          const sepParts = prefix.split(/\s+[—–]\s+|\s+at\s+|\s+@\s+/i).map((s) => s.trim()).filter(Boolean);
+          // Handle "Role — Company, City", "Role, Company", or "Role @ Company" on the same line
+          let sepParts = prefix.split(/\s+[—–]\s+|\s+at\s+|\s+@\s+/i).map((s) => s.trim()).filter(Boolean);
           const roleRegex = /\b(developer|engineer|architect|lead|manager|consultant|analyst|executive|intern|specialist|coordinator|administrator)\b/i;
+          if (sepParts.length < 2 && prefix.includes(',')) {
+            const commaParts = prefix.split(',').map((s) => s.trim()).filter(Boolean);
+            if (commaParts.length >= 2 && roleRegex.test(commaParts[0])) {
+              sepParts = [commaParts[0], commaParts.slice(1).join(', ')];
+            }
+          }
           let extractedRole = '';
           let extractedCompany = '';
           if (sepParts.length >= 2) {
@@ -619,6 +639,12 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           } else {
             prevCompanyCandidate = compName;
           }
+        } else if (currentEntry && /^Project\s*:\s*(.+)/i.test(l)) {
+          const pName = l.replace(/^Project\s*:\s*/i, '').trim();
+          if (pName) currentEntry.projectName = pName;
+        } else if (currentEntry && /^Technologies\s*:\s*(.+)/i.test(l)) {
+          const techs = l.replace(/^Technologies\s*:\s*/i, '').split(',').map((t) => t.trim()).filter(Boolean);
+          currentEntry.technologiesUsed.push(...techs);
         } else if (currentEntry && /^[•\-\*●▪▫‣◦]/.test(l)) {
           currentEntry.responsibilities.push(l.replace(/^[•\-\*●▪▫‣◦]\s*/, '').trim());
         } else if (currentEntry && /^[A-Za-z0-9/&,\s]{3,45}\s:\s+\S+/.test(l) && !/^(?:Location|Phone|Email|LinkedIn)\s*:/i.test(l)) {
@@ -629,6 +655,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           currentEntry.role = l.replace(/(?:Remote|Onsite|Hybrid|Bengaluru|Bangalore|Hyderabad|Chennai|India)$/i, '').trim();
         } else if (currentEntry && currentEntry.responsibilities.length > 0) {
           currentEntry.responsibilities[currentEntry.responsibilities.length - 1] += ' ' + l;
+        } else if (currentEntry && l.length > 20) {
+          currentEntry.responsibilities.push(l);
         }
       }
       if (currentEntry) projects.push(currentEntry);
@@ -698,6 +726,11 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       let currentProj: ExtractedProject | null = null;
 
       for (const l of projLines) {
+        if (currentProj && /^(?:Technologies(?:\s+Used)?|Tech\s*Stack|Tools|Environment|Skills)\s*:\s*(.+)/i.test(l)) {
+          const techs = l.replace(/^(?:Technologies(?:\s+Used)?|Tech\s*Stack|Tools|Environment|Skills)\s*:\s*/i, '').split(',').map((t) => t.trim()).filter(Boolean);
+          currentProj.technologiesUsed.push(...techs);
+          continue;
+        }
         const colonProjMatch = !l.startsWith('•') && !l.startsWith('-') && !l.startsWith('*') && l.match(/^([A-Z][A-Za-z0-9\s&/\-()]{3,70}):\s+(.{15,})/);
         if (colonProjMatch) {
           if (currentProj) projects.push(currentProj);
@@ -705,7 +738,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           const desc = colonProjMatch[2].trim();
           currentProj = {
             projectName: name,
-            clientOrCompany: isFresherProfile ? 'Academic / Hands-On Lab' : 'Engineering Project',
+            clientOrCompany: isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project',
             role: headerTitle || (/support|network|cloud|admin/i.test(name + ' ' + desc) ? 'IT & Cloud Support Trainee' : 'Project Developer'),
             isCurrent: isFresherProfile ? false : projects.length === 0,
             durationMonths: 0,
@@ -752,18 +785,23 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           const techs = parts.length > 1 ? parts[1].split(',').map((t) => t.trim()).filter(Boolean) : [];
           currentProj = {
             projectName: name,
-            clientOrCompany: 'Engineering Project',
-            role: headerTitle || 'AI/ML Project Lead',
+            clientOrCompany: isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project',
+            role: headerTitle || (isFresherProfile ? 'Student Developer' : 'Software Developer'),
             isCurrent: isFresherProfile ? false : projects.length === 0,
             durationMonths: 0,
             description: `Key technical initiative: ${name}`,
             responsibilities: [],
             technologiesUsed: techs,
           };
+        } else if (currentProj && /^Technologies\s*:\s*(.+)/i.test(l)) {
+          const techs = l.replace(/^Technologies\s*:\s*/i, '').split(',').map((t) => t.trim()).filter(Boolean);
+          currentProj.technologiesUsed.push(...techs);
         } else if (currentProj && /^[•\-\*●▪▫‣◦]/.test(l)) {
           currentProj.responsibilities.push(l.replace(/^[•\-\*●▪▫‣◦]\s*/, '').trim());
         } else if (currentProj && currentProj.responsibilities.length > 0) {
           currentProj.responsibilities[currentProj.responsibilities.length - 1] += ' ' + l;
+        } else if (currentProj && l.length > 15 && !/^technologies\s*:/i.test(l)) {
+          currentProj.responsibilities.push(l);
         } else if (currentProj && currentProj.responsibilities.length === 0 && currentProj.technologiesUsed.length > 0) {
           currentProj.technologiesUsed.push(...l.split(',').map((t) => t.trim()).filter(Boolean));
         }
@@ -789,19 +827,26 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
 
   // Fallback if no projects or experience found
   if (projects.length === 0) {
-    const fallbackRole = isRecruiterOrHR ? 'Talent Acquisition Specialist' : 'Software Engineer';
+    const fallbackRole = isFresherProfile
+      ? 'Graduate / Fresher'
+      : isRecruiterOrHR
+      ? 'Talent Acquisition Specialist'
+      : 'Software Engineer';
     const fallbackSkills = isRecruiterOrHR ? ['IT Recruitment', 'Talent Acquisition', 'Sourcing', 'Team Handling'] : ['Python', 'SQL', 'Git'];
 
     projects.push({
-      projectName: isRecruiterOrHR ? 'Talent Acquisition & Recruitment Operations' : 'Enterprise Engineering Services',
+      projectName: isFresherProfile
+        ? 'Academic / Personal Project'
+        : isRecruiterOrHR
+        ? 'Talent Acquisition & Recruitment Operations'
+        : 'Engineering Services',
       role: fallbackRole,
-      clientOrCompany: 'Enterprise Client',
-      isCurrent: true,
-      durationMonths: 24,
+      clientOrCompany: isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project',
+      isCurrent: !isFresherProfile,
+      durationMonths: isFresherProfile ? 0 : 12,
       description: lines.slice(0, 3).join(' '),
       responsibilities: [
         'Managed core deliverables, cross-functional stakeholder collaboration, and delivery quality.',
-        'Executed end-to-end operational workflows with structured SLA compliance.',
       ],
       technologiesUsed: fallbackSkills,
     });
@@ -1013,10 +1058,14 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
 
     for (let i = 0; i < eduLines.length; i++) {
       const el = eduLines[i];
-      const degMatch = el.match(/(Diploma|B\.?Tech|B\.?E\.?|BCA|MCA|MBA|B\.?Sc|M\.?Tech|Bachelor|Master)[^\n]*?(?:(?:in|of)\s+(?:Engineering\s*\([^)]+\)\s*(?:in\s+)?)?([A-Za-z\s&]+?)(?:\s*\(|\s*—|\s*-|\s*\||\s+CGPA|\s+with|\s+at|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\d{4}|$))?/i);
+      const degMatch = el.match(/(Diploma|B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E\.?|M\.?\s*E\.?|BCA|MCA|MBA|B\.?\s*Sc|M\.?\s*Sc|Bachelor\s+of\s+Technology|Bachelor\s+of\s+Engineering|Master\s+of\s+Technology|Master\s+of\s+Science|Bachelor\s+of\s+Science|Bachelor|Master)[^\n]*?(?:(?:in|of)\s+(?:Engineering\s*\([^)]+\)\s*(?:in\s+)?)?([A-Za-z\s&]+?)(?:\s*\(|\s*—|\s*-|\s*\||\s+CGPA|\s+with|\s+at|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\d{4}|$))?/i);
       if (!degMatch) continue;
 
-      const degree = degMatch[1];
+      let degree = degMatch[1].trim();
+      if (/^bachelor\s+of\s+technology$/i.test(degree)) degree = 'B.Tech';
+      else if (/^bachelor\s+of\s+engineering$/i.test(degree)) degree = 'B.E.';
+      else if (/^master\s+of\s+technology$/i.test(degree)) degree = 'M.Tech';
+      else if (/^bach$/i.test(degree)) degree = 'Bachelor';
       const field = degMatch[2] ? degMatch[2].replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/gi, '').trim() : '';
 
       const yearsFound = el.match(/\b(19\d{2}|20\d{2})\b/g);

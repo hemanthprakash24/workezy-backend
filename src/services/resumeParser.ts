@@ -4,7 +4,7 @@ import pdfParse from 'pdf-parse';
 import mammoth from 'mammoth';
 import { createWorker } from 'tesseract.js';
 import { AIFactory } from './ai/aiFactory.js';
-import { extractWithRuleBasedEngine, ExtractedResumeData } from './ai/ruleBasedFallback.js';
+import { extractWithRuleBasedEngine, isFresherResumeText, ExtractedResumeData } from './ai/ruleBasedFallback.js';
 import { analyzeCareerTracks } from './careerTrackAnalyzer.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
@@ -350,7 +350,9 @@ MANDATORY RULES:
    - "projectName": The specific project name (e.g. "Warroom Dashboard"), or "<Role> Deliverables" for general company work.
    - "startDate" & "endDate": ISO date string (YYYY-MM-DD) or "Present" when ongoing; "durationMonths": integer duration in months.
    - "responsibilities": Top 3-6 concise responsibility bullets verbatim/faithfully summarized from the resume.
-4. Extract top 10-20 core skills matching the candidate's ACTUAL profession. DO NOT hallucinate skills not present in the resume.
+4. FRESHER / STUDENT RULE: If the candidate is a student (e.g. "Final-year student", "pursuing B.E./B.Tech", upcoming graduation year) or has only internships/academic projects and NO full-time employment, set "totalExperienceYears": 0, set "isCurrent": false on academic/personal projects, and NEVER invent "Technical Lead / Senior Engineer", "Enterprise Client", or "Jan 2022 - Present".
+5. EDUCATION: Preserve exact degree abbreviations like "B.Tech", "B.E.", "M.Tech", "BCA", "MCA" (never truncate to "Bach").
+6. Extract top 10-20 core skills matching the candidate's ACTUAL profession. DO NOT hallucinate skills not present in the resume.
 
 Resume Document:
 ${resumeEnvelope.wrappedContent}
@@ -413,11 +415,12 @@ Return a JSON object conforming to:
     }, 'Candidate Resume Parsing');
 
     const deterministic = extractWithRuleBasedEngine(rawText);
+    const isFresher = isFresherResumeText(rawText);
 
     if (result) {
       const isBadCompanyName = (name?: string) => {
         const s = String(name || '').trim();
-        if (!s || s === 'Enterprise Client') return true;
+        if (!s || /^enterprise\s+client$/i.test(s)) return true;
         if (/^[a-z]/.test(s) || s.endsWith('.') || s.length > 90) return true;
         return false;
       };
@@ -426,30 +429,50 @@ Return a JSON object conforming to:
       const cleanProjects = (result.projects || []).map((p, idx) => {
         const detMatch = deterministic.projects[idx];
         const company = isBadCompanyName(p.clientOrCompany)
-          ? detMatch?.clientOrCompany || 'Engineering Project'
+          ? detMatch?.clientOrCompany || (isFresher ? 'Academic / Personal Project' : 'Engineering Project')
           : p.clientOrCompany;
         return {
           ...p,
           clientOrCompany: company,
+          isCurrent: isFresher ? Boolean(detMatch?.isCurrent && /intern/i.test(p.role || '')) : p.isCurrent,
           startDate: p.startDate || detMatch?.startDate,
           endDate: p.endDate || detMatch?.endDate,
-          durationMonths: p.durationMonths && p.durationMonths > 0 ? p.durationMonths : detMatch?.durationMonths || 0,
+          durationMonths:
+            isFresher && (!detMatch || detMatch.durationMonths === 0) && Number(p.durationMonths || 0) >= 12
+              ? 0
+              : p.durationMonths && p.durationMonths > 0
+              ? p.durationMonths
+              : detMatch?.durationMonths || 0,
         };
       });
 
+      const resolvedProjects =
+        isFresher && cleanProjects.every((p) => p.clientOrCompany === 'Academic / Personal Project') && deterministic.projects.length > 1
+          ? deterministic.projects
+          : cleanProjects.length > 0
+          ? cleanProjects
+          : deterministic.projects;
+
+      const resolvedTitle =
+        isFresher && /\b(senior|lead|manager|architect|principal)\b/i.test(result.currentTitle || '')
+          ? deterministic.currentTitle
+          : result.currentTitle || deterministic.currentTitle;
+
       return {
         ...result,
+        currentTitle: resolvedTitle,
         email: result.email || deterministic.email,
         phone: result.phone || deterministic.phone,
         linkedinUrl: result.linkedinUrl || deterministic.linkedinUrl,
         githubUrl: result.githubUrl || deterministic.githubUrl,
         summary: result.summary || deterministic.summary,
         education: result.education && result.education.length > 0 ? result.education : deterministic.education,
-        totalExperienceYears:
-          result.totalExperienceYears && result.totalExperienceYears > 0
-            ? result.totalExperienceYears
-            : deterministic.totalExperienceYears,
-        projects: cleanProjects.length > 0 ? cleanProjects : deterministic.projects,
+        totalExperienceYears: isFresher
+          ? 0
+          : result.totalExperienceYears && result.totalExperienceYears > 0
+          ? result.totalExperienceYears
+          : deterministic.totalExperienceYears,
+        projects: resolvedProjects,
       };
     }
 

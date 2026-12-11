@@ -350,5 +350,34 @@ describe('Workezzy AI Search Intelligence — Master Remediation & Regression Su
       expect(parsedFresher.totalExperienceYears).toBe(0);
       expect(parsedFresher.projects.length).toBeGreaterThanOrEqual(1);
     });
+
+    it('extracts 0 yrs experience, real internship company, and B.Tech degree for final-year student without Enterprise Client or Technologies phantom projects', () => {
+      const internStudentResume = `
+        ARJUN M
+        arjun.m@example.com | +91 9876543211 | Coimbatore
+        PROFESSIONAL SUMMARY
+        Final-year Computer Science Engineering student specializing in Java Full Stack Development.
+        INTERNSHIP EXPERIENCE
+        Java Full Stack Developer Intern, Azhizhen Solutions Feb 2026 - Mar 2026
+        Project: Process Flow Control Application
+        • Developed workflow modules using Java, Spring Boot, and MySQL.
+        PROJECTS
+        Tourism Management System (TMS)
+        • Built travel booking portal with REST APIs.
+        Technologies: Java, Spring Boot, MySQL
+        EDUCATION
+        B.Tech in Information Technology — PSG College of Technology | 2026
+        LEADERSHIP & RESPONSIBILITIES
+        Technical Lead | College Students Committee
+      `;
+      const parsed = extractWithRuleBasedEngine(internStudentResume);
+      expect(parsed.totalExperienceYears).toBe(0);
+      expect(parsed.currentTitle).not.toMatch(/Senior Engineer/i);
+      expect(parsed.projects.some((p) => p.clientOrCompany === 'Azhizhen Solutions')).toBe(true);
+      expect(parsed.projects.some((p) => p.clientOrCompany === 'Enterprise Client')).toBe(false);
+      expect(parsed.projects.some((p) => p.projectName === 'Technologies')).toBe(false);
+      expect(parsed.education.some((e) => e.degree === 'B.Tech')).toBe(true);
+      expect(parsed.education.some((e) => /^Bach$/i.test(e.degree))).toBe(false);
+    });
   });
 });
