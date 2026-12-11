@@ -5,7 +5,7 @@ import mammoth from 'mammoth';
 import { createWorker } from 'tesseract.js';
 import { AIFactory } from './ai/aiFactory.js';
 import { extractWithRuleBasedEngine, isFresherResumeText, ExtractedResumeData } from './ai/ruleBasedFallback.js';
-import { analyzeCareerTracks } from './careerTrackAnalyzer.js';
+import { analyzeCareerTracks, computeTotalCompanyExperienceYears } from './careerTrackAnalyzer.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
@@ -458,6 +458,8 @@ Return a JSON object conforming to:
           ? deterministic.currentTitle
           : result.currentTitle || deterministic.currentTitle;
 
+      const companyExpYears = !isFresher ? computeTotalCompanyExperienceYears(resolvedProjects) : 0;
+
       return {
         ...result,
         currentTitle: resolvedTitle,
@@ -469,6 +471,8 @@ Return a JSON object conforming to:
         education: result.education && result.education.length > 0 ? result.education : deterministic.education,
         totalExperienceYears: isFresher
           ? 0
+          : companyExpYears > 0
+          ? companyExpYears
           : result.totalExperienceYears && result.totalExperienceYears > 0
           ? result.totalExperienceYears
           : deterministic.totalExperienceYears,

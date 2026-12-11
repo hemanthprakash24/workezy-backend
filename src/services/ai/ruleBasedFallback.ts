@@ -1,4 +1,5 @@
 import { SKILL_CATEGORIES, EVIDENCE_STRENGTH } from '../../config/constants.js';
+import { computeTotalCompanyExperienceYears } from '../careerTrackAnalyzer.js';
 
 export interface ExtractedProject {
   projectName: string;
@@ -865,31 +866,10 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     else currentTitle = 'Software Engineer';
   }
 
-  // Calculate total experience using non-overlapping date windows so separate Projects inside the same Work Experience period are never double-counted
-  const seenDateWindows = new Set<string>();
-  const totalMonths = projects.reduce((acc, p) => {
-    const winKey = p.startDate ? `${p.startDate}_${p.endDate || 'present'}` : '';
-    if (winKey) {
-      if (seenDateWindows.has(winKey)) return acc;
-      seenDateWindows.add(winKey);
-    }
-    // Skip sub-projects whose entire window falls inside an already-counted window
-    if (p.startDate && p.endDate) {
-      const pStart = new Date(p.startDate).getTime();
-      const pEnd = new Date(p.endDate).getTime();
-      const coveredByOther = projects.some((other) => {
-        if (other === p || !other.startDate) return false;
-        const oStart = new Date(other.startDate).getTime();
-        const oEnd = other.endDate ? new Date(other.endDate).getTime() : Date.now();
-        return pStart >= oStart && pEnd <= oEnd && (other.durationMonths || 0) >= (p.durationMonths || 0);
-      });
-      if (coveredByOther) return acc;
-    }
-    return acc + (p.durationMonths || 0);
-  }, 0);
-  if (totalMonths > 0 && !isFresherProfile) {
-    const computedYears = Math.round((totalMonths / 12) * 10) / 10;
-    totalExperienceYears = Math.max(totalExperienceYears, computedYears);
+  // Calculate total experience directly from non-overlapping company/employment durations
+  const companyExpYears = !isFresherProfile ? computeTotalCompanyExperienceYears(projects) : 0;
+  if (companyExpYears > 0 && !isFresherProfile) {
+    totalExperienceYears = companyExpYears;
   } else if (totalExperienceYears === 0 && !isFresherProfile) {
     totalExperienceYears = 1;
   }

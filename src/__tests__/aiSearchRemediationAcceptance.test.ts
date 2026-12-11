@@ -379,5 +379,22 @@ describe('Workezzy AI Search Intelligence — Master Remediation & Regression Su
       expect(parsed.education.some((e) => e.degree === 'B.Tech')).toBe(true);
       expect(parsed.education.some((e) => /^Bach$/i.test(e.degree))).toBe(false);
     });
+
+    it('sets totalExperienceYears directly from merged company durations rather than inflated summary claims', () => {
+      const resumeWithCompanies = `
+        KARTHIK R
+        karthik.r@example.com | +91 9876543212 | Chennai
+        PROFESSIONAL SUMMARY
+        Software Engineer with 6+ years of experience in backend systems.
+        PROFESSIONAL EXPERIENCE
+        Software Engineer — Acme Systems Pvt Ltd | Jan 2023 - Dec 2024
+        • Built REST APIs using Node.js and PostgreSQL.
+        Junior Developer — Beta Soft Solutions | Jan 2022 - Dec 2022
+        • Developed React dashboards and unit tests.
+      `;
+      const parsed = extractWithRuleBasedEngine(resumeWithCompanies);
+      // Jan 2022 - Dec 2022 (12 mos) + Jan 2023 - Dec 2024 (24 mos) = 36 mos = 3 yrs (not 6 yrs from summary)
+      expect(parsed.totalExperienceYears).toBe(3);
+    });
   });
 });

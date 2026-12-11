@@ -169,6 +169,55 @@ export function parseProjectInterval(
 }
 
 /**
+ * Computes total non-overlapping experience in years (rounded to 1 decimal)
+ * from company/employment project durations using merged date intervals.
+ * Excludes academic/personal projects and falls back to unique company durationMonths
+ * when explicit start/end dates are absent.
+ */
+export function computeTotalCompanyExperienceYears(
+  projects: Array<{
+    clientOrCompany?: string;
+    startDate?: string | Date;
+    endDate?: string | Date;
+    isCurrent?: boolean;
+    durationMonths?: number;
+  }>,
+  referenceDate: Date = new Date()
+): number {
+  const isAcademicOrPersonal = (name?: string) =>
+    /^(?:Academic\s*\/\s*(?:Personal\s*Project|Hands-On\s*Lab)|Personal\s*\/\s*Independent\s*Project)$/i.test(
+      String(name || '').trim()
+    );
+
+  const workProjects = projects.filter((p) => !isAcademicOrPersonal(p.clientOrCompany));
+  const intervals: DateInterval[] = [];
+  for (const p of workProjects) {
+    const iv = parseProjectInterval(p, referenceDate);
+    if (iv) intervals.push(iv);
+  }
+
+  if (intervals.length > 0) {
+    const { totalMonths } = mergeDateIntervals(intervals);
+    if (totalMonths > 0) {
+      return Math.round((totalMonths / 12) * 10) / 10;
+    }
+  }
+
+  const seenCompanies = new Set<string>();
+  let fallbackMonths = 0;
+  for (const p of workProjects) {
+    const months = Number(p.durationMonths || 0);
+    if (months <= 0) continue;
+    const key = String(p.clientOrCompany || '').trim().toLowerCase() || `proj_${fallbackMonths}`;
+    if (seenCompanies.has(key)) continue;
+    seenCompanies.add(key);
+    fallbackMonths += months;
+  }
+
+  return fallbackMonths > 0 ? Math.round((fallbackMonths / 12) * 10) / 10 : 0;
+}
+
+/**
  * Computes non-overlapping months of experience for a canonical skill across dated projects.
  * Overlapping/concurrent projects and synonymous technology mentions are merged, never double-counted.
  */
