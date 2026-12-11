@@ -146,19 +146,36 @@ export function mergeDateIntervals(intervals: DateInterval[]): {
   return { merged, totalMonths };
 }
 
+function parseFlexibleDate(val: string | Date): Date | null {
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+  const s = String(val || '').trim();
+  if (!s) return null;
+  const mmYyyy = s.match(/^(\d{1,2})[\/\-](\d{4})$/);
+  if (mmYyyy) {
+    const d = new Date(`${mmYyyy[2]}-${mmYyyy[1].padStart(2, '0')}-01T00:00:00Z`);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
 export function parseProjectInterval(
   proj: { startDate?: string | Date; endDate?: string | Date; isCurrent?: boolean },
   referenceDate: Date = new Date()
 ): DateInterval | null {
   if (!proj.startDate) return null;
-  const start = new Date(proj.startDate);
-  if (isNaN(start.getTime())) return null;
+  const start = parseFlexibleDate(proj.startDate);
+  if (!start) return null;
+
+  const endStr = proj.endDate ? String(proj.endDate).trim() : '';
+  const isOngoingEnd = /^(?:present|current|till\s*date|ongoing|now)$/i.test(endStr);
 
   let end: Date;
-  if (proj.endDate && String(proj.endDate).toLowerCase() !== 'present') {
-    end = new Date(proj.endDate);
-    if (isNaN(end.getTime())) return null;
-  } else if (proj.isCurrent) {
+  if (endStr && !isOngoingEnd) {
+    const parsedEnd = parseFlexibleDate(endStr);
+    if (!parsedEnd) return null;
+    end = parsedEnd;
+  } else if (proj.isCurrent || isOngoingEnd) {
     end = new Date(referenceDate);
   } else {
     return null;

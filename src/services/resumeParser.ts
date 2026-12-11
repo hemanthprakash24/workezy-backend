@@ -5,7 +5,12 @@ import mammoth from 'mammoth';
 import { createWorker } from 'tesseract.js';
 import { AIFactory } from './ai/aiFactory.js';
 import { extractWithRuleBasedEngine, isFresherResumeText, ExtractedResumeData } from './ai/ruleBasedFallback.js';
-import { analyzeCareerTracks, computeTotalCompanyExperienceYears } from './careerTrackAnalyzer.js';
+import {
+  analyzeCareerTracks,
+  computeTotalCompanyExperienceYears,
+  parseProjectInterval,
+  mergeDateIntervals,
+} from './careerTrackAnalyzer.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
@@ -431,18 +436,37 @@ Return a JSON object conforming to:
         const company = isBadCompanyName(p.clientOrCompany)
           ? detMatch?.clientOrCompany || (isFresher ? 'Academic / Personal Project' : 'Engineering Project')
           : p.clientOrCompany;
+        const rawEnd = p.endDate ? String(p.endDate).trim() : '';
+        const isOngoingEnd = /^(?:present|current|till\s*date|ongoing|now)$/i.test(rawEnd);
+        const startDate = p.startDate || detMatch?.startDate;
+        const endDate = isOngoingEnd ? undefined : (p.endDate || detMatch?.endDate);
+        const resolvedIsCurrent = isFresher
+          ? Boolean(detMatch?.isCurrent && /intern/i.test(p.role || ''))
+          : Boolean(p.isCurrent || isOngoingEnd);
+
+        const iv = parseProjectInterval({ startDate, endDate, isCurrent: resolvedIsCurrent });
+        const computedMonths = iv ? mergeDateIntervals([iv]).totalMonths : 0;
+
+        let durationMonths = 0;
+        if (isFresher && (!detMatch || detMatch.durationMonths === 0) && Number(p.durationMonths || 0) >= 12) {
+          durationMonths = 0;
+        } else if (resolvedIsCurrent && computedMonths > 0) {
+          durationMonths = computedMonths;
+        } else if (p.durationMonths && p.durationMonths > 0) {
+          durationMonths = p.durationMonths;
+        } else if (computedMonths > 0) {
+          durationMonths = computedMonths;
+        } else {
+          durationMonths = detMatch?.durationMonths || 0;
+        }
+
         return {
           ...p,
           clientOrCompany: company,
-          isCurrent: isFresher ? Boolean(detMatch?.isCurrent && /intern/i.test(p.role || '')) : p.isCurrent,
-          startDate: p.startDate || detMatch?.startDate,
-          endDate: p.endDate || detMatch?.endDate,
-          durationMonths:
-            isFresher && (!detMatch || detMatch.durationMonths === 0) && Number(p.durationMonths || 0) >= 12
-              ? 0
-              : p.durationMonths && p.durationMonths > 0
-              ? p.durationMonths
-              : detMatch?.durationMonths || 0,
+          isCurrent: resolvedIsCurrent,
+          startDate,
+          endDate,
+          durationMonths,
         };
       });
 
@@ -551,13 +575,17 @@ Return a JSON object conforming to:
 
     const createdProjects = [];
     for (const p of extractedData.projects) {
+      const parsedStart = p.startDate ? new Date(p.startDate) : undefined;
+      const parsedEnd = p.endDate && !/^(?:present|current|till\s*date|ongoing|now)$/i.test(String(p.endDate).trim())
+        ? new Date(p.endDate)
+        : undefined;
       const proj = await CandidateProject.create({
         candidateId: candidate._id,
         projectName: p.projectName,
         clientOrCompany: p.clientOrCompany,
         role: p.role,
-        startDate: p.startDate ? new Date(p.startDate) : undefined,
-        endDate: p.endDate ? new Date(p.endDate) : undefined,
+        startDate: parsedStart && !isNaN(parsedStart.getTime()) ? parsedStart : undefined,
+        endDate: parsedEnd && !isNaN(parsedEnd.getTime()) ? parsedEnd : undefined,
         isCurrent: p.isCurrent,
         durationMonths: p.durationMonths ?? 0,
         description: p.description,

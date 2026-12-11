@@ -396,5 +396,17 @@ describe('Workezzy AI Search Intelligence — Master Remediation & Regression Su
       // Jan 2022 - Dec 2022 (12 mos) + Jan 2023 - Dec 2024 (24 mos) = 36 mos = 3 yrs (not 6 yrs from summary)
       expect(parsed.totalExperienceYears).toBe(3);
     });
+
+    it('calculates ongoing current-company experience from start date (e.g. March 2022 - Present) up to current date', () => {
+      const iv = parseProjectInterval(
+        { startDate: '2022-03-01', endDate: 'Present', isCurrent: false },
+        new Date('2026-12-11T00:00:00Z')
+      );
+      expect(iv).not.toBeNull();
+      const merged = mergeDateIntervals([iv!]);
+      // Mar 2022 through Dec 2026 = 58 months -> 4.8 yrs
+      expect(merged.totalMonths).toBe(58);
+      expect(Math.round((merged.totalMonths / 12) * 10) / 10).toBe(4.8);
+    });
   });
 });
