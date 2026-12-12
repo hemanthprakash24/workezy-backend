@@ -277,7 +277,7 @@ const JobRequirementSchema = new Schema<IJobRequirement>(
       uploadedById: { type: Schema.Types.ObjectId, ref: 'User' },
     },
     analysisMetadata: {
-      version: { type: String, default: '2.0' },
+      version: { type: String, default: '2.1.0' },
       status: { type: String, enum: ['pending', 'completed', 'failed'], default: 'completed' },
       analyzedAt: Date,
       providerUsed: String,

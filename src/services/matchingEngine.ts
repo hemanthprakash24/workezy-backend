@@ -67,16 +67,20 @@ export class MatchingEngine {
       let matchedAlternativeName: string | undefined = undefined;
       let isTechnicalEvidenceMatch = false;
 
-      // 1. Primary Skill / Synonyms Match
+      // 1. Primary Skill / Automatic Backend Synonyms Match (zero LLM calls at scoring time)
+      const autoExpandedSynonyms = Array.from(
+        new Set([
+          ...(Array.isArray(reqSkill.synonyms) ? reqSkill.synonyms : []),
+          ...SkillKnowledgeService.getSynonyms(reqSkill.skillName),
+        ])
+      );
       matchedCandSkill = candSkills.find((cs) => {
         if (SkillKnowledgeService.areSkillsEquivalent(cs.skillName, reqSkill.skillName)) {
           return true;
         }
-        if (reqSkill.synonyms && Array.isArray(reqSkill.synonyms)) {
-          for (const syn of reqSkill.synonyms) {
-            if (SkillKnowledgeService.areSkillsEquivalent(cs.skillName, syn)) {
-              return true;
-            }
+        for (const syn of autoExpandedSynonyms) {
+          if (SkillKnowledgeService.areSkillsEquivalent(cs.skillName, syn)) {
+            return true;
           }
         }
         return false;

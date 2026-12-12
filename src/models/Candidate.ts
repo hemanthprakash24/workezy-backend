@@ -66,6 +66,7 @@ export interface ICandidate extends Document {
   fileSizeBytes?: number;
   resumeTextRaw?: string;
   extractedProfileAt?: Date;
+  parserVersion?: string;
   isProfileConfirmed: boolean;
   confirmedAt?: Date;
   extractedProfileSnapshot?: Record<string, any>;
@@ -200,6 +201,10 @@ const CandidateSchema = new Schema<ICandidate>(
     },
     extractedProfileAt: {
       type: Date,
+    },
+    parserVersion: {
+      type: String,
+      default: '2.1.0',
     },
     isProfileConfirmed: {
       type: Boolean,

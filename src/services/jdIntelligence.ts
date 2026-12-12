@@ -4,6 +4,8 @@ import { SkillKnowledgeService } from './skillKnowledgeService.js';
 import { UNIVERSAL_CANONICAL_CATALOG, ICanonicalSkillDefinition } from './canonicalSkillCatalog.js';
 import { wrapUntrustedDocument, sanitizeAiJdPayload } from '../utils/aiSecurity.js';
 
+export const JD_INTELLIGENCE_VERSION = '2.1.0';
+
 // ============================================================================
 // STAGE 1: UNIVERSAL MULTI-DOMAIN RECRUITMENT TAXONOMY (11 DOMAINS)
 // ============================================================================
@@ -470,6 +472,8 @@ export interface ExtractedJDRequirement {
     severity: 'warning' | 'critical';
     message: string;
   }>;
+  intelligenceVersion?: string;
+  ambiguousRequirements?: string[];
   providerUsed?: string;
   employmentType: 'full_time' | 'contract' | 'any';
   extractedSkills: ExtractedSkillItem[];
@@ -1065,26 +1069,93 @@ export class JDIntelligenceService {
       return known;
     }
 
-    // Synthesize role-relevant alternates + domain sample titles matching key tokens
-    const baseClean = title.replace(/^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff)\s+/i, '').trim();
+    // Universal abbreviation / spelling / seniority variants ONLY — never inject unrelated domain sampleTitles
+    const normalizedAbbrev = title
+      .replace(/\bSr\.?\b/gi, 'Senior')
+      .replace(/\bJr\.?\b/gi, 'Junior')
+      .replace(/\bMgr\.?\b/gi, 'Manager')
+      .replace(/\bEng\.?\b/gi, 'Engineer')
+      .replace(/\bDev\.?\b/gi, 'Developer')
+      .replace(/\s*&\s*/g, ' and ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const baseClean = normalizedAbbrev
+      .replace(/^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff|associate)\s+/i, '')
+      .trim();
     const candidates: string[] = [];
-    if (baseClean && baseClean.toLowerCase() !== lower) {
+
+    if (normalizedAbbrev && normalizedAbbrev.toLowerCase() !== lower) {
+      candidates.push(normalizedAbbrev);
+    }
+    if (baseClean && baseClean.toLowerCase() !== lower && baseClean.toLowerCase() !== normalizedAbbrev.toLowerCase()) {
       candidates.push(baseClean);
     }
-    if (baseClean && !/^senior\s+/i.test(title)) {
-      candidates.push(`Senior ${baseClean}`);
-    }
-    if (baseClean && !/^lead\s+/i.test(title)) {
-      candidates.push(`Lead ${baseClean}`);
-    }
-
-    const domainMeta = UNIVERSAL_DOMAIN_TAXONOMY[domain];
-    for (const sample of domainMeta.sampleTitles) {
-      if (sample.toLowerCase() !== lower && !candidates.some((c) => c.toLowerCase() === sample.toLowerCase())) {
-        candidates.push(sample);
+    if (baseClean && baseClean.split(/\s+/).length >= 2) {
+      if (!/^senior\s+/i.test(normalizedAbbrev)) {
+        candidates.push(`Senior ${baseClean}`);
+      }
+      if (!/^lead\s+/i.test(normalizedAbbrev)) {
+        candidates.push(`Lead ${baseClean}`);
       }
     }
-    return candidates.slice(0, 6);
+
+    return Array.from(new Set(candidates)).slice(0, 6);
+  }
+
+  /**
+   * Classifies the relationship between a candidate designation and a requirement designation
+   * without relying on broad domain buckets.
+   */
+  public static classifyDesignationRelationship(
+    candTitle: string,
+    reqTitle: string,
+    customAlternates: string[] = []
+  ):
+    | 'exact_equivalent'
+    | 'abbreviation_variant'
+    | 'seniority_variant'
+    | 'specialization_variant'
+    | 'related_role'
+    | 'transferable_role'
+    | 'unrelated' {
+    const c = (candTitle || '').trim().toLowerCase();
+    const r = (reqTitle || '').trim().toLowerCase();
+    if (!c || !r) return 'unrelated';
+    if (c === r) return 'exact_equivalent';
+
+    const stripSeniority = (s: string) =>
+      s.replace(/^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff|associate|chief|head\s+of)\s+/i, '').trim();
+    const expandAbbrev = (s: string) =>
+      s
+        .replace(/(?:^|\s)sr\.?(?=\s|$)/gi, ' senior')
+        .replace(/(?:^|\s)jr\.?(?=\s|$)/gi, ' junior')
+        .replace(/(?:^|\s)mgr\.?(?=\s|$)/gi, ' manager')
+        .replace(/(?:^|\s)eng\.?(?=\s|$)/gi, ' engineer')
+        .replace(/(?:^|\s)dev\.?(?=\s|$)/gi, ' developer')
+        .replace(/\s*&\s*/g, ' and ')
+        .replace(/[-/]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (expandAbbrev(c) === expandAbbrev(r)) return 'abbreviation_variant';
+    if (stripSeniority(expandAbbrev(c)) === stripSeniority(expandAbbrev(r))) return 'seniority_variant';
+
+    const cTokens = new Set(stripSeniority(expandAbbrev(c)).split(/\s+/).filter((t) => t.length >= 2));
+    const rTokens = new Set(stripSeniority(expandAbbrev(r)).split(/\s+/).filter((t) => t.length >= 2));
+    const overlap = [...rTokens].filter((t) => cTokens.has(t));
+    if (overlap.length > 0 && overlap.length === rTokens.size && cTokens.size > rTokens.size) {
+      return 'specialization_variant';
+    }
+
+    if (SkillKnowledgeService.areDesignationsEquivalent(candTitle, reqTitle, customAlternates)) {
+      return 'exact_equivalent';
+    }
+
+    if (overlap.length > 0 && overlap.length === rTokens.size) return 'specialization_variant';
+    if (overlap.length > 0 && overlap.length >= Math.ceil(rTokens.size / 2)) return 'related_role';
+    if (overlap.length > 0) return 'transferable_role';
+    return 'unrelated';
   }
 
   /**
@@ -1705,6 +1776,7 @@ export class JDIntelligenceService {
       domain,
       domainDisplayName: domainMeta.displayName,
       alternateDesignations: titleExtraction.alternateDesignations,
+      intelligenceVersion: JD_INTELLIGENCE_VERSION,
       minExperienceYears: expExtraction.minYears,
       maxExperienceYears: expExtraction.maxYears,
       relevantExperienceYears: expExtraction.relevantYears,
@@ -3104,6 +3176,76 @@ export class JDIntelligenceService {
   // --------------------------------------------------------------------------
   // LAYER 3 HELPER: Universal Grammatical Inline Enumeration Extractor
   // --------------------------------------------------------------------------
+  /**
+   * Context-aware classifier distinguishing genuine skills/tools/methodologies/certifications
+   * from non-skill JD clauses (work environment, industry context, desirability clauses,
+   * operational meeting/report artifacts, and incomplete prepositional fragments).
+   */
+  public static classifyExtractedPhrase(
+    phrase: string
+  ):
+    | 'skill_or_tool'
+    | 'work_environment'
+    | 'industry_context'
+    | 'desirability_or_comparison'
+    | 'operational_artifact'
+    | 'incomplete_fragment' {
+    const raw = (phrase || '').trim();
+    const lower = raw.toLowerCase();
+    if (lower.length < 2 || lower.length > 42) return 'incomplete_fragment';
+
+    // Known canonical skills always pass immediately
+    if (SkillKnowledgeService.resolveCanonicalSkill(raw)) {
+      return 'skill_or_tool';
+    }
+
+    // Incomplete prepositional / verb / copula fragments (e.g. "in a startup", "with retail", "projects is desirable")
+    if (/^(?:the|a|an|in|with|of|on|for|to|at|by|from|as|into|through|across|around|and|or)\b/i.test(lower)) {
+      return 'incomplete_fragment';
+    }
+    if (/\b(?:is|are|was|were|be|been|being|has|have|had|will|would|should|must|can|could|may|might)\b/i.test(lower)) {
+      return 'incomplete_fragment';
+    }
+
+    // Desirability or comparison clauses (e.g. "similar role", "similar platforms", "preferred", "is desirable")
+    if (
+      /\b(?:similar\s+(?:role|roles|platform|platforms|tools?|systems?|domain|industry|environment|background)|desirable|preferred|advantageous|bonus|plus|nice\s+to\s+have|proven\s+track\s+record|equivalent\s+experience)\b/i.test(
+        lower
+      )
+    ) {
+      return 'desirability_or_comparison';
+    }
+
+    // Work environment / company stage preferences (e.g. "high-growth environment", "startup")
+    if (
+      /\b(?:startup|start-up|high-growth|high\s+growth|fast-paced|fast\s+paced|work\s+environment|dynamic\s+environment|growth\s+environment|remote\s+environment|hybrid\s+environment|corporate\s+environment)\b/i.test(
+        lower
+      )
+    ) {
+      return 'work_environment';
+    }
+
+    // Industry / client context phrases (e.g. "external clients", "retail", "b2b clients")
+    if (
+      /^(?:external\s+clients?|internal\s+clients?|retail|e-commerce\s+clients?|enterprise\s+clients?|global\s+clients?)$/i.test(
+        lower
+      )
+    ) {
+      return 'industry_context';
+    }
+
+    // Generic operational/meeting artifacts (e.g. "meeting notes", "closure reports", "dependencies", "escalations")
+    if (
+      /^(?:meeting\s+notes?|minutes\s+of\s+meeting|closure\s+reports?|status\s+reports?|weekly\s+reports?|dependencies|escalations|action\s+items?|follow[\s-]ups?|status\s+updates?|daily\s+standups?)$/i.test(
+        lower
+      )
+    ) {
+      return 'operational_artifact';
+    }
+
+    return 'skill_or_tool';
+  }
+
   private static isValidUnseenSkillPhrase(phrase: string): boolean {
     const lower = phrase.toLowerCase().trim();
     if (lower.length < 2 || lower.length > 38) return false;
@@ -3136,7 +3278,9 @@ export class JDIntelligenceService {
 
     // Must start and end with alphanumeric / tech chars
     if (!/^[a-z0-9]/.test(lower) || !/[a-z0-9\+#]$/.test(lower)) return false;
-    return true;
+
+    // Universal context-aware classification check
+    return this.classifyExtractedPhrase(phrase) === 'skill_or_tool';
   }
 
   private static extractInlineSkillPhrases(
@@ -3167,7 +3311,11 @@ export class JDIntelligenceService {
           : [part];
 
         for (let token of subParts) {
-          token = token.replace(/^(?:the|a|an|in|with|of|on|for|to)\s+/i, '').trim();
+          let prevToken = '';
+          while (token !== prevToken) {
+            prevToken = token;
+            token = token.replace(/^(?:the|a|an|in|with|of|on|for|to|at|by|from|working\s+in|working\s+with)\s+/i, '').trim();
+          }
           token = token.replace(stripPrefixes, '').replace(stripPrefixes, '').trim();
           token = token.replace(/^(?:methods?|tools?|models?|techniques?|solutions?|architectures?|frameworks?|concepts?)\b/i, '').trim();
           token = token.replace(/\s+(?:methods?|tools?|concepts?|solutions?|projects?|activities|frameworks?)$/i, '').trim();
@@ -3478,6 +3626,7 @@ export class JDIntelligenceService {
     if (Array.isArray(aiResult.extractedSkills)) {
       for (const sk of aiResult.extractedSkills) {
         if (!sk.skillName) continue;
+        if (this.classifyExtractedPhrase(sk.skillName) !== 'skill_or_tool') continue;
         const resolvedCanon = SkillKnowledgeService.resolveCanonicalSkill(sk.skillName);
         const canonicalName = resolvedCanon ? resolvedCanon.canonicalName : sk.skillName;
 
@@ -3573,6 +3722,7 @@ export class JDIntelligenceService {
         aiResult.alternateDesignations && aiResult.alternateDesignations.length > 0
           ? aiResult.alternateDesignations
           : titleExtraction.alternateDesignations,
+      intelligenceVersion: JD_INTELLIGENCE_VERSION,
       minExperienceYears: minExp,
       maxExperienceYears: maxExp,
       relevantExperienceYears: exp.relevantYears,

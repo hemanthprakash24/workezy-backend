@@ -615,6 +615,7 @@ Return a JSON object conforming to:
     candidate.certifications = extractedData.certifications;
     candidate.resumeTextRaw = rawText;
     candidate.extractedProfileAt = new Date();
+    candidate.parserVersion = '2.1.0';
     if (storagePath) {
       candidate.internalStoragePath = storagePath;
       candidate.originalResumeUrl = `/api/candidates/documents/${candidate._id}/resume`;
