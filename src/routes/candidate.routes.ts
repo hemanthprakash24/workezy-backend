@@ -389,6 +389,9 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
       portfolioUrl,
       currentTitle,
       totalExperienceYears,
+      experienceYears,
+      experienceMonths,
+      totalExperienceMonths,
       currentCity,
       summary,
       education,
@@ -407,7 +410,16 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
     if (githubUrl !== undefined) candidate.githubUrl = githubUrl;
     if (portfolioUrl !== undefined) candidate.portfolioUrl = portfolioUrl;
     if (currentTitle) candidate.currentTitle = currentTitle;
-    if (totalExperienceYears !== undefined && totalExperienceYears !== null && totalExperienceYears !== '') {
+    if (experienceYears !== undefined || experienceMonths !== undefined || totalExperienceMonths !== undefined) {
+      const yrs = Math.max(0, Number(experienceYears || 0));
+      const mos = Math.min(11, Math.max(0, Math.round(Number(experienceMonths || 0))));
+      const totalMos = totalExperienceMonths !== undefined
+        ? Math.max(0, Math.round(Number(totalExperienceMonths)))
+        : Math.round(yrs * 12) + mos;
+      if (Number.isFinite(totalMos)) {
+        candidate.totalExperienceYears = Math.round((totalMos / 12) * 100) / 100;
+      }
+    } else if (totalExperienceYears !== undefined && totalExperienceYears !== null && totalExperienceYears !== '') {
       const parsedExp = Number(totalExperienceYears);
       if (Number.isFinite(parsedExp) && parsedExp >= 0) {
         candidate.totalExperienceYears = parsedExp;

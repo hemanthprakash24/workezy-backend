@@ -640,7 +640,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
 
     for (let i = 0; i < eduLines.length; i++) {
       const el = eduLines[i];
-      const degMatch = el.match(/(Diploma|B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E\.?|M\.?\s*E\.?|BCA|MCA|MBA|B\.?\s*Sc|M\.?\s*Sc|Bachelor\s+of\s+Technology|Bachelor\s+of\s+Engineering|Master\s+of\s+Technology|Master\s+of\s+Science|Bachelor\s+of\s+Science|Bachelor|Master)[^\n]*?(?:(?:in|of)\s+(?:Engineering\s*\([^)]+\)\s*(?:in\s+)?)?([A-Za-z\s&]+?)(?:\s*\(|\s*—|\s*-|\s*\||\s+CGPA|\s+with|\s+at|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\d{4}|$))?/i);
+      const degMatch = el.match(/\b(Diploma|B\.?\s*Tech|M\.?\s*Tech|B\.?\s*E\.?|M\.?\s*E\.?|BCA|MCA|MBA|B\.?\s*Sc|M\.?\s*Sc|Bachelor\s+of\s+Computer\s+Applications|Master\s+of\s+Computer\s+Applications|Master\s+of\s+Business\s+Administration|Bachelor\s+of\s+Technology|Bachelor\s+of\s+Engineering|Master\s+of\s+Technology|Master\s+of\s+Science|Bachelor\s+of\s+Science|Bachelor|Master)\b[^\n]*?(?:(?:in|of)\s+(?:Engineering\s*\([^)]+\)\s*(?:in\s+)?)?([A-Za-z\s&]+?)(?:\s*\(|\s*—|\s*-|\s*\||\s+CGPA|\s+with|\s+at|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\d{4}|$))?/i);
       if (!degMatch) continue;
 
       let degree = degMatch[1].trim();
@@ -650,16 +650,21 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       else if (/^bach$/i.test(degree)) degree = 'Bachelor';
       const field = degMatch[2] ? degMatch[2].replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/gi, '').trim() : '';
 
-      const yearsFound = el.match(/\b(19\d{2}|20\d{2})\b/g);
+      const nextLine = eduLines[i + 1] || '';
+      const prevLine = eduLines[i - 1] || '';
+      const prevPrevLine = eduLines[i - 2] || '';
+      const yearsFound = el.match(/\b(19\d{2}|20\d{2})\b/g) || nextLine.match(/\b(19\d{2}|20\d{2})\b/g);
       const year = yearsFound ? parseInt(yearsFound[yearsFound.length - 1], 10) : undefined;
 
       const lineInstMatch = el.match(/(?:—|\bat\b)\s*([A-Za-z0-9\s,&.]+?)(?:\s*\||\s*\d{4}|$)/i);
-      const nextLine = eduLines[i + 1] || '';
-      const nextLineInstMatch = nextLine.match(/([A-Za-z0-9\s,&.]+?(?:Institute|University|College|Infotrain|Polytechnic|Academy|School)[A-Za-z0-9\s,&.]*)/i);
+      const instPattern = /([A-Za-z0-9\s,&.()]+?(?:Institute|University|College|Infotrain|Polytechnic|Academy|School)[A-Za-z0-9\s,&.()]*)/i;
+      const nextLineInstMatch = nextLine.match(instPattern);
+      const prevLineInstMatch = prevLine.match(instPattern) || prevPrevLine.match(instPattern);
       const instMatch =
         (lineInstMatch && !/^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/i.test(lineInstMatch[1].trim()) ? lineInstMatch : null) ||
-        el.match(/([A-Za-z0-9\s,&.]+?(?:Institute|University|College|Infotrain|Polytechnic|Academy|School)[A-Za-z0-9\s,&.]*)/i) ||
-        nextLineInstMatch;
+        el.match(instPattern) ||
+        nextLineInstMatch ||
+        prevLineInstMatch;
       const institution = instMatch ? instMatch[1].split('|')[0].replace(/[\n]/g, ' ').replace(/,\s*$/, '').trim() : '';
 
       const key = `${degree}-${institution}`;
@@ -684,6 +689,13 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     for (const c of certMatches) {
       const cleanCert = c.replace(/^[•\-\*]\s*/, '').trim();
       if (!certifications.includes(cleanCert)) certifications.push(cleanCert);
+    }
+  }
+  const certLineMatch = textForSkills.match(/(?:^|\n)\s*Certifications?\s*:\s*([^\n]+)/i);
+  if (certLineMatch) {
+    for (const rawCert of certLineMatch[1].split(/[,;|]/)) {
+      const cleanCert = rawCert.replace(/^[•\-\*]\s*/, '').trim();
+      if (cleanCert.length > 2 && !certifications.includes(cleanCert)) certifications.push(cleanCert);
     }
   }
 

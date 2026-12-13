@@ -555,21 +555,53 @@ export function groundResume(
   if (diagnostics.experience) issues.add('Reported and calculated experience differ');
   const isoMonth = (value: number) =>
     new Date(Date.UTC(Math.floor(value / 12), value % 12, 1)).toISOString().slice(0, 10);
-  const projects = entries
-    .filter((e) => !e.employment)
-    .map((e) => ({
-      projectName: e.name,
-      clientOrCompany: e.company || undefined,
-      role: e.role,
+  const findCoveringJob = (e: (typeof entries)[number]) => {
+    if (e.company) {
+      const matched = jobs.find((j) => norm(j.company) === norm(e.company!));
+      if (matched) return matched;
+    }
+    if (e.interval) {
+      const overlapping = jobs.find(
+        (j) => j.interval && e.interval![0] >= j.interval[0] && e.interval![0] <= j.interval[1]
+      );
+      if (overlapping) return overlapping;
+    }
+    return jobs.length === 1 ? jobs[0] : undefined;
+  };
+  const reconstructBullets = (rawLines: string[]): string[] => {
+    const bullets: string[] = [];
+    const bulletPrefix = /^[•●\-*▪▫‣◦]\s*/;
+    for (const rawLine of rawLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      const startsWithBullet = bulletPrefix.test(trimmed);
+      const clean = trimmed.replace(bulletPrefix, '').trim();
+      if (!clean) continue;
+      if (!startsWithBullet && bullets.length > 0 && (!/[.!?]$/.test(bullets[bullets.length - 1]) || /^[a-z]/.test(clean))) {
+        bullets[bullets.length - 1] = `${bullets[bullets.length - 1]} ${clean}`;
+      } else {
+        bullets.push(clean);
+      }
+    }
+    return bullets;
+  };
+  const entryToProject = (e: (typeof entries)[number]) => {
+    const coveringJob = !e.employment ? findCoveringJob(e) : undefined;
+    return {
+      projectName: e.employment ? (e.role ? `${e.role} — ${e.company || e.name}` : e.company || e.name) : e.name,
+      clientOrCompany: e.company || coveringJob?.company || undefined,
+      role: e.role || coveringJob?.role || '',
       startDate: e.interval ? isoMonth(e.interval[0]) : undefined,
       endDate: e.end && e.interval ? isoMonth(e.interval[1]) : undefined,
       isCurrent: e.current === true,
       durationMonths: e.months ?? 0,
       description: '',
-      responsibilities: e.source
-        .slice(1)
-        .filter((s) => !s.text.includes(':') && s.text.search(dateToken) !== 0)
-        .map((s) => s.text),
+      responsibilities: reconstructBullets(
+        e.source
+          .slice(1)
+          .filter((s) => !s.text.includes(':') && s.text.search(dateToken) !== 0)
+          .map((s) => s.text)
+      ),
       technologiesUsed: e.source
         .filter((s) => /^(?:tools|technologies|stack|environment):/i.test(s.text))
         .flatMap((s) =>
@@ -579,7 +611,12 @@ export function groundResume(
             .map((t) => t.trim())
             .filter(Boolean),
         ),
-    }));
+    };
+  };
+  const projects = [
+    ...jobs.map(entryToProject).filter((p) => p.responsibilities.length > 0 || p.technologiesUsed.length > 0),
+    ...entries.filter((e) => !e.employment).map(entryToProject),
+  ];
   // An unrecognised heading is common in OCR. Only use literal catalogue terms
   // outside recognised sections, never infer employment or proficiency from them.
   const explicit=(s:Source)=>['work','skills','summary','project','certifications'].includes(s.section);
@@ -592,7 +629,13 @@ export function groundResume(
     literalIds.add(key(name));
   }
   for (const s of [...(ai?.skills || []), ...fallback.skills])
-    if (s.skillName && !/\d+\s+(years?|months?)\b/i.test(s.skillName)) names.add(s.skillName);
+    if (
+      s.skillName &&
+      !/\d+\s+(years?|months?)\b/i.test(s.skillName) &&
+      !/^(?:backend\s+services?|frontend\s+services?|web\s+applications?|mobile\s+applications?|core\s+modules?)$/i.test(s.skillName.trim())
+    ) {
+      names.add(s.skillName);
+    }
   const skills = new Map<string, ExtractedSkill & { sourceLine: number; evidenceType: string }>();
   const owners = new Map(entries.flatMap((e) => e.source.map((s) => [s, e] as const)));
   for (const name of [...names].filter(Boolean).slice(0, 350)) {
@@ -660,13 +703,15 @@ export function groundResume(
         sourceLine: src.line,
         evidenceType: indirect ? 'indirect' : owner?.type || src.section,
         responsibilityEvidence: [src.text],
-        projectNames: owner && !owner.employment ? [owner.name] : [],
+        projectNames: owner
+          ? [owner.employment ? (owner.role ? `${owner.role} — ${owner.company || owner.name}` : owner.company || owner.name) : owner.name]
+          : [],
       });
     }
   }
   const lines = (k: string) =>
     sources.filter((s) => s.section === k && !/@|https?:|phone:|linkedin/i.test(s.text)).map((s) => s.text);
-  const currentTitle = entries.find((e) => e.employment && e.current)?.role || '';
+  const currentTitle = entries.find((e) => e.employment && e.current)?.role || jobs[0]?.role || fallback.currentTitle || '';
   const education = (ai?.education.length ? ai : fallback).education
     .filter((e) => find(e.degree) || find(e.institution))
     .map((e) => ({
