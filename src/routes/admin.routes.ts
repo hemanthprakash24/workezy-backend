@@ -20,6 +20,7 @@ import { UpstashRedisService } from '../services/upstashRedisService.js';
 const router = Router();
 
 // Restrict all routes in this file to super_admin
+import { readQuality } from '../services/resumeQuality.js';
 router.use(requireAuth);
 router.use(requireRole(ROLES.SUPER_ADMIN));
 
@@ -27,6 +28,7 @@ router.use(requireRole(ROLES.SUPER_ADMIN));
 router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => {
   try {
     const [
+      resumeMetrics,
       totalCandidates,
       totalAgencies,
       activeRequirements,
@@ -35,6 +37,10 @@ router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => 
       totalApplications,
       settings,
     ] = await Promise.all([
+      readQuality().catch(() => {
+        console.error('[ResumeQuality] Snapshot unavailable.');
+        return null;
+      }),
       Candidate.countDocuments(),
       Agency.countDocuments(),
       JobRequirement.countDocuments({ status: 'active' }),
@@ -82,6 +88,7 @@ router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => 
     res.json({
       success: true,
       metrics: {
+        resumeMetrics,
         totalCandidates,
         totalAgencies,
         activeRequirements,

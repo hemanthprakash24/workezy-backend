@@ -13,6 +13,8 @@ import { CandidateMatch } from '../models/CandidateMatch.js';
 import { JobApplication } from '../models/JobApplication.js';
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { beginAttempt, settleAttempt, recordCorrection, type Attempt } from '../services/resumeQuality.js';
+import { uploadScope, auditExtraction } from '../services/resumeTelemetry.js';
 import { ResumeParserService } from '../services/resumeParser.js';
 import { JobAssistService } from '../services/jobAssistService.js';
 import { BillingService } from '../services/billingService.js';
@@ -22,16 +24,116 @@ import { Payment } from '../models/Payment.js';
 import { validateFileContent } from '../utils/fileValidation.js';
 
 const router = Router();
+import { period,professionalMonths } from '../services/resumeEvidence.js';
+import { reviewHistory } from '../services/resumeReview.js';
+import { analyzeCareerTracks } from '../services/careerTrackAnalyzer.js';
+import type { ICandidate } from '../models/Candidate.js';
+
+async function refreshDerived(candidate:ICandidate,session:mongoose.ClientSession){
+  const profile=candidate.resumeIntelligence;
+  if(!profile)return;
+  const jobs=profile.entries.filter(e=>e.employment&&!['internship','training','personal','academic'].includes(e.type));
+  const skills=await CandidateSkill.find({candidateId:candidate._id}).session(session).lean();
+  const tracks=analyzeCareerTracks({currentTitle:candidate.currentTitle,summary:candidate.summary,
+    totalExperienceYears:candidate.totalExperienceYears,skills,
+    projects:jobs.map(e=>({projectName:e.name,role:e.role,responsibilities:e.source.slice(1).map(s=>s.text),
+      durationMonths:e.months??0,isCurrent:e.current===true}))});
+  candidate.relevantExperienceYears=Math.min(candidate.totalExperienceYears,tracks.relevantExperienceYears);
+  candidate.experienceByTrack=tracks.experienceByTrack;
+  candidate.technicalPercent=tracks.technicalPercent;
+  candidate.clientFacingPercent=tracks.clientFacingPercent;
+  candidate.consultantRoleType=tracks.consultantRoleType;
+  candidate.roleSpecialization=tracks.roleSpecialization;
+  candidate.isProfileConfirmed=false;
+  candidate.confirmedAt=undefined;
+  candidate.confirmedProfileSnapshot=undefined;
+  profile.asOf=new Date(Math.max(Date.now(),Date.parse(profile.asOf)+1)).toISOString();
+  candidate.markModified('resumeIntelligence');
+  await invalidateMatches(candidate._id as mongoose.Types.ObjectId,session);
+}
+
+router.put('/review-history',requireAuth,requireRole(ROLES.CANDIDATE),async(req:AuthenticatedRequest,res,next)=>{
+  try{
+    const {asOf,line,start,end,company,role,months}=req.body||{};
+    const inputDate=typeof start==='string'&&/^\d{4}-(?:0[1-9]|1[012])$/.test(start)&&typeof end==='string'&&/^(?:present|\d{4}-(?:0[1-9]|1[012]))$/.test(end);
+    const dates=inputDate?period(start+' to '+end):null;
+    const pair=[company,role].every(v=>typeof v==='string'&&v.trim()&&v.length<=120);
+    const total=Number.isSafeInteger(months)&&months>=0&&months<=1200;
+    if(typeof asOf!=='string'||(!total&&!pair&&!dates?.interval) || ((start||end)&&!dates?.interval) ||
+       (dates?.interval && dates.interval[0]<1900*12))return res.status(400).json({message:'Check your dates, title or experience.'});
+    const saved=await mongoose.connection.transaction(async session=>{
+      const c=await Candidate.findOne({userId:req.user?.userId},'+resumeIntelligence',{session});
+      const p=c?.resumeIntelligence;
+      if(!c||!p||p.asOf!==asOf)return false;
+      p.review??=reviewHistory(p.entries,p.reportedYears,p.professionalMonths,false);
+      if(total){
+        p.candidateExperience={months,confirmedAt:new Date().toISOString()};
+        c.totalExperienceYears=months/12;
+        p.review=p.review.filter(q=>q.field!=='experience');
+      }else{
+        const entry=p.entries.find(e=>e.employment&&e.source[0]?.line===line);
+        if(!entry)return false;
+        if(pair){
+          entry.name=entry.company=company.trim();entry.role=role.trim();
+          entry.assignmentOrigin='candidate-confirmed';entry.assignmentConfirmedAt=new Date().toISOString();
+        }
+        if(dates?.interval){
+          Object.assign(entry,dates,{dateOrigin:'candidate-confirmed'});
+          // Candidate dates cannot upgrade the strength or recency of documentary evidence.
+          await CandidateSkill.updateMany({candidateId:c._id,sourceLine:{$in:entry.source.map(s=>s.line)}},
+            {$set:{category:'general'}},{session});
+          p.professionalMonths=professionalMonths(p.entries.filter(e=>e.employment&&!['internship','training','academic','personal'].includes(e.type)));
+          p.candidateExperience=undefined;c.totalExperienceYears=p.professionalMonths/12;
+        }
+        c.currentTitle=p.entries.find(e=>e.employment&&e.current)?.role||'';
+        p.review=[...p.review.filter(q=>!['employment','dates','experience'].includes(q.field)),
+          ...reviewHistory(p.entries,p.reportedYears,p.professionalMonths,false).filter(q=>!p.candidateExperience||q.field!=='experience')];
+      }
+      await refreshDerived(c,session);
+      await c.save({session});
+      await recordCorrection(session,c.parserVersion,total?'experience':'employment');
+      return true;
+    });
+    if(!saved)return res.status(409).json({message:'Reload the latest resume before making changes.'});
+    res.json({success:true});
+  }catch(error){next(error)}
+});
+
+async function invalidateMatches(candidateId: mongoose.Types.ObjectId, session: mongoose.ClientSession) {
+  await CandidateMatch.updateMany({ candidateId }, { $set: {
+    overallScore: 0, mandatoryPassed: false, scoreCategory: 'below_50', skillMatches: [],
+    matchingExplanation: 'Resume updated. Recalculation required.', experienceMatchScore: 0,
+    locationMatch: false, salaryMatch: false, noticePeriodMatch: false,
+  } }, { session });
+}
+
 
 // 1. Upload & Parse Resume with Durable Storage Pipeline
 router.post(
   '/upload-resume',
   requireAuth,
   requireRole(ROLES.CANDIDATE),
-  upload.single('resume'),
   async (req: AuthenticatedRequest, res, next) => {
     try {
+      const key = req.get('Idempotency-Key');
+      const attempt = await beginAttempt(String(req.user!.userId),key);
+      if (!attempt) return res.status(409).json({success:false,message:'This upload was already submitted. Refresh your profile before trying again.'});
+      res.locals.resumeAttempt = attempt;
+      await new Promise<void>((resolve,reject)=>{
+        upload.single('resume')(req,res,err=>err?reject(err):resolve());
+      });
+      uploadScope.run(attempt.counts, next);
+    } catch(error) {
+      const attempt = res.locals.resumeAttempt as Attempt | undefined;
+      if(attempt) await settleAttempt(attempt,'invalidFile').catch(()=>console.error('[ResumeQuality] File rejection pending recovery'));
+      next(error);
+    }
+  },
+  async (req: AuthenticatedRequest, res, next) => {
+    const attempt = res.locals.resumeAttempt as Attempt;
+    try {
       if (!req.file || !req.file.buffer) {
+        await settleAttempt(attempt,'invalidFile');
         return res.status(400).json({ success: false, message: 'No resume document provided.' });
       }
 
@@ -43,12 +145,14 @@ router.post(
       );
 
       if (!validation.isValid) {
+        await settleAttempt(attempt,'invalidFile');
         return res.status(400).json({
           success: false,
           message: validation.error || 'Invalid file format or corrupted document content.',
         });
       }
 
+      attempt.failure='databaseError';
       let candidate = await Candidate.findOne({ userId: req.user?.userId });
       if (!candidate) {
         candidate = await Candidate.create({
@@ -62,6 +166,7 @@ router.post(
       const oldStoragePath = candidate.internalStoragePath;
 
       // 2. Extract Raw Text (directly from memory buffer)
+      attempt.failure='unreadable';
       const rawText = await ResumeParserService.extractRawText(
         req.file.buffer,
         validation.detectedMime || req.file.mimetype,
@@ -69,16 +174,33 @@ router.post(
       );
 
       if (!rawText || rawText.trim().length < 20) {
+        await settleAttempt(attempt,'unreadable');
         return res.status(422).json({
           success: false,
           message:
-            'Unable to extract readable text from this resume. If this is a scanned or image-only PDF, please upload a text-selectable PDF or DOCX file (or ensure GEMINI_API_KEY is configured on the server).',
+            'Unable to extract readable text from this resume. If this is a scanned or image-only PDF, please upload a text-selectable PDF or DOCX file.',
         });
       }
 
       // 3. Parse Resume Intelligence
+      attempt.failure='parserError';
       const extractedProfile = await ResumeParserService.parseResumeIntelligence(rawText);
+      attempt.counts.parsed=1;
+      auditExtraction(extractedProfile,rawText,attempt.counts);
 
+      const emailMatches = extractedProfile.email && extractedProfile.email.toLowerCase() === (candidate.email || req.user?.email || '').toLowerCase();
+      const sameName = extractedProfile.fullName && extractedProfile.fullName.toLowerCase().trim() === (candidate.fullName || '').toLowerCase().trim();
+      if (!emailMatches && (extractedProfile.email || !sameName)) {
+        await settleAttempt(attempt,'identityMismatch');
+        return res.status(409).json({ success: false, message: 'Resume identity could not be matched to this account. Check your name and email.' });
+      }
+      if (!extractedProfile.skills.length && !extractedProfile.projects.length &&
+          !extractedProfile.education.length && !extractedProfile.intelligence?.entries.length) {
+        await settleAttempt(attempt,'insufficientEvidence');
+        return res.status(422).json({ success: false, message: 'Insufficient resume evidence. Please check the document text.' });
+      }
+
+      attempt.failure='storageError';
       // 4. Upload to Durable Storage (S3 or configured durable storage)
       const storageService = StorageServiceFactory.getStorageService();
       const storageResult = await storageService.uploadFile(
@@ -88,40 +210,48 @@ router.post(
         'resumes'
       );
 
+      attempt.failure='databaseError';
       // 5. Persist candidate profile with durable storage metadata in MongoDB
       try {
-        await ResumeParserService.persistCandidateProfile(
-          candidate._id.toString(),
-          extractedProfile,
-          rawText,
-          storageResult.storagePath,
-          req.file.originalname,
-          {
-            storageType: storageResult.storageType,
-            mimeType: validation.detectedMime || req.file.mimetype,
-            fileSizeBytes: storageResult.fileSize,
-          }
-        );
+        const file = req.file;
+        await mongoose.connection.transaction(async session => {
+          await ResumeParserService.persistCandidateProfile(
+            candidate._id.toString(),
+            extractedProfile,
+            rawText,
+            storageResult.storagePath,
+            file.originalname,
+            {
+              session, expectedPath: oldStoragePath,
+              storageType: storageResult.storageType,
+              mimeType: validation.detectedMime || file.mimetype,
+              fileSizeBytes: storageResult.fileSize,
+            }
+          );
 
-        // Also store original PDF/Word resume binary in MongoDB for durable backup & download
-        await CandidateResumeFile.findOneAndUpdate(
-          { candidateId: candidate._id },
-          {
-            $set: {
-              originalFileName: req.file.originalname,
-              mimeType: validation.detectedMime || req.file.mimetype,
-              fileSizeBytes: req.file.buffer.length,
-              data: req.file.buffer,
+          // Also store original PDF/Word resume binary in MongoDB for durable backup & download
+          await CandidateResumeFile.findOneAndUpdate(
+            { candidateId: candidate._id },
+            {
+              $set: {
+                originalFileName: file.originalname,
+                mimeType: validation.detectedMime || file.mimetype,
+                fileSizeBytes: file.buffer.length,
+                data: file.buffer,
+              },
             },
-          },
-          { upsert: true, new: true }
-        );
-      } catch (dbErr) {
+            { upsert: true, new: true, session }
+          );
+          await invalidateMatches(candidate._id, session);
+          await settleAttempt(attempt,'accepted',session);
+        }, {writeConcern:{w:'majority'}});
+      } catch (dbErr: any) {
+        if (dbErr?.hasErrorLabel?.('UnknownTransactionCommitResult')) throw dbErr;
         // Compensating transaction: Clean up newly uploaded object if database persistence fails
         try {
           await storageService.deleteFile(storageResult.storagePath);
         } catch (cleanupErr: any) {
-          console.warn(`[Storage] Failed to rollback orphaned upload ${storageResult.storagePath}:`, cleanupErr.message);
+          console.warn('[Storage] Orphaned resume cleanup failed.');
         }
         throw dbErr;
       }
@@ -131,13 +261,13 @@ router.post(
         try {
           await storageService.deleteFile(oldStoragePath);
         } catch (cleanupErr: any) {
-          console.warn(`[Storage] Old resume cleanup notice for ${oldStoragePath}:`, cleanupErr.message);
+          console.warn('[Storage] Previous resume cleanup failed.');
           // Non-fatal: do not fail request or corrupt candidate record
         }
       }
 
       const [updatedCandidate, projects, skills] = await Promise.all([
-        Candidate.findById(candidate._id),
+        Candidate.findById(candidate._id, '+resumeIntelligence'),
         CandidateProject.find({ candidateId: candidate._id }),
         CandidateSkill.find({ candidateId: candidate._id }),
       ]);
@@ -150,6 +280,14 @@ router.post(
         skills,
       });
     } catch (err) {
+      // Compare-and-set leaves an already committed outcome untouched.
+      if ((err as any)?.code==='OCR_BUSY') {
+        await settleAttempt(attempt,'ocrBusy');
+        return res.set('Retry-After','15').status(503).json({success:false,message:'Document recognition is busy. Please retry shortly.'});
+      }
+      if (!(err as any)?.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+        await settleAttempt(attempt,attempt.failure).catch(()=>console.error('[ResumeQuality] Failed attempt pending recovery'));
+      }
       next(err);
     }
   }
@@ -158,7 +296,7 @@ router.post(
 // 2. Get Structured Profile with 3 Skill Categories & Projects
 router.get('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
-    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    const candidate = await Candidate.findOne({ userId: req.user?.userId }, '+resumeIntelligence');
     if (!candidate) {
       return res.status(404).json({ success: false, message: 'Candidate profile not found.' });
     }
@@ -196,11 +334,51 @@ router.get('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
   }
 });
 
+// Only allow selection of existing source tokens for this revision and authenticated owner.
+router.put('/review-employment', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  const { asOf, line, employerIndex } = req.body || {};
+  if (typeof asOf !== 'string' || !Number.isSafeInteger(line) || ![0, 1].includes(employerIndex)) {
+    return res.status(400).json({ success: false, message: 'Choose one of the source options.' });
+  }
+  try {
+    const updated = await mongoose.connection.transaction(async session => {
+      const candidate = await Candidate.findOne({ userId: req.user?.userId }, '+resumeIntelligence', { session });
+      const profile = candidate?.resumeIntelligence;
+      if (!candidate || !profile || profile.asOf !== asOf) return false;
+      const entry = profile.entries.find(e => e.employment && !e.company && e.source[0]?.line === line);
+      const parts = entry?.name.split(/\s+[-–—]\s+/).map(s => s.trim());
+      if (!entry || !parts || parts.length !== 2 || parts.some(s => !s)) return false;
+      entry.company = entry.name = parts[employerIndex];
+      entry.role = parts[1 - employerIndex];
+      entry.assignmentOrigin = 'candidate-confirmed';
+      entry.assignmentConfirmedAt = new Date().toISOString();
+      profile.issues = profile.issues.filter(issue => issue !== 'Confirm employer and role on line ' + line);
+      candidate.markModified('resumeIntelligence');
+      if (entry.current && !candidate.currentTitle) candidate.currentTitle = entry.role;
+      if(profile.review)profile.review=profile.review.filter(q=>q.field!=='employment'||q.line!==line);
+      await refreshDerived(candidate,session);
+      candidate.isProfileConfirmed = false;
+      candidate.confirmedAt = undefined;
+      candidate.confirmedProfileSnapshot = undefined;
+      await candidate.save({ session });
+      await invalidateMatches(candidate._id, session);
+      await recordCorrection(session,candidate.parserVersion);
+      return true;
+    }, {writeConcern:{w:'majority'}});
+    if (!updated) return res.status(409).json({ success: false, message: 'Refresh the profile before reviewing this entry.' });
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // 3. Update & Confirm Profile
 router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
-    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    const candidate = await Candidate.findOne({ userId: req.user?.userId },'+resumeIntelligence');
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    const oldTotal=candidate.totalExperienceYears;
+    const oldTitle=candidate.currentTitle;
 
     const {
       fullName,
@@ -232,7 +410,7 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
     if (totalExperienceYears !== undefined && totalExperienceYears !== null && totalExperienceYears !== '') {
       const parsedExp = Number(totalExperienceYears);
       if (Number.isFinite(parsedExp) && parsedExp >= 0) {
-        candidate.totalExperienceYears = Math.round(parsedExp * 10) / 10;
+        candidate.totalExperienceYears = parsedExp;
       }
     }
     if (currentCity !== undefined) candidate.currentCity = currentCity;
@@ -280,7 +458,20 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
       );
     }
 
-    await candidate.save();
+    const p=candidate.resumeIntelligence;
+    if(p && (candidate.totalExperienceYears!==oldTotal || candidate.currentTitle!==oldTitle)){
+      if(req.body.asOf!==p.asOf)return res.status(409).json({message:'Refresh before editing your experience.'});
+      candidate.$where={'resumeIntelligence.asOf':p.asOf};
+      if(candidate.totalExperienceYears!==oldTotal){
+        p.candidateExperience={months:Math.round(candidate.totalExperienceYears*12),confirmedAt:new Date().toISOString()};
+        p.review=p.review?.filter(q=>q.field!=='experience')||[];
+      }
+      await mongoose.connection.transaction(async session=>{
+        await refreshDerived(candidate,session);
+        await candidate.save({session});
+        await recordCorrection(session,candidate.parserVersion,'experience');
+      });
+    }else await candidate.save();
     res.json({ success: true, message: 'Profile updated successfully.', candidate });
   } catch (err) {
     next(err);
@@ -304,6 +495,7 @@ router.delete('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req:
       const hasSession = Boolean(opts?.session);
 
       // 2a. Delete candidate intelligence entities
+      await CandidateResumeFile.deleteOne({candidateId},opts);
       await (hasSession
         ? CandidateSkill.deleteMany({ candidateId }, opts)
         : CandidateSkill.deleteMany({ candidateId }));
@@ -491,14 +683,25 @@ router.delete('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req:
 // 4. Candidate Confirms Profile
 router.post('/confirm-profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
   try {
-    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    const candidate = await Candidate.findOne({ userId: req.user?.userId }, '+resumeIntelligence');
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    const revision = candidate.resumeIntelligence;
+    if(revision?.review?.some(q=>q.severity==='critical'))return res.status(409).json({message:'Resolve the highlighted work history or source questions first.'});
+    if (revision && (req.body?.asOf !== revision.asOf ||
+        req.body?.experienceYears !== candidate.totalExperienceYears ||
+        ((revision.review?.some(q=>q.severity==='recommended')??revision.issues.length) && req.body?.reviewed !== true))) {
+      return res.status(409).json({ success: false, message: 'Refresh and review this resume and your experience before confirming.' });
+    }
+    candidate.$where = revision
+      ? { 'resumeIntelligence.asOf': revision.asOf, totalExperienceYears: candidate.totalExperienceYears }
+      : { resumeIntelligence: { $exists: false } };
 
     const [projects, skills] = await Promise.all([
       CandidateProject.find({ candidateId: candidate._id }),
       CandidateSkill.find({ candidateId: candidate._id }),
     ]);
 
+    if (candidate.isProfileConfirmed) return res.json({success:true,message:'Profile already confirmed.',candidate});
     candidate.isProfileConfirmed = true;
     candidate.confirmedAt = new Date();
 
@@ -527,13 +730,16 @@ router.post('/confirm-profile', requireAuth, requireRole(ROLES.CANDIDATE), async
       projectsCount: projects.length,
     });
 
-    await candidate.save();
-
-    // Mark all candidate skills as candidateConfirmed
-    await CandidateSkill.updateMany(
-      { candidateId: candidate._id },
-      { $set: { candidateConfirmed: true } }
-    );
+    await mongoose.connection.transaction(async session => {
+      await candidate.save({session});
+      if(revision)await recordCorrection(session,candidate.parserVersion,'confirmation');
+      await CandidateSkill.updateMany(
+        { candidateId: candidate._id },
+        { $set: { candidateConfirmed: true } },
+        { session }
+      );
+      await invalidateMatches(candidate._id, session);
+    });
 
     res.json({
       success: true,
@@ -541,6 +747,9 @@ router.post('/confirm-profile', requireAuth, requireRole(ROLES.CANDIDATE), async
       candidate,
     });
   } catch (err) {
+    if (err instanceof mongoose.Error.DocumentNotFoundError) {
+      return res.status(409).json({success: false, message: 'Your resume changed. Refresh and review the latest version.'});
+    }
     next(err);
   }
 });
@@ -564,8 +773,8 @@ router.post('/projects', requireAuth, requireRole(ROLES.CANDIDATE), async (req: 
       technologiesUsed,
     } = req.body;
 
-    if (!projectName || !role) {
-      return res.status(400).json({ success: false, message: 'Project name and role are required.' });
+    if (!projectName) {
+      return res.status(400).json({ success: false, message: 'Project name is required.' });
     }
 
     const project = await CandidateProject.create({
@@ -576,7 +785,7 @@ router.post('/projects', requireAuth, requireRole(ROLES.CANDIDATE), async (req: 
       startDate: startDate ? new Date(startDate) : undefined,
       endDate: endDate ? new Date(endDate) : undefined,
       isCurrent: Boolean(isCurrent),
-      durationMonths: durationMonths || 12,
+      durationMonths: durationMonths ?? 0,
       description,
       responsibilities: responsibilities || [],
       technologiesUsed: technologiesUsed || [],
@@ -630,15 +839,26 @@ router.post('/skills', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
       return res.status(400).json({ success: false, message: 'Skill name and category are required.' });
     }
 
-    const skill = await CandidateSkill.create({
+    const skill = new CandidateSkill({
       candidateId: candidate._id,
       skillName,
       normalizedSkillName: skillName.toLowerCase().trim(),
       category,
-      evidenceStrength: evidenceStrength || 'weak',
-      yearsExperience: yearsExperience || 1,
+      evidenceStrength: 'weak',
+      evidenceType: 'candidate-confirmed',
+      yearsExperience: yearsExperience ?? 0,
       responsibilityEvidence: responsibilityEvidence || [],
       candidateConfirmed: true,
+    });
+    await mongoose.connection.transaction(async session=>{
+      const owner=await Candidate.findById(candidate._id,'+resumeIntelligence',{session});
+      if(!owner)throw Error('Missing skill owner');
+      await skill.save({session});
+      if(owner.resumeIntelligence){
+        await refreshDerived(owner,session);
+        await owner.save({session});
+        await recordCorrection(session,owner.parserVersion,'skill');
+      }
     });
 
     res.status(201).json({ success: true, message: 'Skill added successfully.', skill });
@@ -652,7 +872,16 @@ router.delete('/skills/:skillId', requireAuth, requireRole(ROLES.CANDIDATE), asy
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
-    await CandidateSkill.findOneAndDelete({ _id: req.params.skillId, candidateId: candidate._id });
+    await mongoose.connection.transaction(async session=>{
+      const owner=await Candidate.findById(candidate._id,'+resumeIntelligence',{session});
+      if(!owner)throw Error('Missing skill owner');
+      const removed=await CandidateSkill.findOneAndDelete({ _id: req.params.skillId, candidateId: candidate._id },{session});
+      if(removed && owner.resumeIntelligence){
+        await refreshDerived(owner,session);
+        await owner.save({session});
+        await recordCorrection(session,owner.parserVersion,'skill');
+      }
+    });
     res.json({ success: true, message: 'Skill removed successfully.' });
   } catch (err) {
     next(err);

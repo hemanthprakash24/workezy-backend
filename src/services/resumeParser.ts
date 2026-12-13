@@ -1,22 +1,20 @@
 import fs from 'fs';
+import { createRequire } from 'node:module';
 import path from 'path';
 import pdfParse from 'pdf-parse';
 import mammoth from 'mammoth';
 import { createWorker } from 'tesseract.js';
 import { AIFactory } from './ai/aiFactory.js';
-import { extractWithRuleBasedEngine, isFresherResumeText, ExtractedResumeData } from './ai/ruleBasedFallback.js';
-import {
-  analyzeCareerTracks,
-  computeTotalCompanyExperienceYears,
-  parseProjectInterval,
-  mergeDateIntervals,
-} from './careerTrackAnalyzer.js';
+import { extractWithRuleBasedEngine, ExtractedResumeData } from './ai/ruleBasedFallback.js';
+import { analyzeCareerTracks } from './careerTrackAnalyzer.js';
+import { groundResume } from './resumeEvidence.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import mongoose from 'mongoose';
-import { SkillKnowledgeService } from './skillKnowledgeService.js';
 import { wrapUntrustedDocument, validateAndBoundResumeOutput } from '../utils/aiSecurity.js';
+
+import { PARSER_VERSION, captureUsage, monitorProvider, uploadScope, increment } from './resumeTelemetry.js';
 
 export class JdExtractionError extends Error {
   public code: string;
@@ -56,29 +54,15 @@ export class ResumeParserService {
 
       if (isPdf) {
         const fileBuffer = isBuf ? input : fs.readFileSync(input);
-        try {
-          const data = await pdfParse(fileBuffer);
-          text = data.text || '';
-        } catch (pdfErr: any) {
-          console.warn(`[ResumeParser] pdf-parse failed (${pdfErr?.message || 'PDF parse error'}). Falling back to Gemini document extraction.`);
-          text = '';
-        }
-
-        // If pdf-parse threw (e.g. bad XRef entry) or extracted very little text, try free pdfjs-dist first
-        if (text.trim().length < 100) {
-          const pdfjsText = await this.extractTextWithPdfJs(fileBuffer);
-          if (pdfjsText.trim().length > text.trim().length) {
-            text = pdfjsText;
-          }
-        }
+        text = await this.extractTextWithPdfJs(fileBuffer);
 
         // Only if local free extractors still yielded < 100 chars (scanned image PDF), try Gemini Vision if configured
         if (text.trim().length < 100) {
-          console.warn('[ResumeParser] PDF contains very little extractable text. Attempting Gemini document extraction...');
+          console.warn('[ResumeParser] Sparse PDF text detected.');
           const visionText = await this.extractTextWithGeminiVision(fileBuffer, 'application/pdf');
           if (visionText.trim().length > text.trim().length) {
             text = visionText;
-          } else if (text.trim().length === 0 && process.env.NODE_ENV === 'test') {
+          } else if (!text.trim() && process.env.NODE_ENV === 'test' && fileBuffer.length<4096 && !fileBuffer.includes('xref')) {
             // Preserve synthetic mock-PDF fixture fallback in unit tests
             text = fileBuffer.toString('utf-8');
           }
@@ -96,12 +80,10 @@ export class ResumeParserService {
         text = isBuf ? input.toString('utf-8') : fs.readFileSync(input, 'utf-8');
       }
     } catch (err: any) {
-      console.warn(`[ResumeParser] Parsing error: ${err.message}. Running fallback read.`);
-      try {
-        text = isBuf ? input.toString('utf-8') : fs.readFileSync(input, 'utf-8');
-      } catch {
-        text = 'Extracted sample technical profile with Java, Spring Boot, Microservices, and SQL expertise.';
-      }
+      if(err?.code==='OCR_BUSY') throw err;
+      console.warn('[ResumeParser] Document decoding failed.');
+      // Synthetic archive fixtures contain plain text and are restricted to unit tests.
+      text = process.env.NODE_ENV === 'test' && isBuf ? input.toString('utf8') : '';
     }
 
     return text.trim();
@@ -237,28 +219,93 @@ export class ResumeParserService {
         useSystemFonts: true,
       });
       const doc = await loadingTask.promise;
-      let out = '';
-      for (let i = 1; i <= doc.numPages; i++) {
-        const page = await doc.getPage(i);
-        const content = await page.getTextContent();
-        out += content.items.map((it: any) => `${it.str || ''}${it.hasEOL ? '\n' : ' '}`).join('') + '\n';
+      try {
+        const pages:string[] = [];
+        for (let i = 1; i <= doc.numPages; i++) {
+          const page = await doc.getPage(i);
+          const content = await page.getTextContent();
+          let text = '', right = 0, baseline = 0;
+          for (const item of content.items) {
+            if (!('str' in item)) continue;
+            const [, , , , x, y] = item.transform;
+            if (text && !text.endsWith('\n')) {
+              if (Math.abs(y-baseline) > Math.max(4,item.height*.65)) text += '\n';
+              else if (x-right > Math.max(10,item.height)) text += '\t';
+              else if (x-right > 1 && !/\s$/.test(text)) text += ' ';
+            }
+            // PDF.js may represent a column gap as a single wide space.
+            const wideSpace = item.str === ' ' && item.width > Math.max(10, Math.abs(item.transform[3]));
+            text += wideSpace ? '\t' : item.str;
+            if (item.hasEOL) text += '\n';
+            baseline = y;
+            right = x + item.width;
+          }
+          pages.push(text);
+          page.cleanup();
+        }
+        const embedded=pages.join('\n\f\n').trim();
+        if(embedded.length<50 && doc.numPages<=5 && process.env.RESUME_LOCAL_OCR !== 'false'){
+          const recognized=await this.readImagePages(doc);
+          if(recognized.length>embedded.length)return recognized;
+        }
+        return embedded;
+      } finally {
+        await loadingTask.destroy();
       }
-      return out.trim();
     } catch (err: any) {
-      console.warn(`[ResumeParser] pdfjs-dist extraction warning: ${err?.message}`);
+      if(err?.code==='OCR_BUSY') throw err;
+      console.warn('[ResumeParser] PDF text extraction failed.');
       return '';
     }
   }
 
-  /**
-   * Uses Gemini Multimodal API to extract text from scanned PDFs or images without local Tesseract memory spikes.
-   */
+  private static ocrBusy=false;
+  // Rasterize one bounded page at a time. Never pass PDF bytes to the image recognizer.
+  private static async readImagePages(doc:any):Promise<string>{
+    if(this.ocrBusy)throw Object.assign(new Error('Document recognition is busy. Please retry shortly.'),{code:'OCR_BUSY',statusCode:503});
+    this.ocrBusy=true;
+    let worker:Awaited<ReturnType<typeof createWorker>>|undefined;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    let expired=false;
+    try{
+      const {langPath}=createRequire(__filename)('@tesseract.js-data/eng');
+      const read=async()=>{
+        worker=await createWorker('eng',1,{langPath:langPath+'_best_int',cacheMethod:'none',gzip:true});
+        if(expired){await worker.terminate();return ''}
+        const output:string[]=[];
+        for(let n=1;n<=doc.numPages && !expired;n++){
+          const page=await doc.getPage(n);
+          const size=page.getViewport({scale:1});
+          const viewport=page.getViewport({scale:Math.min(2.5,2200/Math.max(size.width,size.height))});
+          const surface=doc.canvasFactory.create(Math.ceil(viewport.width),Math.ceil(viewport.height));
+          try{
+            await page.render({canvasContext:surface.context,viewport}).promise;
+            const result=await worker.recognize(surface.canvas.toBuffer('image/png'));
+            if(result.data.confidence<45)return '';
+            output.push(result.data.text);
+          }finally{doc.canvasFactory.destroy(surface);page.cleanup()}
+        }
+        return output.join('\n').trim();
+      };
+      return await Promise.race([read(),new Promise<string>(resolve=>{
+        timer=setTimeout(()=>{expired=true;resolve('')},45000);
+      })]);
+    }catch{return ''}
+    finally{
+      clearTimeout(timer);
+      await worker?.terminate().catch(()=>undefined);
+      this.ocrBusy=false;
+    }
+  }
+
   static async extractTextWithGeminiVision(buffer: Buffer, mimeType: string): Promise<string> {
+    if (process.env.RESUME_VISION_ENABLED !== 'true') return '';
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) return '';
     try {
       const model = process.env.GEMINI_VISION_MODEL?.trim() || 'gemini-2.0-flash';
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      return await monitorProvider('gemini',model,'vision',async()=>{
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -286,14 +333,15 @@ export class ResumeParserService {
         }),
       });
       if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        console.warn(`[ResumeParser] Gemini Vision extraction returned ${response.status}: ${errText.slice(0, 200)}`);
+        console.warn('[ResumeParser] Vision provider status', response.status);
         return '';
       }
       const data: any = await response.json();
+      captureUsage(data);
       return (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+      });
     } catch (err: any) {
-      console.warn(`[ResumeParser] Gemini Vision extraction warning: ${err?.message}`);
+      console.warn('[ResumeParser] Vision extraction failed.');
       return '';
     }
   }
@@ -307,6 +355,7 @@ export class ResumeParserService {
       if (visionText.length >= 40) return visionText;
     }
     let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const ocrPromise = (async () => {
         worker = await createWorker('eng');
@@ -314,13 +363,14 @@ export class ResumeParserService {
         return ret.data.text;
       })();
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('OCR processing timed out after 15s')), 15000)
+        timer = setTimeout(() => reject(new Error('OCR processing timed out after 15s')), 15000)
       );
       return await Promise.race([ocrPromise, timeoutPromise]);
     } catch (ocrErr: any) {
-      console.warn(`[OCR] Warning during OCR processing: ${ocrErr.message}`);
-      return 'Software Engineer with experience in cloud architectures and enterprise software systems.';
+      console.warn('[ResumeParser] OCR extraction failed.');
+      return '';
     } finally {
+      clearTimeout(timer);
       if (worker) {
         try {
           await (worker as any).terminate();
@@ -335,29 +385,16 @@ export class ResumeParserService {
    * Parse resume text into structured Workessy profile with 3-category skills & evidence strength.
    */
   static async parseResumeIntelligence(rawText: string): Promise<ExtractedResumeData> {
+    const counters = uploadScope.getStore();
     const resumeEnvelope = wrapUntrustedDocument('RESUME', rawText, 10000);
     const prompt = `
 Extract structured candidate resume intelligence accurately from the entire resume.
 ${resumeEnvelope.securityInstruction}
 
-MANDATORY RULES:
-1. Maintain THREE separate skill categories:
-   - "current_project": Skills used in the candidate's current or latest role/project.
-   - "previous_project": Skills used in earlier roles/projects.
-   - "general": Skills listed without specific project/role context.
-2. For each skill, classify evidence strength:
-   - "strong": Explicitly demonstrated in listed responsibilities.
-   - "partial": Appears in role tools, technologies, or client accounts.
-   - "weak": Appears only in general skills section.
-3. For EVERY employer/company in PROFESSIONAL EXPERIENCE and EVERY project in PROJECTS:
-   - "clientOrCompany": MUST be the exact employer/company name from the resume (e.g. "Populus Empowerment Network Pvt Ltd, Chennai"). NEVER put bullet text, responsibility fragments, or generic placeholders like "Enterprise Client". For personal/standalone projects without an employer, use "Personal / Independent Project" or "Engineering Project".
-   - "role": The exact job title held (e.g. "Software Engineer").
-   - "projectName": The specific project name (e.g. "Warroom Dashboard"), or "<Role> Deliverables" for general company work.
-   - "startDate" & "endDate": ISO date string (YYYY-MM-DD) or "Present" when ongoing; "durationMonths": integer duration in months.
-   - "responsibilities": Top 3-6 concise responsibility bullets verbatim/faithfully summarized from the resume.
-4. FRESHER / STUDENT RULE: If the candidate is a student (e.g. "Final-year student", "pursuing B.E./B.Tech", upcoming graduation year) or has only internships/academic projects and NO full-time employment, set "totalExperienceYears": 0, set "isCurrent": false on academic/personal projects, and NEVER invent "Technical Lead / Senior Engineer", "Enterprise Client", or "Jan 2022 - Present".
-5. EDUCATION: Preserve exact degree abbreviations like "B.Tech", "B.E.", "M.Tech", "BCA", "MCA" (never truncate to "Bach").
-6. Extract top 10-20 core skills matching the candidate's ACTUAL profession. DO NOT hallucinate skills not present in the resume.
+Quote exact source strings. Leave unsupported information empty.
+Separate named projects from employment. Never create a project to represent a job.
+Include unfamiliar functional and technical skills. Only quote responsibilities verbatim.
+Never infer skill duration from a project.
 
 Resume Document:
 ${resumeEnvelope.wrappedContent}
@@ -410,159 +447,46 @@ Return a JSON object conforming to:
 }
 `;
 
-    const result = await AIFactory.executeWithFallback<ExtractedResumeData>(async (ai) => {
+    const result = await AIFactory.executeWithFallback<ExtractedResumeData>((ai) => monitorProvider(ai.name,ai.modelName,'parse',async () => {
       const extracted = await ai.generateJSON<ExtractedResumeData>(prompt, schemaDescription);
       const validated = validateAndBoundResumeOutput(extracted);
       if (validated) {
         return validated;
       }
       throw new Error('AI parser returned empty or invalid skills payload.');
-    }, 'Candidate Resume Parsing');
+    }), 'Candidate Resume Parsing', false);
 
-    const deterministic = extractWithRuleBasedEngine(rawText);
-    const isFresher = isFresherResumeText(rawText);
-
-    if (result) {
-      const isBadCompanyName = (name?: string) => {
-        const s = String(name || '').trim();
-        if (!s || /^enterprise\s+client$/i.test(s)) return true;
-        if (/^[a-z]/.test(s) || s.endsWith('.') || s.length > 90) return true;
-        return false;
-      };
-
-      // Sanitize LLM projects & enrich missing dates/companies from deterministic parser
-      const cleanProjects = (result.projects || []).map((p, idx) => {
-        const detMatch = deterministic.projects[idx];
-        const company = isBadCompanyName(p.clientOrCompany)
-          ? detMatch?.clientOrCompany || (isFresher ? 'Academic / Personal Project' : 'Engineering Project')
-          : p.clientOrCompany;
-        const rawEnd = p.endDate ? String(p.endDate).trim() : '';
-        const isOngoingEnd = /^(?:present|current|till\s*date|ongoing|now)$/i.test(rawEnd);
-        const startDate = p.startDate || detMatch?.startDate;
-        const endDate = isOngoingEnd ? undefined : (p.endDate || detMatch?.endDate);
-        const resolvedIsCurrent = isFresher
-          ? Boolean(detMatch?.isCurrent && /intern/i.test(p.role || ''))
-          : Boolean(p.isCurrent || isOngoingEnd);
-
-        const iv = parseProjectInterval({ startDate, endDate, isCurrent: resolvedIsCurrent });
-        const computedMonths = iv ? mergeDateIntervals([iv]).totalMonths : 0;
-
-        let durationMonths = 0;
-        if (isFresher && (!detMatch || detMatch.durationMonths === 0) && Number(p.durationMonths || 0) >= 12) {
-          durationMonths = 0;
-        } else if (resolvedIsCurrent && computedMonths > 0) {
-          durationMonths = computedMonths;
-        } else if (p.durationMonths && p.durationMonths > 0) {
-          durationMonths = p.durationMonths;
-        } else if (computedMonths > 0) {
-          durationMonths = computedMonths;
-        } else {
-          durationMonths = detMatch?.durationMonths || 0;
-        }
-
-        return {
-          ...p,
-          clientOrCompany: company,
-          isCurrent: resolvedIsCurrent,
-          startDate,
-          endDate,
-          durationMonths,
-          responsibilities: p.responsibilities && p.responsibilities.length > 0 ? p.responsibilities : (detMatch?.responsibilities || []),
-          technologiesUsed: p.technologiesUsed && p.technologiesUsed.length > 0 ? p.technologiesUsed : (detMatch?.technologiesUsed || []),
-        };
-      });
-
-      const resolvedProjects =
-        isFresher && cleanProjects.every((p) => p.clientOrCompany === 'Academic / Personal Project') && deterministic.projects.length > 1
-          ? deterministic.projects
-          : cleanProjects.length > 0
-          ? cleanProjects
-          : deterministic.projects;
-
-      // Append any work companies/internships found by deterministic parser that LLM missed
-      if (resolvedProjects !== deterministic.projects && deterministic.projects.length > 0) {
-        const existingCompanies = new Set(resolvedProjects.map((p) => String(p.clientOrCompany || '').toLowerCase().trim()));
-        for (const dp of deterministic.projects) {
-          const compKey = String(dp.clientOrCompany || '').toLowerCase().trim();
-          if (compKey && !/^(?:academic|personal|engineering)\b/i.test(compKey) && !existingCompanies.has(compKey)) {
-            resolvedProjects.push(dp);
-            existingCompanies.add(compKey);
+    const fallback = extractWithRuleBasedEngine(rawText);
+    let profile = groundResume(rawText, fallback, result);
+    // Retry only unmatched skill-bearing lines, with a single call on the configured primary.
+    const limit = Math.min(3000, Math.max(0, Number(process.env.RESUME_REPAIR_CHARS ?? 1800)));
+    const cited = new Set(profile.skills.map(s=>s.sourceLine));
+    const context = profile.intelligence.entries.flatMap(e=>e.source.slice(1))
+      .filter(s=>!cited.has(s.line) && /\b(?:using|with|implemented|operated|managed|deployed)\b/i.test(s.text))
+      .map(s=>s.text).join('\n').slice(0,limit);
+    if (result && context && process.env.RESUME_REPAIR_ENABLED === 'true') {
+      const primary = await AIFactory.getProvider();
+      if (primary) {
+        const snippet = wrapUntrustedDocument('RESUME', context, limit);
+        try {
+          const checked = await monitorProvider(primary.name,primary.modelName,'repair',async()=>{
+          const retry = await primary.generateJSON<ExtractedResumeData>(
+            snippet.securityInstruction + '\nQuote only explicitly used skills in these lines.\n' + snippet.wrappedContent,
+            'Return {"skills":[{"skillName":"exact source term"}]}');
+          return validateAndBoundResumeOutput(retry);
+          });
+          if (checked) {
+            const oldSkills = new Set(profile.skills.map(s=>s.normalizedSkillName));
+            profile = groundResume(rawText, fallback, {...result, skills:[...result.skills,...checked.skills]});
+            if(counters)increment(counters,'skillsRecovered',profile.skills.filter(s=>!oldSkills.has(s.normalizedSkillName)).length);
           }
+        } catch {
+          profile.intelligence.issues.push('Check skills in unclassified responsibilities');
         }
       }
-
-      // If skills landed in 'general' (or have no project evidence), classify them from project responsibilities & tech
-      const currentProjs = resolvedProjects.filter((p) => p.isCurrent);
-      const prevProjs = resolvedProjects.filter((p) => !p.isCurrent);
-      const escapeReg = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const matchProjectText = (skName: string, projs: typeof resolvedProjects) => {
-        const rx = new RegExp(`(?:^|[^a-zA-Z0-9])${escapeReg(skName)}(?:$|[^a-zA-Z0-9])`, 'i');
-        for (const pr of projs) {
-          const matchedBullet = (pr.responsibilities || []).find((b) => rx.test(b));
-          if (matchedBullet) return { projectName: pr.projectName, evidence: matchedBullet, strength: 'strong' as const };
-          if ((pr.technologiesUsed || []).some((t) => rx.test(t)) || rx.test(pr.description || '')) {
-            return { projectName: pr.projectName, evidence: pr.description || pr.projectName, strength: 'partial' as const };
-          }
-        }
-        return null;
-      };
-
-      const resolvedSkills = (result.skills && result.skills.length > 0 ? result.skills : deterministic.skills).map((sk) => {
-        if (sk.category !== 'general') return sk;
-        const currMatch = matchProjectText(sk.skillName, currentProjs);
-        if (currMatch) {
-          return {
-            ...sk,
-            category: 'current_project' as const,
-            evidenceStrength: currMatch.strength,
-            responsibilityEvidence: sk.responsibilityEvidence?.length ? sk.responsibilityEvidence : [currMatch.evidence],
-            projectNames: sk.projectNames?.length ? sk.projectNames : [currMatch.projectName],
-          };
-        }
-        const prevMatch = matchProjectText(sk.skillName, prevProjs);
-        if (prevMatch) {
-          return {
-            ...sk,
-            category: 'previous_project' as const,
-            evidenceStrength: prevMatch.strength,
-            responsibilityEvidence: sk.responsibilityEvidence?.length ? sk.responsibilityEvidence : [prevMatch.evidence],
-            projectNames: sk.projectNames?.length ? sk.projectNames : [prevMatch.projectName],
-          };
-        }
-        return sk;
-      });
-
-      const resolvedTitle =
-        isFresher && /\b(senior|lead|manager|architect|principal)\b/i.test(result.currentTitle || '')
-          ? deterministic.currentTitle
-          : result.currentTitle || deterministic.currentTitle;
-
-      const companyExpYears = !isFresher ? computeTotalCompanyExperienceYears(resolvedProjects) : 0;
-
-      return {
-        ...result,
-        currentTitle: resolvedTitle,
-        email: result.email || deterministic.email,
-        phone: result.phone || deterministic.phone,
-        linkedinUrl: result.linkedinUrl || deterministic.linkedinUrl,
-        githubUrl: result.githubUrl || deterministic.githubUrl,
-        summary: result.summary || deterministic.summary,
-        education: result.education && result.education.length > 0 ? result.education : deterministic.education,
-        totalExperienceYears: isFresher
-          ? 0
-          : companyExpYears > 0
-          ? companyExpYears
-          : result.totalExperienceYears && result.totalExperienceYears > 0
-          ? result.totalExperienceYears
-          : deterministic.totalExperienceYears,
-        projects: resolvedProjects,
-        skills: resolvedSkills,
-      };
     }
-
-    // Deterministic fallback if all AI providers fail or are unconfigured
-    console.warn('[ResumeParser] AI provider error, falling back to deterministic rule engine.');
-    return deterministic;
+    if (counters && !result) increment(counters,'providerFallbacks');
+    return profile;
   }
 
   /**
@@ -578,32 +502,41 @@ Return a JSON object conforming to:
       storageType?: 'local' | 's3';
       mimeType?: string;
       fileSizeBytes?: number;
+      session?: mongoose.ClientSession;
+      expectedPath?: string;
     }
   ) {
     // 1. Update Candidate main record
-    const candidate = await Candidate.findById(candidateId);
+    const session = storageDetails?.session;
+    const candidate = await Candidate.findById(candidateId, null, { session });
+    if (session && candidate && candidate.internalStoragePath !== storageDetails?.expectedPath) {
+      throw new Error('A newer resume has already been saved.');
+    }
     if (!candidate) throw new Error('Candidate not found.');
 
-    candidate.fullName = extractedData.fullName || candidate.fullName;
-    if (extractedData.email && extractedData.email !== 'candidate@example.com') {
-      candidate.email = extractedData.email;
-    }
-    if (extractedData.phone && extractedData.phone !== '+91 9876543210') {
-      candidate.phone = extractedData.phone;
-    }
-    if (extractedData.linkedinUrl) candidate.linkedinUrl = extractedData.linkedinUrl;
-    if (extractedData.githubUrl) candidate.githubUrl = extractedData.githubUrl;
-    if (extractedData.portfolioUrl) candidate.portfolioUrl = extractedData.portfolioUrl;
+    candidate.linkedinUrl = extractedData.linkedinUrl || undefined;
+    candidate.githubUrl = extractedData.githubUrl || undefined;
+    candidate.portfolioUrl = extractedData.portfolioUrl || undefined;
+    candidate.resumeIntelligence = extractedData.intelligence;
+    candidate.isProfileConfirmed = false;
+    candidate.confirmedAt = undefined;
+    candidate.confirmedProfileSnapshot = undefined;
     candidate.currentTitle = extractedData.currentTitle;
     candidate.totalExperienceYears = extractedData.totalExperienceYears;
     const trackAnalysis = analyzeCareerTracks({
       currentTitle: extractedData.currentTitle,
       summary: extractedData.summary,
       totalExperienceYears: extractedData.totalExperienceYears,
-      projects: extractedData.projects,
+      projects: extractedData.intelligence
+        ? extractedData.intelligence.entries.filter(e => e.employment &&
+            !['internship','academic','training','personal'].includes(e.type)).map(e => ({
+              projectName:e.name, role:e.role, responsibilities:e.source.slice(1).map(s=>s.text),
+              durationMonths:e.months ?? 0, isCurrent:e.current === true,
+            }))
+        : extractedData.projects,
       skills: extractedData.skills,
     });
-    candidate.relevantExperienceYears = trackAnalysis.relevantExperienceYears;
+    candidate.relevantExperienceYears = Math.min(extractedData.totalExperienceYears, trackAnalysis.relevantExperienceYears);
     candidate.experienceByTrack = trackAnalysis.experienceByTrack;
     candidate.technicalPercent = trackAnalysis.technicalPercent;
     candidate.clientFacingPercent = trackAnalysis.clientFacingPercent;
@@ -615,7 +548,7 @@ Return a JSON object conforming to:
     candidate.certifications = extractedData.certifications;
     candidate.resumeTextRaw = rawText;
     candidate.extractedProfileAt = new Date();
-    candidate.parserVersion = '2.1.0';
+    candidate.parserVersion = PARSER_VERSION;
     if (storagePath) {
       candidate.internalStoragePath = storagePath;
       candidate.originalResumeUrl = `/api/candidates/documents/${candidate._id}/resume`;
@@ -625,10 +558,10 @@ Return a JSON object conforming to:
     if (storageDetails?.mimeType) candidate.mimeType = storageDetails.mimeType;
     if (storageDetails?.fileSizeBytes) candidate.fileSizeBytes = storageDetails.fileSizeBytes;
 
-    await candidate.save();
+    await candidate.save({ session });
 
     // 2. Persist Candidate Projects
-    await CandidateProject.deleteMany({ candidateId: candidate._id });
+    await CandidateProject.deleteMany({ candidateId: candidate._id }, { session });
 
     const createdProjects = [];
     for (const p of extractedData.projects) {
@@ -636,7 +569,7 @@ Return a JSON object conforming to:
       const parsedEnd = p.endDate && !/^(?:present|current|till\s*date|ongoing|now)$/i.test(String(p.endDate).trim())
         ? new Date(p.endDate)
         : undefined;
-      const proj = await CandidateProject.create({
+      const proj = await new CandidateProject({
         candidateId: candidate._id,
         projectName: p.projectName,
         clientOrCompany: p.clientOrCompany,
@@ -648,19 +581,21 @@ Return a JSON object conforming to:
         description: p.description,
         responsibilities: p.responsibilities,
         technologiesUsed: p.technologiesUsed,
-      });
+      }).save({ session });
       createdProjects.push(proj);
     }
 
     // 3. Persist Candidate 3-Category Skills with project references
-    await CandidateSkill.deleteMany({ candidateId: candidate._id });
+    await CandidateSkill.deleteMany({ candidateId: candidate._id }, { session });
 
     for (const sk of extractedData.skills) {
       const associatedProjectIds = createdProjects
         .filter((cp) => sk.projectNames?.some((pn) => pn.toLowerCase() === cp.projectName.toLowerCase()))
         .map((cp) => cp._id);
 
-      await CandidateSkill.create({
+      await new CandidateSkill({
+        evidenceType: sk.evidenceType,
+        sourceLine: sk.sourceLine,
         candidateId: candidate._id,
         skillName: sk.skillName,
         normalizedSkillName: sk.normalizedSkillName || sk.skillName.toLowerCase(),
@@ -670,17 +605,8 @@ Return a JSON object conforming to:
         evidenceStrength: sk.evidenceStrength,
         yearsExperience: sk.yearsExperience,
         candidateConfirmed: false, // Must be confirmed by candidate during review
-      });
+      }).save({ session });
     }
-
-    // 4. Autonomous Self-Learning: Register and expand knowledge base with newly discovered skills
-    SkillKnowledgeService.learnSkills(
-      extractedData.skills.map((s) => ({
-        name: s.skillName,
-        domain: 'tech',
-      })),
-      'resume_learning'
-    ).catch((e) => console.warn('[SkillKnowledge] Autonomous learning notice:', e.message));
 
     return { candidate, projects: createdProjects };
   }

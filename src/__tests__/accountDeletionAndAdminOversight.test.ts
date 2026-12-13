@@ -1,3 +1,4 @@
+import { CandidateResumeFile } from '../models/CandidateResumeFile.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
@@ -66,6 +67,7 @@ describe('P1: Candidate Right to be Forgotten & Super Admin Management Endpoints
       vi.spyOn(Candidate, 'findOne').mockResolvedValue(mockCandidate as any);
       vi.spyOn(Candidate, 'findByIdAndDelete').mockResolvedValue(mockCandidate as any);
       vi.spyOn(CandidateSkill, 'deleteMany').mockResolvedValue({ deletedCount: 5 } as any);
+      vi.spyOn(CandidateResumeFile,'deleteOne').mockResolvedValue({deletedCount:1} as any);
       vi.spyOn(CandidateProject, 'deleteMany').mockResolvedValue({ deletedCount: 2 } as any);
       vi.spyOn(CandidateMatch, 'deleteMany').mockResolvedValue({ deletedCount: 10 } as any);
       vi.spyOn(JobApplication, 'deleteMany').mockResolvedValue({ deletedCount: 3 } as any);
@@ -94,9 +96,13 @@ describe('P1: Candidate Right to be Forgotten & Super Admin Management Endpoints
       expect(deleteStorageSpy).toHaveBeenCalledWith('resumes/durable-to-delete.pdf');
 
       // Verify database cascades
-      expect(CandidateSkill.deleteMany).toHaveBeenCalledWith({ candidateId: mockCandidate._id });
-      expect(CandidateProject.deleteMany).toHaveBeenCalledWith({ candidateId: mockCandidate._id });
-      expect(Candidate.findByIdAndDelete).toHaveBeenCalledWith(mockCandidate._id);
+      const options=vi.mocked(CandidateSkill.deleteMany).mock.calls[0][1];
+      const args=options?[options]:[];
+      if(options)expect(options.session).toBeTruthy();
+      expect(CandidateResumeFile.deleteOne).toHaveBeenCalledWith({candidateId:mockCandidate._id},options);
+      expect(CandidateSkill.deleteMany).toHaveBeenCalledWith({ candidateId: mockCandidate._id },...args);
+      expect(CandidateProject.deleteMany).toHaveBeenCalledWith({ candidateId: mockCandidate._id },...args);
+      expect(Candidate.findByIdAndDelete).toHaveBeenCalledWith(mockCandidate._id,...args);
       expect(AuditLog.create).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'CANDIDATE_ACCOUNT_DELETED',

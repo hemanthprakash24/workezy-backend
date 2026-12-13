@@ -6,7 +6,7 @@ import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateMatch, ICandidateMatch, ISkillMatchItem } from '../models/CandidateMatch.js';
 import { MATCH_RULES, EVIDENCE_STRENGTH } from '../config/constants.js';
 import { SkillKnowledgeService } from './skillKnowledgeService.js';
-import { computeMergedSkillExperienceMonths } from './careerTrackAnalyzer.js';
+
 
 function formatMonthsLabel(totalMonths: number): string {
   const yrs = Math.floor(totalMonths / 12);
@@ -729,6 +729,7 @@ export class MatchingEngine {
     // Only candidates whose consent allows visibility to agencies
     const allVisibleCandidates = await Candidate.find({
       'consent.profileVisibility': { $ne: 'private' },
+      $or: [{ resumeIntelligence: { $exists: false } }, { isProfileConfirmed: true }],
     }).lean();
 
     // Pre-filter by recruiter's Current Location & Preferred Relocation Location if specified
@@ -802,15 +803,7 @@ export class MatchingEngine {
       for (const candidate of chunk) {
         const rawCandSkills = skillsByCand.get(candidate._id.toString()) || [];
         const candProjects = projectsByCand.get(candidate._id.toString()) || [];
-        const candSkills = rawCandSkills.map((cs: any) => {
-          if (candProjects.length > 0 && cs.category !== 'general') {
-            const mergedMonths = computeMergedSkillExperienceMonths(candProjects, cs.skillName);
-            if (mergedMonths > 0) {
-              return { ...cs, yearsExperience: Math.round((mergedMonths / 12) * 100) / 100 };
-            }
-          }
-          return cs;
-        });
+        const candSkills = rawCandSkills;
         const evaluation = this.evaluateCandidateInMemory(requirement, candidate, reqSkills, candSkills, candProjects);
 
         if (evaluation.scoreCategory === '80_plus') tier80Plus++;

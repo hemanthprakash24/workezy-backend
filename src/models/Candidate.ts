@@ -66,6 +66,7 @@ export interface ICandidate extends Document {
   fileSizeBytes?: number;
   resumeTextRaw?: string;
   extractedProfileAt?: Date;
+  resumeIntelligence?: import('../services/resumeEvidence.js').ResumeIntelligence;
   parserVersion?: string;
   isProfileConfirmed: boolean;
   confirmedAt?: Date;
@@ -202,6 +203,7 @@ const CandidateSchema = new Schema<ICandidate>(
     extractedProfileAt: {
       type: Date,
     },
+    resumeIntelligence: { type: Schema.Types.Mixed, select: false },
     parserVersion: {
       type: String,
       default: '2.1.0',

@@ -5,7 +5,7 @@ export interface ICandidateProject extends Document {
   candidateId: mongoose.Types.ObjectId;
   projectName: string;
   clientOrCompany?: string;
-  role: string;
+  role?: string;
   startDate?: Date;
   endDate?: Date;
   isCurrent: boolean;
@@ -36,7 +36,6 @@ const CandidateProjectSchema = new Schema<ICandidateProject>(
     },
     role: {
       type: String,
-      required: true,
       trim: true,
     },
     startDate: {

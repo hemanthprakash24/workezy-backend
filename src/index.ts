@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import path from 'path';
 import mongoose from 'mongoose';
+import { startQualityWorker } from './services/resumeQuality.js';
 import { connectDB, sanitizeMongoError } from './config/db.js';
 import { validateEnvironmentConfig, isStrictEnvironment, printSafeEnvironmentDiagnostics } from './config/secrets.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -94,7 +95,7 @@ app.use(cors({
     return callback(new Error(`Origin '${origin}' is not allowed by CORS policy.`));
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
   credentials: true,
 }));
 
@@ -152,6 +153,7 @@ app.get('/api/health', async (req, res) => {
     status: isHealthy ? 'healthy' : 'degraded',
     platform: 'Workessy Recruitment Intelligence & Automation',
     version: '1.0.0',
+    revision: process.env.RENDER_GIT_COMMIT?.slice(0, 12),
     database: dbConnected ? 'connected' : 'disconnected',
     redis: redisHealth.configured ? (redisHealth.healthy ? 'connected' : 'degraded') : 'disabled',
     timestamp: new Date().toISOString(),
@@ -204,6 +206,7 @@ async function startServer() {
     console.warn('[Workessy Server] Non-production environment: Server starting in standalone mode for local UI verification.');
   }
 
+  const stopQualityWorker = startQualityWorker();
   const server = app.listen(PORT, HOST, () => {
     console.log(`[Workessy Server] Server running on http://${HOST}:${PORT}`);
     console.log(`[Workessy Server] Health endpoint: http://${HOST}:${PORT}/api/health`);
@@ -231,6 +234,7 @@ async function startServer() {
 
   const gracefulShutdown = (signal: string) => {
     console.log(`[Workessy Server] Received ${signal}. Shutting down gracefully...`);
+    stopQualityWorker();
     BackgroundProcessingEngine.stop();
     UpstashRedisService.shutdown();
     server.close(() => {

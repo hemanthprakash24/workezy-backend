@@ -419,6 +419,7 @@ describe('IP Protection, Payment Hardening & Data Exfiltration Security Suite', 
         ).rejects.toThrow(/invalid or do not belong/i);
       } finally {
         if (origReadyState) Object.defineProperty(mongoose.connection, 'readyState', origReadyState);
+        else Reflect.deleteProperty(mongoose.connection,'readyState');
       }
 
       expect(findOneAndUpdateSpy).not.toHaveBeenCalled();

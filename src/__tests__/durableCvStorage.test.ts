@@ -193,12 +193,26 @@ describe('P0-1: Durable CV Storage & Retrieval Validation Suite', () => {
       expect(candidateDoc.originalResumeUrl).toBe(`/api/candidates/documents/${candidateProfileId}/resume`);
     });
 
+    it('rejects unrelated resume identity before storage or replacement', async () => {
+      vi.spyOn(Candidate, 'findOne').mockResolvedValue({
+        _id: new mongoose.Types.ObjectId(candidateProfileId), userId: candidateUserId,
+        fullName: 'Different Owner', email: 'owner@example.invalid', internalStoragePath: 'old.pdf'
+      } as any);
+      const storage = vi.spyOn(StorageServiceFactory, 'getStorageService');
+      const persist = vi.spyOn(ResumeParserService, 'persistCandidateProfile');
+      const res = await request(app).post('/api/candidates/upload-resume')
+        .set('Authorization', 'Bearer ' + tokenCandidate).attach('resume', samplePdfBuffer, 'identity.pdf');
+      expect(res.status).toBe(409);
+      expect(storage).not.toHaveBeenCalled();
+      expect(persist).not.toHaveBeenCalled();
+    });
+
     it('successfully uploads valid DOCX and extracts profile', async () => {
       const candidateDoc: any = {
         _id: new mongoose.Types.ObjectId(candidateProfileId),
         userId: new mongoose.Types.ObjectId(candidateUserId),
-        fullName: 'Sameera Y',
-        email: 'sameera@test.com',
+        fullName: 'Hemanth P',
+        email: 'candidate@test.com',
         save: vi.fn().mockResolvedValue(true),
       };
 

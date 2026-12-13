@@ -1,3 +1,4 @@
+import { captureUsage } from '../resumeTelemetry.js';
 import { IAIProvider, AICompletionOptions } from './aiProvider.js';
 
 export class GeminiProvider implements IAIProvider {
@@ -49,6 +50,7 @@ export class GeminiProvider implements IAIProvider {
     }
 
     const data: any = await response.json();
+    captureUsage(data);
     return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
   }
 

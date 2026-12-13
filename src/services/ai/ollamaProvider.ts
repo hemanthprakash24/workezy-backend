@@ -1,3 +1,4 @@
+import { captureUsage } from '../resumeTelemetry.js';
 import { IAIProvider, AICompletionOptions, AIProviderHealth } from './aiProvider.js';
 
 export interface OllamaProviderOptions {
@@ -167,6 +168,7 @@ export class OllamaProvider implements IAIProvider {
         }
 
         const data: any = await response.json();
+        captureUsage(data);
         return data.response || '';
       } catch (err: any) {
         lastError = err;

@@ -41,7 +41,11 @@ export function scanBufferForMalwareOrActiveContent(buffer: Buffer): { clean: bo
 
   // PDF active script / launch actions
   if (buffer.length >= 4 && buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) {
-    if (/\/(JavaScript|JS|Launch)\b/i.test(ascii)) {
+    // PDF names terminate at PDF delimiters or whitespace, not a JS word boundary.
+    // Match escaped name bytes too, without decoding arbitrary binary streams.
+    for (const match of ascii.matchAll(/\/((?:[a-z]|#[a-f0-9]{2}){2,10})(?=$|[\0\t\n\f\r ()<>\[\]{}%/])/gi)) {
+      const name = match[1].replace(/#([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      if (!/^(JavaScript|JS|Launch)$/i.test(name)) continue;
       return { clean: false, reason: 'PDF documents containing active scripts or launch actions are not permitted.' };
     }
   }

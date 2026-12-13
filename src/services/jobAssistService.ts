@@ -61,6 +61,7 @@ export class JobAssistService {
       hasActiveJobAssist: true,
       jobAssistExpiresAt: { $gt: new Date() },
       'consent.allowInternalAutoApply': true,
+      $or: [{ resumeIntelligence: { $exists: false } }, { isProfileConfirmed: true }],
     };
     if (candidateId) query._id = candidateId;
 

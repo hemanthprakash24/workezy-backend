@@ -1,3 +1,4 @@
+import { captureUsage } from '../resumeTelemetry.js';
 import { IAIProvider, AICompletionOptions } from './aiProvider.js';
 
 export class GroqProvider implements IAIProvider {
@@ -6,7 +7,7 @@ export class GroqProvider implements IAIProvider {
   private apiKey: string;
   private model: string;
 
-  constructor(apiKey?: string, model: string = 'llama-3.3-70b-versatile') {
+  constructor(apiKey?: string, model: string = process.env.GROQ_MODEL || 'openai/gpt-oss-20b') {
     this.apiKey = apiKey || process.env.GROQ_API_KEY || '';
     this.model = model;
     this.modelName = model;
@@ -50,6 +51,7 @@ export class GroqProvider implements IAIProvider {
     }
 
     const data: any = await response.json();
+    captureUsage(data);
     return data.choices?.[0]?.message?.content || '';
   }
 

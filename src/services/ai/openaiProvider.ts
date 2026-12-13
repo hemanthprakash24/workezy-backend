@@ -1,3 +1,4 @@
+import { captureUsage } from '../resumeTelemetry.js';
 import { IAIProvider, AICompletionOptions } from './aiProvider.js';
 
 export class OpenAIProvider implements IAIProvider {
@@ -50,6 +51,7 @@ export class OpenAIProvider implements IAIProvider {
     }
 
     const data: any = await response.json();
+    captureUsage(data);
     return data.choices?.[0]?.message?.content || '';
   }
 

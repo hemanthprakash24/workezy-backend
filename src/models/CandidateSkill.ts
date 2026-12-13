@@ -10,6 +10,8 @@ export interface ICandidateSkill extends Document {
   projectIds: mongoose.Types.ObjectId[];
   responsibilityEvidence: string[];
   evidenceStrength: EvidenceStrength;
+  evidenceType?: string;
+  sourceLine?: number;
   yearsExperience: number;
   candidateConfirmed: boolean;
   sourceText?: string;
@@ -59,6 +61,8 @@ const CandidateSkillSchema = new Schema<ICandidateSkill>(
       required: true,
       default: EVIDENCE_STRENGTH.WEAK,
     },
+    evidenceType: String,
+    sourceLine: Number,
     yearsExperience: {
       type: Number,
       default: 0,

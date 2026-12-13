@@ -25,7 +25,7 @@ export class AIFactory {
       }
       case 'groq': {
         const key = options?.apiKey || process.env.GROQ_API_KEY;
-        if (key) return new GroqProvider(key, modelName || 'llama-3.3-70b-versatile');
+        if (key) return new GroqProvider(key, modelName || undefined);
         return null;
       }
       case 'ollama': {
@@ -113,7 +113,8 @@ export class AIFactory {
    */
   static async executeWithFallback<T>(
     task: (provider: IAIProvider) => Promise<T>,
-    workflowName: string = 'AI Workflow'
+    workflowName: string = 'AI Workflow',
+    allowEnvironmentFallback = true
   ): Promise<T | null> {
     const triedKeys = new Set<string>();
     const primary = await this.getProvider();
@@ -126,7 +127,7 @@ export class AIFactory {
         console.log(`[AI Execution] [${workflowName}] Handled by PRIMARY provider: '${primary.name}' (model: ${primary.modelName}, latency: ${durationMs}ms).`);
         return result;
       } catch (primaryErr: any) {
-        console.warn(`[AI Execution] [${workflowName}] Primary provider '${primary.name}' failed (${primaryErr.message}). Attempting fallback...`);
+        console.warn(`[AI Execution] [${workflowName}] Primary provider '${primary.name}' failed (${allowEnvironmentFallback ? primaryErr.message : 'request failed'}). Attempting fallback...`);
       }
     }
 
@@ -141,12 +142,12 @@ export class AIFactory {
         console.log(`[AI Execution] [${workflowName}] Handled by FALLBACK provider: '${fallback.name}' (model: ${fallback.modelName}, latency: ${durationMs}ms).`);
         return result;
       } catch (fallbackErr: any) {
-        console.warn(`[AI Execution] [${workflowName}] Fallback provider '${fallback.name}' also failed (${fallbackErr.message}).`);
+        console.warn(`[AI Execution] [${workflowName}] Fallback provider '${fallback.name}' also failed (${allowEnvironmentFallback ? fallbackErr.message : 'request failed'}).`);
       }
     }
 
     // Cloud safety net (non-test): if DB SystemSettings pointed to an unavailable local provider, try configured cloud APIs
-    if (process.env.NODE_ENV !== 'test') {
+    if (allowEnvironmentFallback && process.env.NODE_ENV !== 'test') {
       for (const cloudName of ['groq', 'gemini', 'openai'] as const) {
         if (Array.from(triedKeys).some((k) => k.startsWith(`${cloudName}:`))) continue;
         const cloudProvider = this.createProvider(cloudName);

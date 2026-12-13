@@ -15,6 +15,8 @@ export interface ExtractedProject {
 }
 
 export interface ExtractedSkill {
+  sourceLine?: number;
+  evidenceType?: string;
   skillName: string;
   normalizedSkillName: string;
   category: 'current_project' | 'previous_project' | 'general';
@@ -25,6 +27,7 @@ export interface ExtractedSkill {
 }
 
 export interface ExtractedResumeData {
+  intelligence?: import('../resumeEvidence.js').ResumeIntelligence;
   fullName: string;
   email: string;
   phone: string;
@@ -46,373 +49,14 @@ export interface ExtractedResumeData {
   skills: ExtractedSkill[];
 }
 
-interface SkillDefinition {
-  name: string;
-  categoryHint: 'current_project' | 'previous_project' | 'general';
-  synonyms: string[];
-  domain: 'tech' | 'recruitment' | 'management';
-}
+import { SKILL_CATALOG } from './skillCatalog.js';
+import { period } from '../resumeEvidence.js';
 
-// Comprehensive multi-domain skills catalog
-const SKILL_CATALOG: SkillDefinition[] = [
-  // --- Recruitment, Talent Acquisition & People Operations ---
-  {
-    name: 'IT Recruitment',
-    categoryHint: 'current_project',
-    domain: 'recruitment',
-    synonyms: ['it recruitment', 'technical recruitment', 'it - recruitment', 'tech recruitment', 'it recruiter', 'human resource it recruitment'],
-  },
-  {
-    name: 'Talent Acquisition',
-    categoryHint: 'current_project',
-    domain: 'recruitment',
-    synonyms: ['talent acquisition', 'ta & people operations', 'talent acquisition lead', 'ta lead'],
-  },
-  {
-    name: 'Sourcing',
-    categoryHint: 'current_project',
-    domain: 'recruitment',
-    synonyms: ['sourcing', 'sourcing specialist', 'sourcing profiles', 'individual sourcing', 'candidate sourcing'],
-  },
-  {
-    name: 'Team Handling',
-    categoryHint: 'current_project',
-    domain: 'recruitment',
-    synonyms: ['team handling', 'team management', 'built a team', 'managing a team', 'team lead'],
-  },
-  {
-    name: 'People Operations',
-    categoryHint: 'current_project',
-    domain: 'recruitment',
-    synonyms: ['people operations', 'ta & people operations', 'human resource management', 'human resource', 'hr operations'],
-  },
-  {
-    name: 'Candidate Screening',
-    categoryHint: 'current_project',
-    domain: 'recruitment',
-    synonyms: ['screening cvs', 'candidate screening', 'screening candidates', 'shortlisting'],
-  },
-  {
-    name: 'RPO (Recruitment Process Outsourcing)',
-    categoryHint: 'previous_project',
-    domain: 'recruitment',
-    synonyms: ['rpo', 'recruitment process outsourcing', 'rpo support', 'rpo provider', 'in-house rpo'],
-  },
-  {
-    name: 'Vendor Management',
-    categoryHint: 'previous_project',
-    domain: 'recruitment',
-    synonyms: ['vendor management', 'managing vendors', 'recruitment vendors', 'vendor handling'],
-  },
-  {
-    name: 'Client Handling',
-    categoryHint: 'previous_project',
-    domain: 'recruitment',
-    synonyms: ['client handling', 'client management', 'client account owners', 'stakeholder management', 'client relationship'],
-  },
-  {
-    name: 'Campus Hiring',
-    categoryHint: 'previous_project',
-    domain: 'recruitment',
-    synonyms: ['campus hiring', 'campus recruitment', 'campus placement', 'fresher hiring'],
-  },
-  {
-    name: 'Lateral Hiring',
-    categoryHint: 'previous_project',
-    domain: 'recruitment',
-    synonyms: ['lateral hiring', 'lateral / campus', 'lateral recruitment', 'experienced hiring'],
-  },
-  {
-    name: 'Volume Hiring',
-    categoryHint: 'general',
-    domain: 'recruitment',
-    synonyms: ['volume hiring', 'volume hiring recruitment', 'bulk hiring', 'mass hiring'],
-  },
-  {
-    name: 'Offer Negotiation',
-    categoryHint: 'general',
-    domain: 'recruitment',
-    synonyms: ['negotiating & convincing', 'offer negotiation', 'offer approvals', 'salary negotiation'],
-  },
-  {
-    name: 'Interview Scheduling',
-    categoryHint: 'general',
-    domain: 'recruitment',
-    synonyms: ['scheduling the interviews', 'interview scheduling', 'co-ordinating with ta', 'interview coordination'],
-  },
-  {
-    name: 'Candidate Onboarding',
-    categoryHint: 'general',
-    domain: 'recruitment',
-    synonyms: ['on-boarding', 'onboarding the candidates', 'candidate onboarding', 'employee onboarding'],
-  },
-  {
-    name: 'Market Intelligence',
-    categoryHint: 'general',
-    domain: 'recruitment',
-    synonyms: ['market intelligence', 'market intelligence report', 'talent mapping'],
-  },
-  {
-    name: 'Naukri Recruiter',
-    categoryHint: 'general',
-    domain: 'recruitment',
-    synonyms: ['naukri recruiter', 'naukri maestro', 'naukri portal', 'job portals naukri', 'resdex'],
-  },
-  {
-    name: 'LinkedIn Sourcing',
-    categoryHint: 'general',
-    domain: 'recruitment',
-    synonyms: ['linkedin sourcing', 'linkedin recruiter', 'sourcing profiles from linkedin', 'linkedin talent solutions'],
-  },
-
-  // --- Artificial Intelligence, Data Science & Machine Learning ---
-  {
-    name: 'Machine Learning',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['machine learning', 'predictive analytics', 'predictive models', 'model optimization', 'model training'],
-  },
-  {
-    name: 'Deep Learning',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['deep learning', 'cnn', 'convolutional neural networks', 'rnn', 'lstm', 'artificial neural networks'],
-  },
-  {
-    name: 'Artificial Intelligence',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['artificial intelligence', 'ai & ml', 'ai/ml', 'ai solutions', 'ai-driven'],
-  },
-  {
-    name: 'Generative AI',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['generative ai', 'genai', 'large language models', 'llms', 'llama', 'llama 3', 'gpt', 'llm-powered'],
-  },
-  {
-    name: 'Natural Language Processing (NLP)',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['natural language processing', 'nlp', 'tf-idf', 'text preprocessing', 'vectorization'],
-  },
-  {
-    name: 'Scikit-learn',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['scikit-learn', 'sklearn'],
-  },
-  {
-    name: 'TensorFlow',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['tensorflow', 'keras'],
-  },
-  {
-    name: 'PyTorch',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['pytorch'],
-  },
-  {
-    name: 'Pandas',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['pandas'],
-  },
-  {
-    name: 'NumPy',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['numpy'],
-  },
-  {
-    name: 'LangChain',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['langchain'],
-  },
-  {
-    name: 'RAG',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['rag', 'retrieval-augmented generation', 'retrieval augmented generation'],
-  },
-  {
-    name: 'Vector Databases',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['vector databases', 'faiss', 'chromadb', 'pinecone', 'qdrant', 'milvus'],
-  },
-  {
-    name: 'Feature Engineering',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['feature engineering', 'data preprocessing', 'exploratory data analysis', 'eda'],
-  },
-  {
-    name: 'Cloud Computing',
-    categoryHint: 'current_project',
-    domain: 'tech',
-    synonyms: ['cloud computing', 'cloud platforms'],
-  },
-
-  // --- Software Engineering & Web Technologies ---
-  { name: 'Java', categoryHint: 'current_project', domain: 'tech', synonyms: ['java', 'core java', 'java 17'] },
-  // --- Networking, NOC, IT Support & Cloud Infrastructure ---
-  { name: 'SolarWinds', categoryHint: 'current_project', domain: 'tech', synonyms: ['solarwinds', 'npm', 'nta', 'ncm', 'ipam', 'netflow'] },
-  { name: 'Cisco Networking', categoryHint: 'current_project', domain: 'tech', synonyms: ['cisco', 'cisco routers', 'cisco switches', 'ccna', 'packet tracer'] },
-  { name: 'TCP/IP & Subnetting', categoryHint: 'current_project', domain: 'tech', synonyms: ['tcp/ip', 'ipv4', 'subnetting', 'osi model', 'wan/lan', 'routing', 'vlan', 'acl', 'nat'] },
-  { name: 'DNS & DHCP', categoryHint: 'current_project', domain: 'tech', synonyms: ['dns', 'dhcp', 'active directory', 'group policy'] },
-  { name: 'ServiceNow / ITSM', categoryHint: 'current_project', domain: 'tech', synonyms: ['servicenow', 'itsm', 'incident ticketing', 'ticketing tools'] },
-  { name: 'Windows Server', categoryHint: 'current_project', domain: 'tech', synonyms: ['windows server', 'windows 10', 'windows 11', 'os deployment'] },
-  { name: 'IT Help Desk & L1/L2 Support', categoryHint: 'previous_project', domain: 'tech', synonyms: ['help desk', 'l1/l2', 'l1 technical support', 'desktop support', 'remote support', 'anydesk', 'teamviewer', 'rdp', 'hardware troubleshooting'] },
-  { name: 'Incident & Outage Management', categoryHint: 'previous_project', domain: 'tech', synonyms: ['incident management', 'major outage', 'sla targets', 'p1/p2', 'shift handover'] },
-  // --- Core Software & AI Skills ---
-  { name: 'Spring Boot', categoryHint: 'current_project', domain: 'tech', synonyms: ['spring boot', 'spring framework', 'spring data jpa'] },
-  { name: 'Microservices', categoryHint: 'current_project', domain: 'tech', synonyms: ['microservices', 'microservice architecture'] },
-  { name: 'Python', categoryHint: 'current_project', domain: 'tech', synonyms: ['python', 'python3'] },
-  { name: 'Django', categoryHint: 'previous_project', domain: 'tech', synonyms: ['django'] },
-  { name: 'FastAPI', categoryHint: 'current_project', domain: 'tech', synonyms: ['fastapi'] },
-  { name: 'Node.js', categoryHint: 'current_project', domain: 'tech', synonyms: ['node.js', 'nodejs', 'node js'] },
-  { name: 'Express.js', categoryHint: 'current_project', domain: 'tech', synonyms: ['express.js', 'expressjs', 'express'] },
-  { name: 'React', categoryHint: 'current_project', domain: 'tech', synonyms: ['react', 'react.js', 'reactjs'] },
-  { name: 'TypeScript', categoryHint: 'current_project', domain: 'tech', synonyms: ['typescript', 'ts'] },
-  { name: 'JavaScript', categoryHint: 'general', domain: 'tech', synonyms: ['javascript', 'js', 'es6'] },
-  { name: 'Angular', categoryHint: 'previous_project', domain: 'tech', synonyms: ['angular', 'angularjs'] },
-  { name: 'Vue.js', categoryHint: 'previous_project', domain: 'tech', synonyms: ['vue.js', 'vuejs', 'vue'] },
-  { name: 'HTML5', categoryHint: 'general', domain: 'tech', synonyms: ['html5', 'html'] },
-  { name: 'CSS3', categoryHint: 'general', domain: 'tech', synonyms: ['css3', 'css', 'tailwind css', 'tailwind'] },
-  { name: 'SQL', categoryHint: 'general', domain: 'tech', synonyms: ['sql', 'rdbms'] },
-  { name: 'PostgreSQL', categoryHint: 'current_project', domain: 'tech', synonyms: ['postgresql', 'postgres'] },
-  { name: 'MySQL', categoryHint: 'previous_project', domain: 'tech', synonyms: ['mysql'] },
-  { name: 'MongoDB', categoryHint: 'current_project', domain: 'tech', synonyms: ['mongodb', 'mongo'] },
-  { name: 'Redis', categoryHint: 'current_project', domain: 'tech', synonyms: ['redis'] },
-  { name: 'AWS', categoryHint: 'current_project', domain: 'tech', synonyms: ['aws', 'amazon web services'] },
-  { name: 'Azure', categoryHint: 'previous_project', domain: 'tech', synonyms: ['azure', 'microsoft azure'] },
-  { name: 'GCP', categoryHint: 'previous_project', domain: 'tech', synonyms: ['gcp', 'google cloud'] },
-  { name: 'Docker', categoryHint: 'current_project', domain: 'tech', synonyms: ['docker', 'containerization'] },
-  { name: 'Kubernetes', categoryHint: 'current_project', domain: 'tech', synonyms: ['kubernetes', 'k8s'] },
-  { name: 'CI/CD', categoryHint: 'general', domain: 'tech', synonyms: ['ci/cd', 'cicd', 'continuous integration'] },
-  { name: 'Git', categoryHint: 'general', domain: 'tech', synonyms: ['git', 'github', 'gitlab'] },
-  { name: 'Kafka', categoryHint: 'current_project', domain: 'tech', synonyms: ['kafka', 'apache kafka'] },
-  { name: 'RabbitMQ', categoryHint: 'previous_project', domain: 'tech', synonyms: ['rabbitmq'] },
-  { name: 'GraphQL', categoryHint: 'current_project', domain: 'tech', synonyms: ['graphql'] },
-  { name: 'REST API', categoryHint: 'general', domain: 'tech', synonyms: ['rest api', 'restful', 'rest apis'] },
-  { name: 'Linux', categoryHint: 'general', domain: 'tech', synonyms: ['linux', 'ubuntu', 'centos'] },
-  { name: 'Elasticsearch', categoryHint: 'previous_project', domain: 'tech', synonyms: ['elasticsearch'] },
-  { name: 'Jenkins', categoryHint: 'previous_project', domain: 'tech', synonyms: ['jenkins'] },
-  { name: 'Terraform', categoryHint: 'previous_project', domain: 'tech', synonyms: ['terraform'] },
-  { name: 'Next.js', categoryHint: 'current_project', domain: 'tech', synonyms: ['next.js', 'nextjs'] },
-  { name: 'Selenium', categoryHint: 'previous_project', domain: 'tech', synonyms: ['selenium', 'selenium webdriver'] },
-  { name: 'Automation Testing', categoryHint: 'previous_project', domain: 'tech', synonyms: ['automation testing', 'test automation', 'sdet'] },
-
-  // --- Multi-Domain Professional & Enterprise Skills ---
-  { name: 'Blue Prism', categoryHint: 'current_project', domain: 'tech', synonyms: ['blue prism', 'blueprism'] },
-  { name: 'UiPath', categoryHint: 'current_project', domain: 'tech', synonyms: ['uipath', 'ui path'] },
-  { name: 'Automation Anywhere', categoryHint: 'current_project', domain: 'tech', synonyms: ['automation anywhere', 'aa rpa'] },
-  { name: 'Amazon DynamoDB', categoryHint: 'current_project', domain: 'tech', synonyms: ['dynamodb', 'dynamo db', 'dynamo database', 'dynamo data base', 'amazon dynamodb'] },
-  { name: 'Power BI', categoryHint: 'current_project', domain: 'tech', synonyms: ['power bi', 'powerbi', 'ms power bi'] },
-  { name: 'Supply Chain Management', categoryHint: 'current_project', domain: 'management', synonyms: ['supply chain management', 'scm', 'supply chain'] },
-  { name: 'Financial Planning and Analysis', categoryHint: 'current_project', domain: 'management', synonyms: ['financial planning and analysis', 'fp&a', 'fp & a'] },
-  { name: 'Generally Accepted Accounting Principles', categoryHint: 'current_project', domain: 'management', synonyms: ['generally accepted accounting principles', 'gaap'] },
-  { name: 'QuickBooks', categoryHint: 'current_project', domain: 'management', synonyms: ['quickbooks', 'quick books'] },
-  { name: 'AutoCAD', categoryHint: 'current_project', domain: 'tech', synonyms: ['autocad', 'auto cad'] },
-  { name: 'SolidWorks', categoryHint: 'current_project', domain: 'tech', synonyms: ['solidworks', 'solid works'] },
-  { name: 'Human Resource Management', categoryHint: 'current_project', domain: 'recruitment', synonyms: ['human resource management', 'hrm'] },
-  { name: 'Applicant Tracking System', categoryHint: 'current_project', domain: 'recruitment', synonyms: ['applicant tracking system', 'ats'] },
-  { name: 'Electronic Health Records', categoryHint: 'current_project', domain: 'management', synonyms: ['electronic health records', 'ehr', 'electronic medical records', 'emr'] },
-  { name: 'HIPAA Compliance', categoryHint: 'current_project', domain: 'management', synonyms: ['hipaa compliance', 'hipaa'] },
-  { name: 'Quality Assurance', categoryHint: 'current_project', domain: 'management', synonyms: ['quality assurance', 'qa'] },
-
-  // --- Management & Agile ---
-  { name: 'Project Management', categoryHint: 'general', domain: 'management', synonyms: ['project management', 'project roadmap'] },
-  { name: 'Agile / Scrum', categoryHint: 'general', domain: 'management', synonyms: ['agile', 'scrum', 'sprint planning'] },
-];
-
-const MONTH_MAP: Record<string, number> = {
-  jan: 1, january: 1,
-  feb: 2, february: 2,
-  mar: 3, march: 3,
-  apr: 4, april: 4,
-  may: 5,
-  jun: 6, june: 6,
-  jul: 7, july: 7,
-  aug: 8, august: 8,
-  sep: 9, sept: 9, september: 9,
-  oct: 10, october: 10,
-  nov: 11, november: 11,
-  dec: 12, december: 12,
-};
-
-export function parseExperienceDateRange(raw: string): {
-  startDate?: string;
-  endDate?: string;
-  durationMonths: number;
-} {
-  if (!raw) return { durationMonths: 12 };
-
-  const isCurrent = /present|till date|current|now|ongoing/i.test(raw);
-
-  const dateRegex = /(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?:'\d{2}|\b\d{4})\b/gi;
-  const matches = raw.match(dateRegex);
-
-  let startYear = 0, startMonth = 1;
-  let endYear = 0, endMonth = 1;
-
-  if (matches && matches.length >= 2) {
-    const p1 = matches[0].split(/\s+/);
-    startMonth = MONTH_MAP[p1[0].toLowerCase()] || 1;
-    startYear = parseInt(p1[1].replace("'", ''), 10);
-    if (startYear < 100) startYear += 2000;
-
-    const p2 = matches[1].split(/\s+/);
-    endMonth = MONTH_MAP[p2[0].toLowerCase()] || 1;
-    endYear = parseInt(p2[1].replace("'", ''), 10);
-    if (endYear < 100) endYear += 2000;
-  } else if (matches && matches.length === 1) {
-    const p1 = matches[0].split(/\s+/);
-    startMonth = MONTH_MAP[p1[0].toLowerCase()] || 1;
-    startYear = parseInt(p1[1].replace("'", ''), 10);
-    if (startYear < 100) startYear += 2000;
-
-    const now = new Date();
-    endYear = now.getFullYear();
-    endMonth = now.getMonth() + 1;
-  } else {
-    const years = raw.match(/\b(20\d{2}|19\d{2})\b/g);
-    if (years && years.length >= 2) {
-      startYear = parseInt(years[0], 10);
-      endYear = parseInt(years[1], 10);
-      startMonth = 1;
-      endMonth = 12;
-    } else if (years && years.length === 1) {
-      startYear = parseInt(years[0], 10);
-      endYear = new Date().getFullYear();
-      startMonth = 1;
-      endMonth = 12;
-    }
-  }
-
-  if (startYear > 0 && endYear > 0) {
-    let months = 1;
-    if (startYear === endYear) {
-      months = Math.max(1, (endMonth - startMonth) + 1);
-    } else {
-      months = Math.max(1, (endYear - startYear) * 12 + (endMonth - startMonth));
-    }
-
-    const startStr = `${startYear}-${String(startMonth).padStart(2, '0')}-01`;
-    const endStr = isCurrent ? undefined : `${endYear}-${String(endMonth).padStart(2, '0')}-01`;
-
-    return {
-      startDate: startStr,
-      endDate: endStr,
-      durationMonths: months,
-    };
-  }
-
-  return { durationMonths: 12 };
+export function parseExperienceDateRange(raw:string) {
+  const p = period(raw);
+  const iso = (month:number) => new Date(Date.UTC(Math.floor(month / 12), month % 12, 1)).toISOString().slice(0,10);
+  return { durationMonths:p.months ?? 0, startDate:p.interval ? iso(p.interval[0]) : undefined,
+    endDate:p.interval && !p.current ? iso(p.interval[1]) : undefined };
 }
 
 export function isFresherResumeText(text: string): boolean {
@@ -552,7 +196,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
         startDate: isFresherProfile ? undefined : (isCurrent ? '2022-01-01' : '2018-01-01'),
         endDate: isFresherProfile ? undefined : (isCurrent ? undefined : '2022-12-01'),
         isCurrent: isFresherProfile ? false : isCurrent,
-        durationMonths: isFresherProfile ? 0 : (isCurrent ? 24 : 48),
+        durationMonths: 0,
         description: projLines.slice(0, 3).join(' '),
         responsibilities: responsibilities.length > 0 ? responsibilities : [
           'Engineered core business components and microservices architecture.',
@@ -836,50 +480,16 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     }
   }
 
-  // Fallback if no projects or experience found
-  if (projects.length === 0) {
-    const fallbackRole = isFresherProfile
-      ? 'Graduate / Fresher'
-      : isRecruiterOrHR
-      ? 'Talent Acquisition Specialist'
-      : 'Software Engineer';
-    const fallbackSkills = isRecruiterOrHR ? ['IT Recruitment', 'Talent Acquisition', 'Sourcing', 'Team Handling'] : ['Python', 'SQL', 'Git'];
-
-    projects.push({
-      projectName: isFresherProfile
-        ? 'Academic / Personal Project'
-        : isRecruiterOrHR
-        ? 'Talent Acquisition & Recruitment Operations'
-        : 'Engineering Services',
-      role: fallbackRole,
-      clientOrCompany: isFresherProfile ? 'Academic / Personal Project' : 'Engineering Project',
-      isCurrent: !isFresherProfile,
-      durationMonths: isFresherProfile ? 0 : 12,
-      description: lines.slice(0, 3).join(' '),
-      responsibilities: [
-        'Managed core deliverables, cross-functional stakeholder collaboration, and delivery quality.',
-      ],
-      technologiesUsed: fallbackSkills,
-    });
-  }
-
   // Determine current title
   let currentTitle = headerTitle;
   if (!currentTitle && projects.length > 0 && projects[0].role) {
     currentTitle = projects[0].role;
   }
-  if (!currentTitle) {
-    if (isRecruiterOrHR) currentTitle = 'TA & People Operations';
-    else if (/it\s+support|desktop\s+support|network\s+support|cloud\s+support/i.test(text)) currentTitle = 'IT & Cloud Support';
-    else currentTitle = 'Software Engineer';
-  }
-
   // Calculate total experience directly from non-overlapping company/employment durations
   const companyExpYears = !isFresherProfile ? computeTotalCompanyExperienceYears(projects) : 0;
   if (companyExpYears > 0 && !isFresherProfile) {
     totalExperienceYears = companyExpYears;
-  } else if (totalExperienceYears === 0 && !isFresherProfile) {
-    totalExperienceYears = 1;
+
   }
 
   // 8. Skill Extraction with "Skills Hired" Isolation & 3-Category Mapping
@@ -959,26 +569,13 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       evidenceStrength = 'weak';
     }
 
-    const years =
-      totalExperienceYears === 0
-        ? 0
-        : category === 'current_project'
-        ? Math.max(2, Math.round(totalExperienceYears))
-        : category === 'previous_project'
-        ? Math.max(1, Math.round(totalExperienceYears * 0.6))
-        : 2;
-
     extractedSkills.push({
       skillName: sk.name,
       normalizedSkillName: sk.name.toLowerCase(),
       category,
       evidenceStrength,
-      yearsExperience: years,
-      responsibilityEvidence: allRespMatches.length > 0 ? allRespMatches.slice(0, 2) : [
-        totalExperienceYears === 0
-          ? `Practiced in academic / hands-on lab for ${associatedProjects[0] || 'coursework'}.`
-          : `Demonstrated in professional deliverables for ${associatedProjects[0] || 'client accounts'}.`
-      ],
+      yearsExperience: 0,
+      responsibilityEvidence: allRespMatches.slice(0, 2),
       projectNames: associatedProjects,
     });
   }
@@ -1020,13 +617,8 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
           normalizedSkillName: normalized,
           category,
           evidenceStrength,
-          yearsExperience:
-            totalExperienceYears === 0
-              ? 0
-              : category === 'current_project'
-              ? totalExperienceYears
-              : Math.max(1, Math.round(totalExperienceYears * 0.6)),
-          responsibilityEvidence: inCurrent ? [`Demonstrated in active deliverables for ${currentProj?.projectName || 'current project'}.`] : [],
+          yearsExperience: 0,
+          responsibilityEvidence: [],
           projectNames: inCurrent && currentProj ? [currentProj.projectName] : [],
         });
       }
@@ -1095,10 +687,6 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     }
   }
 
-  if (certifications.length === 0) {
-    certifications.push(isRecruiterOrHR ? 'Certified Talent Acquisition Professional' : 'Certified AI & Software Practitioner');
-  }
-
   const summarySectionMatch = text.match(/(?:Professional\s+Summary|Summary|Career\s+Objective)\s*:?\s*\r?\n\s*([\s\S]{20,1200}?)(?=\r?\n\s*(?:TECHNICAL\s+SKILLS|SKILLS|WORK\s+EXPERIENCE|EXPERIENCE|EDUCATION|TECHNICAL\s+PROJECTS|PROJECTS|$))/i);
   const cleanSummary = summarySectionMatch
     ? summarySectionMatch[1].replace(/\s+/g, ' ').trim()
@@ -1113,7 +701,7 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
     currentTitle,
     totalExperienceYears,
     currentCity,
-    summary: cleanSummary || `${fullName} is a professional ${currentTitle} with verified project evidence.`,
+    summary: summarySectionMatch ? cleanSummary : '',
     education,
     certifications,
     projects,

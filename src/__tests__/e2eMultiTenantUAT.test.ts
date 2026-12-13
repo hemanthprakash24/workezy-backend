@@ -78,6 +78,9 @@ describe('Multi-Tenant End-to-End User Acceptance Test (UAT) Suite', () => {
       vi.spyOn(CandidateProject, 'find').mockResolvedValue([] as any);
       vi.spyOn(CandidateSkill, 'find').mockResolvedValue([] as any);
       vi.spyOn(CandidateSkill, 'updateMany').mockResolvedValue({} as any);
+      // This suite mocks every model. The upload integration suite exercises a real transaction.
+      vi.spyOn(mongoose.connection, 'transaction').mockImplementation(async (work: any) => work({}));
+      vi.spyOn(CandidateMatch, 'updateMany').mockResolvedValue({} as any);
 
       // Confirm profile
       const response = await request(app)

@@ -83,9 +83,15 @@ describe('Workessy — Ollama Integration & AI Provider Architecture Suite', () 
     }, 35000);
 
     it('enforces request timeout when Ollama server fails to respond in time', async () => {
-      // Connect to non-routable blackhole address with 500ms timeout
-      const provider = new OllamaProvider('http://10.255.255.1:11434', 'qwen2.5:3b', { timeoutMs: 500 });
-      await expect(provider.generateText('Test timeout', { timeoutMs: 300 })).rejects.toThrow(/timed out|aborted/i);
+      // Simulate a stalled server. Immediate network refusal does not exercise cancellation.
+      const provider = new OllamaProvider('http://127.0.0.1:11434', 'qwen2.5:3b', { timeoutMs: 500 });
+      const stall=vi.spyOn(globalThis,'fetch').mockImplementation((_url,init)=>new Promise((_resolve,reject)=>{
+        init?.signal?.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError')),{once:true});
+      }));
+      try {
+        await expect(provider.generateText('Test timeout', { timeoutMs: 300 })).rejects.toThrow(/timed out|aborted/i);
+        expect(stall.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      } finally {stall.mockRestore()}
     });
   });
 
