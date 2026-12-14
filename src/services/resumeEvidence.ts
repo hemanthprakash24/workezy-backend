@@ -70,7 +70,7 @@ const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 const headingLabel = (s:string) => s.trim().replace(/^(projects|education|skills|experience)\s+[\d~_=. -]{4,}$/i,'$1').replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu,'').replace(/\s+/g,' ');
 const key = (s: string) =>
   norm(s)
-    .replace(/^rest(?:ful)?[ -]?apis?$/, 'rest api')
+    .replace(/^rest(?:ful)?[ -]?apis?(?:\s+development)?$/, 'rest api')
     .replace(/^apache kafka$/, 'kafka');
 const pattern = (s: string) =>
   new RegExp('(?<![\\p{L}\\d])' + s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&') + '(?![\\p{L}\\d])', 'iu');
@@ -648,18 +648,31 @@ export function groundResume(
       !/\d+\s+(years?|months?)\b/i.test(s.skillName) &&
       !/^(?:backend\s+services?|frontend\s+services?|web\s+applications?|mobile\s+applications?|core\s+modules?)$/i.test(s.skillName.trim())
     ) {
-      names.add(s.skillName);
+      if (s.skillName.includes('/') && !/\b(ci\/cd|ai\s*\/\s*ml|ui\/ux|b2b\/b2c)\b/i.test(s.skillName)) {
+        for (const sub of s.skillName.split('/').map((t) => t.trim()).filter(Boolean)) names.add(sub);
+      } else {
+        names.add(s.skillName);
+      }
     }
   const skills = new Map<string, ExtractedSkill & { sourceLine: number; evidenceType: string }>();
   const owners = new Map(entries.flatMap((e) => e.source.map((s) => [s, e] as const)));
   for (const name of [...names].filter(Boolean).slice(0, 350)) {
     const id = key(name);
-    const rx =
+    const semanticRx =
       id === 'rest api'
-        ? /\bREST(?:ful)?[ -]?APIs?\b/i
+        ? /\bREST(?:ful)?[ -]?APIs?(?:\s+Development)?\b/i
         : id === 'kafka'
           ? /\b(?:Apache )?Kafka\b/i
-          : pattern(name);
+          : id === 'technical leadership'
+            ? /\b(?:technical\s+leadership|led\s+technical\s+delivery|mentoring\s+(?:a\s+)?team|mentored\s+.*developers)\b/i
+            : id === 'database schema design'
+              ? /\b(?:database\s+schema\s+design|database\s+schemas?|optimized\s+.*schemas?|data\s+modeling)\b/i
+              : id === 'api integration'
+                ? /\b(?:api\s+integration|integrated\s+[^\n.]*?apis?|integrating\s+[^\n.]*?apis?)\b/i
+                : id === 'code review'
+                  ? /\b(?:code\s+reviews?|reviewing\s+code|peer\s+reviews?)\b/i
+                  : null;
+    const rx = semanticRx || pattern(name);
     for (const src of sources) {
       if (!rx.test(src.text) || !eligible(src) || (!explicit(src) && !literalIds.has(id)) ||
           /\b(?:no experience (?:in|with)|not familiar with|never used)\b/i.test(src.text))
@@ -679,6 +692,7 @@ export function groundResume(
         owner && !owner.employment && owner.type === 'project' && owner.company
           ? jobs.find((job) => norm(job.company) === norm(owner.company))
           : undefined;
+      const hasNamedProjectEvidence = Boolean(direct && owner && !owner.employment && owner.type === 'project');
       const professional =
         direct &&
         (jobs.includes(owner!) || !!employer) &&
@@ -698,7 +712,7 @@ export function groundResume(
             ),
         );
       const usageMonths = usage ? period(usage).stated : null;
-      const category = professional ? (owner!.current ? 'current_project' : 'previous_project') : 'general';
+      const category = (professional || hasNamedProjectEvidence) ? (owner!.current ? 'current_project' : 'previous_project') : 'general';
       const evidenceStrength = direct ? 'strong' : owner && !indirect ? 'partial' : 'weak';
       const prev = skills.get(id);
       if (
@@ -709,7 +723,7 @@ export function groundResume(
       )
         continue;
       skills.set(id, {
-        skillName: rx.exec(src.text)?.[0] || name,
+        skillName: semanticRx ? (id === 'rest api' ? 'REST APIs' : name) : (rx.exec(src.text)?.[0] || name),
         normalizedSkillName: id,
         category,
         evidenceStrength,
@@ -767,7 +781,14 @@ export function groundResume(
     portfolioUrl: find(fallback.portfolioUrl),
     summary: lines('summary').join(' '),
     education,
-    certifications: lines('certifications'),
+    certifications: (fallback.certifications && fallback.certifications.length > 0
+      ? fallback.certifications
+      : lines('certifications')
+          .join(' ')
+          .split(/[,;|]/)
+          .map((c) => c.trim())
+          .filter((c) => c.length > 2 && !/^development$/i.test(c) && !/^activities\s*&?\s*achievements/i.test(c))
+    ),
     totalExperienceYears: total / 12,
     projects,
     skills: [...skills.values()],

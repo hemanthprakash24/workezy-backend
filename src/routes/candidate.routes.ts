@@ -814,9 +814,22 @@ router.put('/projects/:projectId', requireAuth, requireRole(ROLES.CANDIDATE), as
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
+    const { projectName, clientOrCompany, role, startDate, endDate, isCurrent, durationMonths, description, responsibilities, technologiesUsed } = req.body;
+    const updates: Record<string, any> = {};
+    if (projectName !== undefined) updates.projectName = projectName;
+    if (clientOrCompany !== undefined) updates.clientOrCompany = clientOrCompany;
+    if (role !== undefined) updates.role = role;
+    if (startDate !== undefined) updates.startDate = startDate ? new Date(startDate) : undefined;
+    if (endDate !== undefined) updates.endDate = endDate ? new Date(endDate) : undefined;
+    if (isCurrent !== undefined) updates.isCurrent = Boolean(isCurrent);
+    if (durationMonths !== undefined) updates.durationMonths = Math.max(0, Number(durationMonths) || 0);
+    if (description !== undefined) updates.description = description;
+    if (Array.isArray(responsibilities)) updates.responsibilities = responsibilities;
+    if (Array.isArray(technologiesUsed)) updates.technologiesUsed = technologiesUsed;
+
     const project = await CandidateProject.findOneAndUpdate(
       { _id: req.params.projectId, candidateId: candidate._id },
-      { $set: req.body },
+      { $set: updates },
       { new: true }
     );
 
@@ -874,6 +887,37 @@ router.post('/skills', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
     });
 
     res.status(201).json({ success: true, message: 'Skill added successfully.', skill });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/skills/:skillId', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+
+    const { years, months, yearsExperience } = req.body;
+    let resolvedYears = Number(yearsExperience || 0);
+    if (years !== undefined || months !== undefined) {
+      const y = Math.max(0, Math.floor(Number(years || 0)));
+      const m = Math.min(11, Math.max(0, Math.floor(Number(months || 0))));
+      resolvedYears = Math.round(((y * 12 + m) / 12) * 100) / 100;
+    }
+
+    const skill = await CandidateSkill.findOneAndUpdate(
+      { _id: req.params.skillId, candidateId: candidate._id },
+      {
+        $set: {
+          yearsExperience: Math.max(0, resolvedYears),
+          candidateConfirmed: true,
+        },
+      },
+      { new: true }
+    );
+    if (!skill) return res.status(404).json({ success: false, message: 'Skill not found.' });
+
+    res.json({ success: true, message: 'Skill duration updated.', skill });
   } catch (err) {
     next(err);
   }
