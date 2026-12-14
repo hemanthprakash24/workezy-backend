@@ -654,9 +654,22 @@ export function groundResume(
         names.add(s.skillName);
       }
     }
+  const normalizedNames = new Set<string>();
+  const compoundAllowRx = /\b(ci\/cd|ai\s*\/\s*ml|ui\s*\/\s*ux|b2b\/b2c|tcp\/ip|s\/4hana)\b/i;
+  for (const rawName of names) {
+    const trimmed = (rawName || '').trim();
+    if (!trimmed) continue;
+    if (trimmed.includes('/') && !compoundAllowRx.test(trimmed)) {
+      for (const part of trimmed.split('/').map((t) => t.trim()).filter((t) => t.length >= 2)) {
+        normalizedNames.add(part);
+      }
+    } else {
+      normalizedNames.add(trimmed);
+    }
+  }
   const skills = new Map<string, ExtractedSkill & { sourceLine: number; evidenceType: string }>();
   const owners = new Map(entries.flatMap((e) => e.source.map((s) => [s, e] as const)));
-  for (const name of [...names].filter(Boolean).slice(0, 350)) {
+  for (const name of [...normalizedNames].filter(Boolean).slice(0, 350)) {
     const id = key(name);
     const semanticRx =
       id === 'rest api'
