@@ -691,11 +691,14 @@ export function extractWithRuleBasedEngine(text: string): ExtractedResumeData {
       if (!certifications.includes(cleanCert)) certifications.push(cleanCert);
     }
   }
-  const certLineMatch = textForSkills.match(/(?:^|\n)\s*Certifications?\s*:\s*([^\n]+)/i);
+  const certLineMatch = textForSkills.match(/(?:^|\n)\s*Certifications?\s*:\s*([\s\S]+?)(?=(?:\r?\n\s*(?:Activities(?:\s*&\s*Achievements)?|Achievements|Education|Projects|Experience|Declaration|Summary)\s*:|$))/i);
   if (certLineMatch) {
-    for (const rawCert of certLineMatch[1].split(/[,;|]/)) {
+    const joinedCerts = certLineMatch[1].replace(/\r?\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    for (const rawCert of joinedCerts.split(/[,;|]/)) {
       const cleanCert = rawCert.replace(/^[•\-\*]\s*/, '').trim();
-      if (cleanCert.length > 2 && !certifications.includes(cleanCert)) certifications.push(cleanCert);
+      if (cleanCert.length > 2 && !/^development$/i.test(cleanCert) && !certifications.includes(cleanCert)) {
+        certifications.push(cleanCert);
+      }
     }
   }
 

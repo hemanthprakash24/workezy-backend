@@ -75,7 +75,25 @@ const key = (s: string) =>
 const pattern = (s: string) =>
   new RegExp('(?<![\\p{L}\\d])' + s.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&') + '(?![\\p{L}\\d])', 'iu');
 type Source = { line: number; text: string; section: string };
-const literalSkills = [...new Set([...SKILL_CATALOG.map(s=>s.name), 'HTML', 'CSS', 'MySQL', 'MongoDB', 'Docker'])]
+const literalSkills = [
+  ...new Set([
+    ...SKILL_CATALOG.map((s) => s.name),
+    'HTML',
+    'CSS',
+    'MySQL',
+    'MongoDB',
+    'Docker',
+    'Nginx',
+    'Ubuntu',
+    'Elasticsearch',
+    'Kibana',
+    'Google Maps APIs',
+    'Database Schema Design',
+    'Technical Leadership',
+    'Mentoring',
+    'Code Review',
+  ]),
+]
   .filter(s=>s.length>2).map(name=>({name,rx:pattern(name)}));
 type Entry = {
   name: string;
@@ -586,11 +604,10 @@ export function groundResume(
     return bullets;
   };
   const entryToProject = (e: (typeof entries)[number]) => {
-    const coveringJob = !e.employment ? findCoveringJob(e) : undefined;
     return {
-      projectName: e.employment ? (e.role ? `${e.role} — ${e.company || e.name}` : e.company || e.name) : e.name,
-      clientOrCompany: e.company || coveringJob?.company || undefined,
-      role: e.role || coveringJob?.role || '',
+      projectName: e.name,
+      clientOrCompany: e.company || undefined,
+      role: e.role || '',
       startDate: e.interval ? isoMonth(e.interval[0]) : undefined,
       endDate: e.end && e.interval ? isoMonth(e.interval[1]) : undefined,
       isCurrent: e.current === true,
@@ -599,7 +616,7 @@ export function groundResume(
       responsibilities: reconstructBullets(
         e.source
           .slice(1)
-          .filter((s) => !s.text.includes(':') && s.text.search(dateToken) !== 0)
+          .filter((s) => !s.text.includes(':') && s.text.search(dateToken) < 0)
           .map((s) => s.text)
       ),
       technologiesUsed: e.source
@@ -613,10 +630,7 @@ export function groundResume(
         ),
     };
   };
-  const projects = [
-    ...jobs.map(entryToProject).filter((p) => p.responsibilities.length > 0 || p.technologiesUsed.length > 0),
-    ...entries.filter((e) => !e.employment).map(entryToProject),
-  ];
+  const projects = entries.filter((e) => !e.employment).map(entryToProject);
   // An unrecognised heading is common in OCR. Only use literal catalogue terms
   // outside recognised sections, never infer employment or proficiency from them.
   const explicit=(s:Source)=>['work','skills','summary','project','certifications'].includes(s.section);
@@ -658,7 +672,7 @@ export function groundResume(
       const direct =
         owner &&
         !indirect &&
-        /\b(built|implemented|developed|deployed|managed|processed|led|designed|maintained|operated|created|used|audited|delivered|configured|engineered|performed|automated|analyzed|using)\b/i.test(
+        /\b(built|implemented|developed|deployed|managed|processed|led|designed|maintained|operated|created|used|audited|delivered|configured|engineered|performed|automated|analyzed|using|streamlined|integrated|mentored|mentoring|reviewing|reviewed|optimized|optimizing|coordinated|coordinating|architected)\b/i.test(
           src.text,
         );
       const employer =
