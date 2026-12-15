@@ -68,6 +68,9 @@ export interface ICandidate extends Document {
   extractedProfileAt?: Date;
   resumeIntelligence?: import('../services/resumeEvidence.js').ResumeIntelligence;
   parserVersion?: string;
+  extractionStatus?: 'verified' | 'needs_review' | 'degraded' | 'failed';
+  extractionProvider?: string;
+  extractionModel?: string;
   isProfileConfirmed: boolean;
   confirmedAt?: Date;
   extractedProfileSnapshot?: Record<string, any>;
@@ -207,6 +210,17 @@ const CandidateSchema = new Schema<ICandidate>(
     parserVersion: {
       type: String,
       default: '2.1.0',
+    },
+    extractionStatus: {
+      type: String,
+      enum: ['verified', 'needs_review', 'degraded', 'failed'],
+      default: 'verified',
+    },
+    extractionProvider: {
+      type: String,
+    },
+    extractionModel: {
+      type: String,
     },
     isProfileConfirmed: {
       type: Boolean,

@@ -22,6 +22,10 @@ import { StorageServiceFactory } from '../services/storageService.js';
 import { Subscription } from '../models/Subscription.js';
 import { Payment } from '../models/Payment.js';
 import { validateFileContent } from '../utils/fileValidation.js';
+import { computeSha256 } from '../services/extractionCacheService.js';
+import { ExtractionQueueService } from '../services/extractionQueueService.js';
+import { ExtractionJob } from '../models/ExtractionJob.js';
+import { SystemSettings } from '../models/SystemSettings.js';
 
 const router = Router();
 import { period,professionalMonths } from '../services/resumeEvidence.js';
@@ -108,6 +112,30 @@ async function invalidateMatches(candidateId: mongoose.Types.ObjectId, session: 
 }
 
 
+// 1b. Async Upload Processing Status (owner-authorized)
+router.get('/upload-status/:jobId', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId }).select('_id').lean();
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    const job = await ExtractionJob.findOne({
+      jobId: req.params.jobId,
+      ownerId: candidate._id.toString(),
+    }).lean<any>();
+    if (!job) return res.status(404).json({ success: false, message: 'Upload job not found.' });
+    res.json({
+      success: true,
+      jobId: job.jobId,
+      status: job.status,
+      attempts: job.attempts,
+      errorCode: job.errorCode,
+      errorMessage: job.errorMessage,
+      updatedAt: job.updatedAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // 1. Upload & Parse Resume with Durable Storage Pipeline
 router.post(
   '/upload-resume',
@@ -153,6 +181,15 @@ router.post(
       }
 
       attempt.failure='databaseError';
+      const launchSettings = await SystemSettings.findOne().select('launchControls').lean<any>();
+      if (launchSettings?.launchControls?.maintenanceMode || launchSettings?.launchControls?.allowResumeUploads === false) {
+        await settleAttempt(attempt, 'parserError');
+        return res.status(503).json({
+          success: false,
+          code: 'UPLOADS_PAUSED',
+          message: 'Resume uploads are temporarily paused for maintenance. Please try again shortly.',
+        });
+      }
       let candidate = await Candidate.findOne({ userId: req.user?.userId });
       if (!candidate) {
         candidate = await Candidate.create({
@@ -182,11 +219,62 @@ router.post(
         });
       }
 
-      // 3. Parse Resume Intelligence
+      // 3. Parse Resume Intelligence (or enqueue durable async job when requested)
+      const fileHash = computeSha256(req.file.buffer);
+      const isAsyncRequested =
+        req.query.async === 'true' || req.headers['x-async-processing'] === 'true';
+
+      if (isAsyncRequested) {
+        const storageService = StorageServiceFactory.getStorageService();
+        const storageResult = await storageService.uploadFile(
+          req.file.buffer,
+          req.file.originalname,
+          validation.detectedMime || req.file.mimetype,
+          'resumes'
+        );
+        const job = await ExtractionQueueService.enqueueJob({
+          ownerId: candidate._id.toString(),
+          tenantScope: `candidate:${candidate._id.toString()}`,
+          documentId: candidate._id.toString(),
+          contentHash: fileHash,
+          jobType: 'resume_extract',
+          idempotencyKey: req.header('Idempotency-Key') || undefined,
+          storagePath: storageResult.storagePath,
+          originalFileName: req.file.originalname,
+          mimeType: validation.detectedMime || req.file.mimetype,
+          payload: { rawTextLength: rawText.length },
+        });
+        await settleAttempt(attempt, 'accepted');
+        return res.status(202).json({
+          success: true,
+          async: true,
+          jobId: job.jobId,
+          status: job.status,
+          message: 'Resume uploaded successfully and queued for AI analysis.',
+        });
+      }
+
       attempt.failure='parserError';
-      const extractedProfile = await ResumeParserService.parseResumeIntelligence(rawText);
+      const extractedProfile = await ResumeParserService.parseResumeIntelligence(rawText, {
+        tenantScope: `candidate:${candidate._id.toString()}`,
+        fileHash,
+      });
       attempt.counts.parsed=1;
       auditExtraction(extractedProfile,rawText,attempt.counts);
+
+      if (
+        (extractedProfile.intelligence?.diagnostics as Record<string, number> | undefined)?.degraded === 1 &&
+        process.env.NODE_ENV !== 'test' &&
+        process.env.ALLOW_DEGRADED_RESUME_FALLBACK !== 'true'
+      ) {
+        await settleAttempt(attempt, 'parserError');
+        return res.status(503).json({
+          success: false,
+          code: 'EXTRACTION_UNAVAILABLE_RETRY',
+          message:
+            'Our AI resume extractor is temporarily unavailable. Your existing profile was preserved; please retry shortly.',
+        });
+      }
 
       const emailMatches = extractedProfile.email && extractedProfile.email.toLowerCase() === (candidate.email || req.user?.email || '').toLowerCase();
       const sameName = extractedProfile.fullName && extractedProfile.fullName.toLowerCase().trim() === (candidate.fullName || '').toLowerCase().trim();

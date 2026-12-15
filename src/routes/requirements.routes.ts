@@ -20,6 +20,10 @@ import { upload } from '../middleware/upload.js';
 import { validateFileContent } from '../utils/fileValidation.js';
 import { ResumeParserService, JdExtractionError } from '../services/resumeParser.js';
 import { SkillKnowledgeService } from '../services/skillKnowledgeService.js';
+import { ExtractionQueueService } from '../services/extractionQueueService.js';
+import { ExtractionJob } from '../models/ExtractionJob.js';
+import { computeSha256 } from '../services/extractionCacheService.js';
+import { SystemSettings } from '../models/SystemSettings.js';
 import { StorageServiceFactory } from '../services/storageService.js';
 import { UpstashRedisService, UpstashRateLimitStore } from '../services/upstashRedisService.js';
 import { ApplicationNotificationService } from '../services/applicationNotificationService.js';
@@ -521,6 +525,7 @@ router.post(
       const analyzed = analyzeNow
         ? await JDIntelligenceService.analyzeJobDescription(inputTitle, rawText, {
             preserveManualTitle: Boolean(inputTitle),
+            tenantScope: `agency:${String((req as any).agencyId || req.user?.userId || 'global')}`,
           })
         : null;
 
@@ -557,8 +562,38 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
       });
     }
 
+    const launchSettings = await SystemSettings.findOne().select('launchControls').lean<any>();
+    if (launchSettings?.launchControls?.maintenanceMode || launchSettings?.launchControls?.pauseJdProcessing) {
+      return res.status(503).json({
+        success: false,
+        code: 'JD_PROCESSING_PAUSED',
+        message: 'JD AI analysis is temporarily paused for maintenance.',
+      });
+    }
+
+    const agencyScope = `agency:${String((req as any).agencyId || (req as any).user?.userId || 'global')}`;
+    if (req.query.async === 'true' || req.headers['x-async-processing'] === 'true') {
+      const job = await ExtractionQueueService.enqueueJob({
+        ownerId: String((req as any).agencyId || (req as any).user?.userId || 'global'),
+        tenantScope: agencyScope,
+        documentId: computeSha256(`${title || ''}\n${description}`).slice(0, 24),
+        contentHash: computeSha256(`${title || ''}\n${description}`),
+        jobType: 'jd_extract',
+        priority: 1,
+        idempotencyKey: req.header('Idempotency-Key') || undefined,
+        payload: { title: title || '', description, preserveManualTitle: Boolean(preserveManualTitle) },
+      });
+      return res.status(202).json({
+        success: true,
+        async: true,
+        jobId: job.jobId,
+        status: job.status,
+      });
+    }
+
     const analyzed = await JDIntelligenceService.analyzeJobDescription(title || '', description, {
       preserveManualTitle: Boolean(preserveManualTitle),
+      tenantScope: agencyScope,
     });
     res.json({ success: true, analysis: analyzed });
   } catch (err: any) {
@@ -570,6 +605,24 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
     ) {
       return res.status(400).json({ success: false, message: err.message });
     }
+    next(err);
+  }
+});
+
+router.get('/analyze-status/:jobId', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
+  try {
+    const ownerId = String((req as any).agencyId || (req as any).user?.userId || 'global');
+    const job = await ExtractionJob.findOne({ jobId: req.params.jobId, ownerId, jobType: 'jd_extract' }).lean<any>();
+    if (!job) return res.status(404).json({ success: false, message: 'JD analysis job not found.' });
+    res.json({
+      success: true,
+      jobId: job.jobId,
+      status: job.status,
+      analysis: job.resultSummary?.analysis || null,
+      errorCode: job.errorCode,
+      errorMessage: job.errorMessage,
+    });
+  } catch (err) {
     next(err);
   }
 });

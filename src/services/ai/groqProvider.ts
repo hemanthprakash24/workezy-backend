@@ -41,23 +41,40 @@ export class GroqProvider implements IAIProvider {
         model: this.model,
         messages: [{ role: 'user', content: prompt }],
         temperature: options?.temperature ?? 0.2,
-        max_tokens: options?.maxTokens ?? 4096,
+        max_tokens: options?.maxTokens ?? (options?.jsonMode ? 8192 : 4096),
+        ...(options?.jsonMode ? { response_format: { type: 'json_object' } } : {}),
       }),
+      signal: AbortSignal.timeout(30000),
     });
 
     if (!response.ok) {
       const err = await response.text();
-      throw new Error(`Groq API error (${response.status}): ${err}`);
+      const retryAfter = Number(response.headers.get('retry-after') || 0);
+      const errObj: any = new Error(`Groq API error (${response.status}): ${err}`);
+      errObj.statusCode = response.status;
+      if (retryAfter > 0) errObj.retryAfterSeconds = retryAfter;
+      throw errObj;
     }
 
     const data: any = await response.json();
     captureUsage(data);
+    (this as any).lastResponseMeta = {
+      inputTokens: data?.usage?.prompt_tokens,
+      outputTokens: data?.usage?.completion_tokens,
+      reasoningTokens: data?.usage?.completion_tokens_details?.reasoning_tokens,
+      remainingRequests: Number(response.headers.get('x-ratelimit-remaining-requests') ?? NaN),
+      remainingTokens: Number(response.headers.get('x-ratelimit-remaining-tokens') ?? NaN),
+    };
+    const finishReason = data.choices?.[0]?.finish_reason;
+    if (finishReason === 'length') {
+      throw new Error(`Groq API response truncated (finish_reason=length) for model ${this.model}`);
+    }
     return data.choices?.[0]?.message?.content || '';
   }
 
   async generateJSON<T>(prompt: string, schemaDescription?: string): Promise<T> {
     const fullPrompt = `${prompt}\n\nStrict requirement: Output pure JSON only without formatting wrappers.\n${schemaDescription || ''}`;
-    const text = await this.generateText(fullPrompt, { jsonMode: true, temperature: 0.1 });
+    const text = await this.generateText(fullPrompt, { jsonMode: true, temperature: 0.1, maxTokens: 8192 });
     const clean = text.replace(/```json\n?|\n?```/g, '').trim();
     const jsonMatch = clean.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
     const toParse = jsonMatch ? jsonMatch[0] : clean;

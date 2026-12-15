@@ -13,6 +13,12 @@ import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import mongoose from 'mongoose';
 import { wrapUntrustedDocument, validateAndBoundResumeOutput } from '../utils/aiSecurity.js';
+import { extractStructuredPdfDocument, DocumentLimitError } from './documentIngestion.js';
+import { extractCanonicalWithLlm } from './llmResumeExtractor.js';
+import { verifyAndGroundCanonicalProfile, canonicalToExtractedResumeData } from './groundingVerifier.js';
+import { runTargetedAutoCorrection, assessAuditEscalation } from './independentResumeAuditor.js';
+import { ExtractionCacheService, computeSha256, normalizeTextForHash } from './extractionCacheService.js';
+import { CANONICAL_SCHEMA_VERSION, EXTRACTION_PROMPT_VERSION } from '../types/canonicalResume.js';
 
 import { PARSER_VERSION, captureUsage, monitorProvider, uploadScope, increment } from './resumeTelemetry.js';
 
@@ -80,7 +86,7 @@ export class ResumeParserService {
         text = isBuf ? input.toString('utf-8') : fs.readFileSync(input, 'utf-8');
       }
     } catch (err: any) {
-      if(err?.code==='OCR_BUSY') throw err;
+      if (err?.code === 'OCR_BUSY' || err instanceof DocumentLimitError) throw err;
       console.warn('[ResumeParser] Document decoding failed.');
       // Synthetic archive fixtures contain plain text and are restricted to unit tests.
       text = process.env.NODE_ENV === 'test' && isBuf ? input.toString('utf8') : '';
@@ -212,50 +218,41 @@ export class ResumeParserService {
    */
   static async extractTextWithPdfJs(fileBuffer: Buffer): Promise<string> {
     try {
-      const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
-      const loadingTask = pdfjs.getDocument({
-        data: new Uint8Array(fileBuffer),
-        verbosity: 0,
-        useSystemFonts: true,
+      const structured = await extractStructuredPdfDocument(fileBuffer, async (doc, pageNumber) => {
+        return this.readSingleImagePage(doc, pageNumber);
       });
-      const doc = await loadingTask.promise;
-      try {
-        const pages:string[] = [];
-        for (let i = 1; i <= doc.numPages; i++) {
-          const page = await doc.getPage(i);
-          const content = await page.getTextContent();
-          let text = '', right = 0, baseline = 0;
-          for (const item of content.items) {
-            if (!('str' in item)) continue;
-            const [, , , , x, y] = item.transform;
-            if (text && !text.endsWith('\n')) {
-              if (Math.abs(y-baseline) > Math.max(4,item.height*.65)) text += '\n';
-              else if (x-right > Math.max(10,item.height)) text += '\t';
-              else if (x-right > 1 && !/\s$/.test(text)) text += ' ';
-            }
-            // PDF.js may represent a column gap as a single wide space.
-            const wideSpace = item.str === ' ' && item.width > Math.max(10, Math.abs(item.transform[3]));
-            text += wideSpace ? '\t' : item.str;
-            if (item.hasEOL) text += '\n';
-            baseline = y;
-            right = x + item.width;
-          }
-          pages.push(text);
-          page.cleanup();
-        }
-        const embedded=pages.join('\n\f\n').trim();
-        if(embedded.length<50 && doc.numPages<=5 && process.env.RESUME_LOCAL_OCR !== 'false'){
-          const recognized=await this.readImagePages(doc);
-          if(recognized.length>embedded.length)return recognized;
-        }
-        return embedded;
-      } finally {
-        await loadingTask.destroy();
-      }
+      return structured.fullText;
     } catch (err: any) {
-      if(err?.code==='OCR_BUSY') throw err;
+      if (err?.code === 'OCR_BUSY' || err instanceof DocumentLimitError) throw err;
       console.warn('[ResumeParser] PDF text extraction failed.');
       return '';
+    }
+  }
+
+  private static async readSingleImagePage(doc: any, pageNumber: number): Promise<string> {
+    if (this.ocrBusy) throw Object.assign(new Error('Document recognition is busy. Please retry shortly.'), { code: 'OCR_BUSY', statusCode: 503 });
+    this.ocrBusy = true;
+    let worker: Awaited<ReturnType<typeof createWorker>> | undefined;
+    try {
+      const { langPath } = createRequire(__filename)('@tesseract.js-data/eng');
+      worker = await createWorker('eng', 1, { langPath: langPath + '_best_int', cacheMethod: 'none', gzip: true });
+      const page = await doc.getPage(pageNumber);
+      const size = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(2.5, 2200 / Math.max(size.width, size.height)) });
+      const surface = doc.canvasFactory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+      try {
+        await page.render({ canvasContext: surface.context, viewport }).promise;
+        const result = await worker.recognize(surface.canvas.toBuffer('image/png'));
+        return result.data.confidence >= 45 ? result.data.text : '';
+      } finally {
+        doc.canvasFactory.destroy(surface);
+        page.cleanup();
+      }
+    } catch {
+      return '';
+    } finally {
+      await worker?.terminate().catch(() => undefined);
+      this.ocrBusy = false;
     }
   }
 
@@ -384,109 +381,112 @@ export class ResumeParserService {
   /**
    * Parse resume text into structured Workessy profile with 3-category skills & evidence strength.
    */
-  static async parseResumeIntelligence(rawText: string): Promise<ExtractedResumeData> {
+  /**
+   * Parse resume text into structured Workezzy profile using LLM-first semantic extraction,
+   * source-grounding verification, and bounded independent quality auditing.
+   */
+  static async parseResumeIntelligence(
+    rawText: string,
+    options?: { tenantScope?: string; fileHash?: string }
+  ): Promise<ExtractedResumeData> {
     const counters = uploadScope.getStore();
-    const resumeEnvelope = wrapUntrustedDocument('RESUME', rawText, 10000);
-    const prompt = `
-Extract structured candidate resume intelligence accurately from the entire resume.
-${resumeEnvelope.securityInstruction}
+    const pageCount = Math.max(1, rawText.split('\f').length);
+    const contentHash = computeSha256(normalizeTextForHash(rawText));
 
-Quote exact source strings. Leave unsupported information empty.
-Separate named projects from employment. Never create a project to represent a job.
-Include unfamiliar functional and technical skills. Only quote responsibilities verbatim.
-Never infer skill duration from a project.
-
-Resume Document:
-${resumeEnvelope.wrappedContent}
-`;
-
-    const schemaDescription = `
-Return a JSON object conforming to:
-{
-  "fullName": string,
-  "email": string,
-  "phone": string,
-  "linkedinUrl": string,
-  "githubUrl": string,
-  "currentTitle": string,
-  "totalExperienceYears": number,
-  "currentCity": string,
-  "summary": string,
-  "education": [
-    {
-      "degree": string,
-      "fieldOfStudy": string,
-      "institution": string,
-      "graduationYear": number
-    }
-  ],
-  "projects": [
-    {
-      "projectName": string,
-      "clientOrCompany": string,
-      "role": string,
-      "startDate": string,
-      "endDate": string,
-      "durationMonths": number,
-      "isCurrent": boolean,
-      "description": string,
-      "responsibilities": [string],
-      "technologiesUsed": [string]
-    }
-  ],
-  "skills": [
-    {
-      "skillName": string,
-      "normalizedSkillName": string,
-      "category": "current_project" | "previous_project" | "general",
-      "evidenceStrength": "strong" | "partial" | "weak",
-      "yearsExperience": number,
-      "responsibilityEvidence": [string]
-    }
-  ]
-}
-`;
-
-    const result = await AIFactory.executeWithFallback<ExtractedResumeData>((ai) => monitorProvider(ai.name,ai.modelName,'parse',async () => {
-      const extracted = await ai.generateJSON<ExtractedResumeData>(prompt, schemaDescription);
-      const validated = validateAndBoundResumeOutput(extracted);
-      if (validated) {
-        return validated;
+    // Phase 3: Secure SHA-256 content-hash cache (tenant-isolated, verified only)
+    if (options?.tenantScope) {
+      const cached = await ExtractionCacheService.getVerifiedCache<any>({
+        tenantScope: options.tenantScope,
+        documentType: 'resume',
+        contentHash,
+        promptVersion: EXTRACTION_PROMPT_VERSION,
+        schemaVersion: CANONICAL_SCHEMA_VERSION,
+      });
+      if (cached?.payload) {
+        if (counters) increment(counters, 'cacheHits');
+        return canonicalToExtractedResumeData(cached.payload, rawText);
       }
-      throw new Error('AI parser returned empty or invalid skills payload.');
-    }), 'Candidate Resume Parsing', false);
+    }
 
-    const fallback = extractWithRuleBasedEngine(rawText);
-    let profile = groundResume(rawText, fallback, result);
-    // Retry only unmatched skill-bearing lines, with a single call on the configured primary.
-    const limit = Math.min(3000, Math.max(0, Number(process.env.RESUME_REPAIR_CHARS ?? 1800)));
-    const cited = new Set(profile.skills.map(s=>s.sourceLine));
-    const context = profile.intelligence.entries.flatMap(e=>e.source.slice(1))
-      .filter(s=>!cited.has(s.line) && /\b(?:using|with|implemented|operated|managed|deployed)\b/i.test(s.text))
-      .map(s=>s.text).join('\n').slice(0,limit);
-    if (result && context && process.env.RESUME_REPAIR_ENABLED === 'true') {
-      const primary = await AIFactory.getProvider();
-      if (primary) {
-        const snippet = wrapUntrustedDocument('RESUME', context, limit);
-        try {
-          const checked = await monitorProvider(primary.name,primary.modelName,'repair',async()=>{
-          const retry = await primary.generateJSON<ExtractedResumeData>(
-            snippet.securityInstruction + '\nQuote only explicitly used skills in these lines.\n' + snippet.wrappedContent,
-            'Return {"skills":[{"skillName":"exact source term"}]}');
-          return validateAndBoundResumeOutput(retry);
-          });
-          if (checked) {
-            const oldSkills = new Set(profile.skills.map(s=>s.normalizedSkillName));
-            profile = groundResume(rawText, fallback, {...result, skills:[...result.skills,...checked.skills]});
-            if(counters)increment(counters,'skillsRecovered',profile.skills.filter(s=>!oldSkills.has(s.normalizedSkillName)).length);
+    const exec = await AIFactory.executeWithProviderDetails(
+      async (ai) =>
+        monitorProvider(ai.name, ai.modelName, 'parse', async () => {
+          const extracted = await extractCanonicalWithLlm(
+            rawText,
+            (prompt, schema) => ai.generateJSON(prompt, schema),
+            { provider: ai.name, model: ai.modelName, pageCount }
+          );
+          if (!extracted) {
+            throw new Error('AI parser returned empty or invalid canonical payload.');
           }
-        } catch {
-          profile.intelligence.issues.push('Check skills in unclassified responsibilities');
-        }
+          return extracted;
+        }),
+      'Candidate Resume Parsing',
+      process.env.NODE_ENV !== 'test'
+    );
+
+    if (exec.result) {
+      if (counters) {
+        increment(counters, 'llmFirstSuccess');
+        increment(counters, 'extractionLatencyMs', exec.result.metadata.latencyMs);
       }
+
+      const grounded = verifyAndGroundCanonicalProfile(rawText, exec.result.profile);
+      const escalation = assessAuditEscalation(rawText, grounded);
+
+      // Phase 6 & 7: Adaptive 3-level audit + bounded targeted auto-correction
+      const auditRes = await runTargetedAutoCorrection(
+        rawText,
+        grounded,
+        escalation.runLlmAudit
+          ? async (prompt, schema) => {
+              const auditExec = await AIFactory.executeWithProviderDetails(
+                (ai) => monitorProvider(ai.name, ai.modelName, 'audit', () => ai.generateJSON(prompt, schema)),
+                'Resume Quality Audit',
+                process.env.NODE_ENV !== 'test'
+              );
+              return auditExec.result;
+            }
+          : undefined
+      );
+
+      if (counters) {
+        increment(counters, 'auditLatencyMs', auditRes.auditLatencyMs);
+        increment(counters, 'discrepanciesDetected', auditRes.profile.auditDiscrepancies.length);
+        const attempted = auditRes.profile.correctionLog.length;
+        const succeeded = auditRes.profile.correctionLog.filter((c) => c.resolved).length;
+        if (attempted > 0) increment(counters, 'autoCorrectionsAttempted', attempted);
+        if (succeeded > 0) increment(counters, 'autoCorrectionsSucceeded', succeeded);
+      }
+
+      if (options?.tenantScope && auditRes.profile.extractionStatus === 'verified') {
+        await ExtractionCacheService.storeVerifiedCache({
+          tenantScope: options.tenantScope,
+          documentType: 'resume',
+          contentHash,
+          fileHash: options.fileHash,
+          promptVersion: EXTRACTION_PROMPT_VERSION,
+          schemaVersion: CANONICAL_SCHEMA_VERSION,
+          provider: exec.providerName || 'unknown',
+          modelName: exec.modelName || 'unknown',
+          verificationStatus: 'verified',
+          extractedPayload: auditRes.profile,
+        }).catch(() => undefined);
+      }
+
+      return canonicalToExtractedResumeData(auditRes.profile, rawText);
     }
-    if (counters && !result) increment(counters,'providerFallbacks');
-    return profile;
+
+    // All LLM providers failed or unavailable: never mark as verified LLM extraction
+    if (counters) {
+      increment(counters, 'providerFallbacks');
+      increment(counters, 'llmFirstFailure');
+    }
+    const fallback = extractWithRuleBasedEngine(rawText);
+    const degradedProfile = groundResume(rawText, fallback, null);
+    (degradedProfile.intelligence.diagnostics as Record<string, number>).degraded = 1;
+    degradedProfile.intelligence.issues.push('LLM extraction unavailable; profile marked degraded until reprocessed.');
+    return degradedProfile;
   }
 
   /**
@@ -509,7 +509,13 @@ Return a JSON object conforming to:
     // 1. Update Candidate main record
     const session = storageDetails?.session;
     const candidate = await Candidate.findById(candidateId, null, { session });
-    if (session && candidate && candidate.internalStoragePath !== storageDetails?.expectedPath) {
+    if (
+      session &&
+      candidate &&
+      storageDetails?.expectedPath !== undefined &&
+      (candidate.internalStoragePath || undefined) !== (storageDetails.expectedPath || undefined) &&
+      candidate.internalStoragePath !== storagePath
+    ) {
       throw new Error('A newer resume has already been saved.');
     }
     if (!candidate) throw new Error('Candidate not found.');
@@ -549,6 +555,14 @@ Return a JSON object conforming to:
     candidate.resumeTextRaw = rawText;
     candidate.extractedProfileAt = new Date();
     candidate.parserVersion = PARSER_VERSION;
+    const canonicalMeta = (extractedData.intelligence as any)?.canonical;
+    if (canonicalMeta) {
+      candidate.extractionStatus = canonicalMeta.extractionStatus || 'verified';
+      candidate.extractionProvider = canonicalMeta.provider;
+      candidate.extractionModel = canonicalMeta.model;
+    } else if ((extractedData.intelligence?.diagnostics as Record<string, number> | undefined)?.degraded === 1) {
+      candidate.extractionStatus = 'degraded';
+    }
     if (storagePath) {
       candidate.internalStoragePath = storagePath;
       candidate.originalResumeUrl = `/api/candidates/documents/${candidate._id}/resume`;

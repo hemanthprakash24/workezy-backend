@@ -8,9 +8,14 @@ import { RazorpayService } from '../services/razorpayService.js';
 import { Payment, IPayment } from '../models/Payment.js';
 import { Candidate } from '../models/Candidate.js';
 import { JobRequirement } from '../models/JobRequirement.js';
+import { AcademyCourse, AcademyEnrollment, AcademyProgress, AcademyCertificate } from '../models/Academy.js';
+import { RefundRequest } from '../models/RefundRequest.js';
+import { User } from '../models/User.js';
+import { NotificationDeliveryService } from '../services/notificationDeliveryService.js';
+import { SystemSettings } from '../models/SystemSettings.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { ROLES } from '../config/constants.js';
-import { getRazorpayKeyId } from '../config/secrets.js';
+import { getRazorpayKeyId, getTargetEnvironment } from '../config/secrets.js';
 import { v4 as uuidv4 } from 'uuid';
 
 const router = Router();
@@ -78,13 +83,47 @@ async function fulfillPaymentOrder(
       overrides?.walletDescription || `Online wallet recharge via Razorpay (${paymentRecord.paymentId || paymentRecord.orderId})`
     );
   }
+  if (itemType === 'academy_course_purchase') {
+    const targetCourseId = paymentRecord.itemId || paymentRecord.metadata?.courseId;
+    if (!targetCourseId) throw new Error('Course ID required for Academy purchase fulfillment.');
+    const course = await AcademyCourse.findById(targetCourseId).lean<any>();
+    const validityDays = course?.accessValidityDays || 365;
+    const enrollment = await AcademyEnrollment.findOneAndUpdate(
+      { userId: paymentRecord.userId || actorUserId, courseId: targetCourseId },
+      {
+        $set: {
+          paymentId: paymentRecord.paymentId,
+          orderId: paymentRecord.orderId,
+          enrollmentType: 'paid',
+          status: 'active',
+          enrolledAt: new Date(),
+          expiresAt: new Date(Date.now() + validityDays * 86400000),
+        },
+      },
+      { upsert: true, new: true }
+    );
+    await AcademyProgress.findOneAndUpdate(
+      { userId: paymentRecord.userId || actorUserId, courseId: targetCourseId },
+      { $setOnInsert: { completedLessonIds: [], progressPercent: 0, assessmentPassed: false, assessmentAttempts: 0 } },
+      { upsert: true }
+    );
+    return enrollment;
+  }
   throw new Error(`Unsupported itemType for fulfillment: ${itemType}`);
 }
 
 // 1. Create Razorpay Payment Order with GST calculation
 router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
-    const { itemType, quantity = 1, packageType = 'pkg_30', requirementId, amountRupees } = req.body;
+    const {
+      itemType,
+      quantity = 1,
+      packageType = 'pkg_30',
+      requirementId,
+      amountRupees,
+      courseId,
+      acceptedPolicyVersion,
+    } = req.body;
 
     if (['requirement_slots', 'profile_package', 'wallet_topup'].includes(itemType)) {
       if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.RECRUITER, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
@@ -96,9 +135,30 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       }
     }
 
+    const launchSettings =
+      mongoose.connection.readyState === 1
+        ? await SystemSettings.findOne().select('launchControls lastUpdatedBy').lean<any>()
+        : null;
+    if (launchSettings?.launchControls?.pauseNewPayments) {
+      return res.status(503).json({ success: false, message: 'Payments are temporarily paused for maintenance.' });
+    }
+    if (itemType && itemType !== 'academy_course_purchase') {
+      const recruitmentEnabled = launchSettings?.launchControls?.recruitmentPaymentsEnabled;
+      const isLiveGateway = RazorpayService.isLiveGatewayConfigured();
+      const explicitlyPaused = recruitmentEnabled === false && Boolean(launchSettings?.lastUpdatedBy);
+      if ((isLiveGateway && recruitmentEnabled !== true) || explicitlyPaused) {
+        return res.status(503).json({
+          success: false,
+          message: 'Live payments for recruitment services are currently disabled pending merchant category approval.',
+        });
+      }
+    }
+
     const pricing = await BillingService.getPricingSettings();
 
     let baseAmount = 0;
+    let effectiveGstRate = pricing.gstRatePercent;
+    let resolvedItemId: string | undefined = requirementId;
     if (itemType === 'requirement_slots') {
       const qty = Math.floor(Number(quantity));
       if (!Number.isFinite(qty) || qty < 1 || qty > 100) {
@@ -127,11 +187,34 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
         return res.status(400).json({ success: false, message: 'Wallet top-up amount must be between ₹100 and ₹500,000.' });
       }
       baseAmount = topup;
+    } else if (itemType === 'academy_course_purchase') {
+      if (launchSettings?.launchControls?.academyPurchasesEnabled === false) {
+        return res.status(503).json({ success: false, message: 'Academy purchases are temporarily paused.' });
+      }
+      if (!courseId || !mongoose.isValidObjectId(courseId)) {
+        return res.status(400).json({ success: false, message: 'Valid courseId is required for Academy purchase.' });
+      }
+      const course = await AcademyCourse.findOne({ _id: courseId, isPublished: true }).lean<any>();
+      if (!course) {
+        return res.status(404).json({ success: false, message: 'Course not found or unpublished.' });
+      }
+      const existingEnrollment = await AcademyEnrollment.findOne({
+        userId: req.user?.userId,
+        courseId: course._id,
+        status: 'active',
+        $or: [{ expiresAt: { $exists: false } }, { expiresAt: { $gt: new Date() } }],
+      }).lean();
+      if (existingEnrollment) {
+        return res.status(409).json({ success: false, message: 'You are already enrolled in this course.' });
+      }
+      baseAmount = course.priceRupees;
+      effectiveGstRate = course.gstRatePercent ?? pricing.gstRatePercent;
+      resolvedItemId = course._id.toString();
     } else {
       return res.status(400).json({ success: false, message: 'Invalid itemType specified.' });
     }
 
-    const bill = BillingService.calculateGST(baseAmount, pricing.gstRatePercent);
+    const bill = BillingService.calculateGST(baseAmount, effectiveGstRate);
     const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
     const gatewayOrder = await RazorpayService.createGatewayOrder({
       amountPaise: Math.round(bill.totalAmountRupees * 100),
@@ -148,7 +231,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       userId: req.user?.userId,
       agencyId: req.user?.agencyId,
       itemType,
-      itemId: requirementId,
+      itemId: resolvedItemId,
       amountRupees: bill.basePriceRupees,
       gstAmountRupees: bill.gstAmountRupees,
       totalAmountRupees: bill.totalAmountRupees,
@@ -157,6 +240,9 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       fulfillmentStatus: 'pending',
       expiresAt,
       invoiceNumber,
+      ...(acceptedPolicyVersion
+        ? { acceptedPolicyVersion: String(acceptedPolicyVersion).slice(0, 60), acceptedPoliciesAt: new Date() }
+        : {}),
       metadata: { quantity, packageType, requirementId, gatewayMode: gatewayOrder.mode },
     });
 
@@ -563,7 +649,14 @@ router.post('/refund', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req: 
       });
     }
 
+    const refundAmount = Number(payment.totalAmountRupees || 0);
+    const alreadyRefunded = Number(payment.refundedAmountRupees || 0);
+    if (alreadyRefunded >= refundAmount) {
+      return res.status(409).json({ success: false, message: 'This payment has already been fully refunded.' });
+    }
+
     payment.status = 'refunded';
+    payment.refundedAmountRupees = refundAmount;
     payment.metadata = {
       ...payment.metadata,
       refundReason: reason || 'Administrative refund initiated by Super Admin',
@@ -692,5 +785,406 @@ router.post('/reconcile/:orderId/retry', requireAuth, requireRole(ROLES.SUPER_AD
     next(err);
   }
 });
+
+// 7. Customer Receipt / Invoice Details (Owner or Super Admin)
+router.get('/:orderId/receipt', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const payment = await Payment.findOne({ orderId: req.params.orderId }).lean<any>();
+    if (!payment) {
+      return res.status(404).json({ success: false, message: 'Payment order not found.' });
+    }
+    const isOwner =
+      payment.userId?.toString() === req.user?.userId ||
+      (req.user?.agencyId && payment.agencyId?.toString() === req.user.agencyId);
+    if (!isOwner && req.user?.role !== ROLES.SUPER_ADMIN) {
+      return res.status(403).json({ success: false, message: 'Forbidden: You cannot access this receipt.' });
+    }
+
+    let productTitle: string = payment.itemType;
+    if (payment.itemType === 'academy_course_purchase' && payment.itemId) {
+      const course = await AcademyCourse.findById(payment.itemId).select('title').lean<any>();
+      if (course?.title) productTitle = `Workezzy Academy — ${course.title}`;
+    } else if (payment.itemType === 'job_assist') {
+      productTitle = 'Workezzy Job Assist (6 Months)';
+    } else if (payment.itemType === 'requirement_slots') {
+      productTitle = `Agency Requirement Slot(s) x${payment.metadata?.quantity || 1}`;
+    } else if (payment.itemType === 'profile_package') {
+      productTitle = `Profile Package (${payment.metadata?.packageType || 'pkg_30'})`;
+    } else if (payment.itemType === 'wallet_topup') {
+      productTitle = 'Agency Platform Wallet Top-up';
+    }
+
+    return res.json({
+      success: true,
+      receipt: {
+        invoiceNumber: payment.invoiceNumber,
+        orderId: payment.orderId,
+        paymentId: payment.paymentId || null,
+        purchaseDate: payment.createdAt,
+        fulfilledAt: payment.fulfilledAt || null,
+        productName: productTitle,
+        itemType: payment.itemType,
+        basePriceRupees: payment.amountRupees,
+        gstAmountRupees: payment.gstAmountRupees,
+        totalAmountRupees: payment.totalAmountRupees,
+        refundedAmountRupees: payment.refundedAmountRupees || 0,
+        currency: payment.currency || 'INR',
+        status: payment.status,
+        fulfillmentStatus: payment.fulfillmentStatus,
+        acceptedPolicyVersion: payment.acceptedPolicyVersion || null,
+        merchant: {
+          brandName: 'Workezzy',
+          legalEntityName: process.env.LEGAL_BUSINESS_NAME || 'Pending Founder Verification',
+          gstin: process.env.BUSINESS_GSTIN || 'Not Applicable / Pending Verification',
+          supportEmail: process.env.SUPPORT_EMAIL || 'Pending Founder Verification',
+          website: process.env.PUBLIC_SITE_URL || 'https://workezzy.co.in',
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 8. Customer Refund Request Submission
+router.post('/refund-requests', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { orderId, reason, requestedAmountRupees } = req.body || {};
+    if (!orderId || !reason || String(reason).trim().length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'orderId and a clear refund reason (minimum 8 characters) are required.',
+      });
+    }
+
+    const payment = await Payment.findOne({ orderId });
+    if (!payment) {
+      return res.status(404).json({ success: false, message: 'Payment order not found.' });
+    }
+
+    const isOwner =
+      payment.userId?.toString() === req.user?.userId ||
+      (req.user?.agencyId && payment.agencyId?.toString() === req.user.agencyId);
+    if (!isOwner && req.user?.role !== ROLES.SUPER_ADMIN) {
+      return res.status(403).json({ success: false, message: 'Forbidden: You do not own this payment order.' });
+    }
+
+    if (payment.status !== 'paid') {
+      return res.status(400).json({
+        success: false,
+        message: `Only captured/paid orders can be requested for refund (current status: ${payment.status}).`,
+      });
+    }
+
+    const alreadyRefunded = Number(payment.refundedAmountRupees || 0);
+    const maxRefundable = Math.max(0, Number(payment.totalAmountRupees) - alreadyRefunded);
+    if (maxRefundable <= 0) {
+      return res.status(409).json({ success: false, message: 'This payment order has already been fully refunded.' });
+    }
+
+    const existingActive = await RefundRequest.findOne({
+      orderId,
+      status: { $in: ['pending_review', 'approved', 'refund_initiated'] },
+    }).lean();
+    if (existingActive) {
+      return res.status(409).json({
+        success: false,
+        message: `A refund request (${existingActive.referenceNumber}) is already active for this order.`,
+      });
+    }
+
+    const reqAmount =
+      requestedAmountRupees !== undefined
+        ? Math.round(Number(requestedAmountRupees) * 100) / 100
+        : maxRefundable;
+    if (!Number.isFinite(reqAmount) || reqAmount <= 0 || reqAmount > maxRefundable) {
+      return res.status(400).json({
+        success: false,
+        message: `Requested refund amount must be between ₹1 and ₹${maxRefundable}.`,
+      });
+    }
+
+    // Advisory eligibility evaluation
+    const daysSincePurchase = Math.floor((Date.now() - new Date(payment.createdAt).getTime()) / (24 * 60 * 60 * 1000));
+    let advisoryEligible = false;
+    let ruleNotes = 'Requires Super Admin review against approved refund policy.';
+
+    if (payment.itemType === 'academy_course_purchase' && payment.itemId) {
+      const [progress, cert] = await Promise.all([
+        AcademyProgress.findOne({ userId: payment.userId, courseId: payment.itemId }).lean<any>(),
+        AcademyCertificate.findOne({ userId: payment.userId, courseId: payment.itemId }).lean<any>(),
+      ]);
+      const pct = progress?.progressPercent ?? 0;
+      if (daysSincePurchase <= 7 && pct < 20 && !cert) {
+        advisoryEligible = true;
+        ruleNotes = `Eligible under proposed 7-day / <20% progress rule (${pct}% completed, no certificate issued, ${daysSincePurchase}d old).`;
+      } else {
+        ruleNotes = `Outside standard Academy window (${daysSincePurchase}d old, ${pct}% completed, certificate: ${cert ? 'issued' : 'none'}). Eligible only if defective/undelivered/duplicate.`;
+      }
+    } else if (payment.itemType === 'job_assist') {
+      if (daysSincePurchase <= 7) {
+        advisoryEligible = true;
+        ruleNotes = `Within 7-day Job Assist review window (${daysSincePurchase}d old); verify no paid auto-apply benefit was consumed.`;
+      } else {
+        ruleNotes = `Past 7-day Job Assist window (${daysSincePurchase}d old); eligible only for non-delivery or duplicate charge.`;
+      }
+    } else {
+      ruleNotes = `Recruitment service (${payment.itemType}); verify unused entitlement or service defect before approval.`;
+    }
+
+    const user = await User.findById(req.user?.userId).select('fullName email').lean<any>();
+    const referenceNumber = `REF-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+
+    const refundReq = await RefundRequest.create({
+      referenceNumber,
+      paymentRecordId: payment._id,
+      orderId: payment.orderId,
+      paymentId: payment.paymentId,
+      userId: payment.userId,
+      customerName: user?.fullName || 'Workezzy Customer',
+      customerEmail: user?.email || '',
+      itemType: payment.itemType,
+      capturedAmountRupees: payment.totalAmountRupees,
+      requestedAmountRupees: reqAmount,
+      reason: String(reason).trim(),
+      eligibilitySummary: {
+        advisoryEligible,
+        ruleNotes,
+        daysSincePurchase,
+      },
+      status: 'pending_review',
+      auditTrail: [
+        {
+          action: 'REFUND_REQUEST_SUBMITTED',
+          actorId: req.user?.userId,
+          actorRole: req.user?.role,
+          note: `Requested ₹${reqAmount}`,
+          at: new Date(),
+        },
+      ],
+    });
+
+    return res.status(201).json({ success: true, refundRequest: refundReq });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 9. List Refund Requests (Customer sees own; Super Admin sees all)
+router.get('/refund-requests', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const query: any = req.user?.role === ROLES.SUPER_ADMIN ? {} : { userId: req.user?.userId };
+    if (req.query.status && req.user?.role === ROLES.SUPER_ADMIN) {
+      query.status = req.query.status;
+    }
+    const refundRequests = await RefundRequest.find(query).sort({ createdAt: -1 }).limit(100).lean();
+    return res.json({ success: true, refundRequests });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 10. Super Admin Review & Execute Refund Request
+router.post(
+  '/refund-requests/:id/review',
+  requireAuth,
+  requireRole(ROLES.SUPER_ADMIN),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const { action, approvedAmountRupees, decisionReason } = req.body || {};
+      if (!['approve', 'reject', 'initiate'].includes(action)) {
+        return res.status(400).json({ success: false, message: 'action must be approve, reject, or initiate.' });
+      }
+      if (!decisionReason || String(decisionReason).trim().length < 4) {
+        return res.status(400).json({ success: false, message: 'A decisionReason is required for audit compliance.' });
+      }
+
+      const refundReq = await RefundRequest.findById(req.params.id);
+      if (!refundReq) {
+        return res.status(404).json({ success: false, message: 'Refund request not found.' });
+      }
+      if (['refund_completed', 'rejected'].includes(refundReq.status)) {
+        return res.status(409).json({
+          success: false,
+          message: `Refund request is already finalized (${refundReq.status}).`,
+        });
+      }
+
+      const payment = await Payment.findOne({ orderId: refundReq.orderId });
+      if (!payment) {
+        return res.status(404).json({ success: false, message: 'Associated payment record not found.' });
+      }
+
+      if (action === 'reject') {
+        refundReq.status = 'rejected';
+        refundReq.decisionReason = String(decisionReason).trim();
+        refundReq.reviewedBy = req.user?.userId as any;
+        refundReq.reviewedAt = new Date();
+        refundReq.auditTrail.push({
+          action: 'ADMIN_REFUND_REJECTED',
+          actorId: req.user?.userId,
+          actorRole: req.user?.role,
+          note: refundReq.decisionReason,
+          at: new Date(),
+        });
+        await refundReq.save();
+
+        await AuditLog.create({
+          userId: req.user?.userId,
+          userRole: req.user?.role,
+          action: 'ADMIN_REFUND_REQUEST_REJECTED',
+          entityType: 'RefundRequest',
+          entityId: refundReq._id.toString(),
+          details: { referenceNumber: refundReq.referenceNumber, orderId: refundReq.orderId, decisionReason },
+        });
+
+        return res.json({ success: true, refundRequest: refundReq });
+      }
+
+      const alreadyRefunded = Number(payment.refundedAmountRupees || 0);
+      const maxRefundable = Math.max(0, Number(payment.totalAmountRupees) - alreadyRefunded);
+      const amountToApprove =
+        approvedAmountRupees !== undefined
+          ? Math.round(Number(approvedAmountRupees) * 100) / 100
+          : refundReq.requestedAmountRupees;
+
+      if (!Number.isFinite(amountToApprove) || amountToApprove <= 0 || amountToApprove > maxRefundable) {
+        return res.status(400).json({
+          success: false,
+          message: `Refund amount must be positive and cannot exceed remaining captured amount (₹${maxRefundable}).`,
+        });
+      }
+
+      refundReq.approvedAmountRupees = amountToApprove;
+      refundReq.decisionReason = String(decisionReason).trim();
+      refundReq.reviewedBy = req.user?.userId as any;
+      refundReq.reviewedAt = new Date();
+
+      if (action === 'approve') {
+        refundReq.status = 'approved';
+        refundReq.auditTrail.push({
+          action: 'ADMIN_REFUND_APPROVED',
+          actorId: req.user?.userId,
+          actorRole: req.user?.role,
+          note: `Approved ₹${amountToApprove}: ${refundReq.decisionReason}`,
+          at: new Date(),
+        });
+        await refundReq.save();
+        return res.json({ success: true, refundRequest: refundReq });
+      }
+
+      // action === 'initiate'
+      if (RazorpayService.isLiveGatewayConfigured()) {
+        const launch = await SystemSettings.findOne().select('launchControls').lean<any>();
+        if (!launch?.launchControls?.liveRefundsEnabled) {
+          return res.status(403).json({
+            success: false,
+            message: 'Live Razorpay refunds are disabled until authorized by the founder in Launch Controls.',
+          });
+        }
+      }
+
+      if (!payment.paymentId) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot initiate gateway refund without a captured Razorpay paymentId.',
+        });
+      }
+
+      refundReq.status = 'refund_initiated';
+      try {
+        const gwRefund = await RazorpayService.createRefund({
+          paymentId: payment.paymentId,
+          amountPaise: Math.round(amountToApprove * 100),
+          notes: { referenceNumber: refundReq.referenceNumber, orderId: payment.orderId },
+        });
+        refundReq.razorpayRefundId = gwRefund.id;
+        refundReq.razorpayRefundStatus = gwRefund.status;
+        refundReq.status = gwRefund.status === 'processed' ? 'refund_completed' : 'refund_initiated';
+        refundReq.auditTrail.push({
+          action: 'ADMIN_REFUND_INITIATED',
+          actorId: req.user?.userId,
+          actorRole: req.user?.role,
+          note: `Gateway refund ${gwRefund.id} (${gwRefund.status}) for ₹${amountToApprove}`,
+          at: new Date(),
+        });
+        await refundReq.save();
+
+        payment.refundedAmountRupees = Math.round((alreadyRefunded + amountToApprove) * 100) / 100;
+        if (payment.refundedAmountRupees >= payment.totalAmountRupees) {
+          payment.status = 'refunded';
+        }
+        payment.metadata = {
+          ...payment.metadata,
+          refundId: gwRefund.id,
+          refundReason: refundReq.decisionReason,
+          refundedAt: new Date(),
+          refundedBy: req.user?.userId,
+        };
+        await payment.save();
+
+        // Revoke academy enrollment only upon completed/initiated full refund
+        if (payment.itemType === 'academy_course_purchase' && payment.itemId && payment.status === 'refunded') {
+          await AcademyEnrollment.updateOne(
+            { userId: payment.userId, courseId: payment.itemId, status: 'active' },
+            { $set: { status: 'refunded' } }
+          );
+        }
+
+        await AuditLog.create({
+          userId: req.user?.userId,
+          userRole: req.user?.role,
+          action: 'ADMIN_REFUND_EXECUTED',
+          entityType: 'RefundRequest',
+          entityId: refundReq._id.toString(),
+          details: {
+            referenceNumber: refundReq.referenceNumber,
+            orderId: payment.orderId,
+            amountToApprove,
+            razorpayRefundId: gwRefund.id,
+            mode: gwRefund.mode,
+          },
+        });
+
+        if (refundReq.customerEmail) {
+          await NotificationDeliveryService.sendEmail({
+            to: refundReq.customerEmail,
+            subject: `Workezzy Refund Update — ${refundReq.referenceNumber}`,
+            text: [
+              `Hello ${refundReq.customerName},`,
+              '',
+              `Your refund request (${refundReq.referenceNumber}) for order ${refundReq.orderId} has been processed for ₹${amountToApprove}.`,
+              `Refund Reference: ${gwRefund.id}`,
+              `Status: ${refundReq.status}`,
+              '',
+              'Bank or payment-provider credit timelines depend on your issuing bank/UPI provider (typically 5–7 business days after initiation).',
+            ].join('\n'),
+            purpose: 'refund_notification',
+          }).catch(() => {});
+        }
+
+        return res.json({ success: true, refundRequest: refundReq, payment });
+      } catch (gwErr: any) {
+        refundReq.status = 'refund_failed';
+        refundReq.refundError = gwErr?.message || 'Gateway refund failed';
+        refundReq.auditTrail.push({
+          action: 'ADMIN_REFUND_FAILED',
+          actorId: req.user?.userId,
+          actorRole: req.user?.role,
+          note: refundReq.refundError,
+          at: new Date(),
+        });
+        await refundReq.save();
+        return res.status(502).json({
+          success: false,
+          message: refundReq.refundError,
+          refundRequest: refundReq,
+        });
+      }
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

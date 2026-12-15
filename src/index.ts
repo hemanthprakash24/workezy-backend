@@ -17,7 +17,10 @@ import requirementsRoutes from './routes/requirements.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import demoRoutes from './routes/demo.routes.js';
+import academyRoutes from './routes/academy.routes.js';
+import supportRoutes from './routes/support.routes.js';
 import { seedInitialData } from './utils/seed.js';
+import { seedAcademyCatalog } from './services/academySeed.js';
 import { BackgroundProcessingEngine } from './services/queueService.js';
 import { SkillKnowledgeService } from './services/skillKnowledgeService.js';
 import { UpstashRedisService, UpstashRateLimitStore } from './services/upstashRedisService.js';
@@ -169,6 +172,8 @@ app.use('/api/jobs', requirementsRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/demo', demoRoutes);
+app.use('/api/academy', academyRoutes);
+app.use('/api/support', supportRoutes);
 
 // Central Error Handler
 app.use(errorHandler);
@@ -217,6 +222,7 @@ async function startServer() {
       try {
         console.log('[Workessy Server] Running idempotent database initialization & seed checks...');
         await seedInitialData();
+        await seedAcademyCatalog();
         console.log('[Workessy Server] Seed and schema integrity checks verified.');
 
         console.log('[Workessy Server] Synchronizing dynamic skill knowledge base...');

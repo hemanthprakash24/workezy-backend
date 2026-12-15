@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import app from '../index.js';
 import { generateToken } from '../utils/jwt.js';
 import { Candidate } from '../models/Candidate.js';
@@ -60,20 +61,23 @@ describe('P0-1: Durable CV Storage & Retrieval Validation Suite', () => {
   ]);
   const sampleExeDisguisedAsPdf = Buffer.from('MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00Windows Executable Binary');
 
+  let replSet: MongoMemoryReplSet | undefined;
+
   beforeAll(async () => {
-    try {
-      await mongoose.connect('mongodb://127.0.0.1:27017/workessy_test', {
-        serverSelectionTimeoutMS: 2000,
-      });
-    } catch {
-      // Offline fallback
+    replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.disconnect();
     }
-  });
+    await mongoose.connect(replSet.getUri());
+  }, 60000);
 
   afterAll(async () => {
     StorageServiceFactory.reset();
     if (mongoose.connection.readyState !== 0) {
       await mongoose.disconnect();
+    }
+    if (replSet) {
+      await replSet.stop({ doCleanup: true, force: true });
     }
   });
 

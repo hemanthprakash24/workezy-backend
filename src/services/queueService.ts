@@ -4,6 +4,7 @@ import { BillingService } from './billingService.js';
 import { JobAssistService } from './jobAssistService.js';
 import { ApplicationNotificationService } from './applicationNotificationService.js';
 import { JobExecutionLock } from '../models/JobExecutionLock.js';
+import { ExtractionWorker } from './extractionWorker.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { getTargetEnvironment } from '../config/secrets.js';
 
@@ -61,6 +62,7 @@ export class BackgroundProcessingEngine {
       this.isRedisAvailable = true;
       console.log('[Background Processing] Connected to Redis for BullMQ distributed queues.');
       this.setupBullMQWorkers();
+      ExtractionWorker.start();
     } catch (err: any) {
       this.isRedisAvailable = false;
       if (this.redisClient) {
@@ -71,6 +73,7 @@ export class BackgroundProcessingEngine {
       }
       console.log(`[Background Processing] Redis not reachable (${err.message}). Activating In-Process Idempotent Scheduler with MongoDB Distributed Locks.`);
       this.startInProcessScheduler();
+      ExtractionWorker.start();
     }
   }
 

@@ -8,7 +8,7 @@ export interface IPayment extends Document {
   userId: mongoose.Types.ObjectId;
   agencyId?: mongoose.Types.ObjectId;
   candidateId?: mongoose.Types.ObjectId;
-  itemType: 'requirement_slots' | 'profile_package' | 'job_assist' | 'wallet_topup';
+  itemType: 'requirement_slots' | 'profile_package' | 'job_assist' | 'wallet_topup' | 'academy_course_purchase';
   itemId?: string;
   amountRupees: number;
   gstAmountRupees: number;
@@ -21,6 +21,9 @@ export interface IPayment extends Document {
   fulfilledAt?: Date;
   paymentMethod?: string;
   invoiceNumber: string;
+  acceptedPolicyVersion?: string;
+  acceptedPoliciesAt?: Date;
+  refundedAmountRupees?: number;
   processedWebhookEvents?: string[];
   metadata?: Record<string, any>;
   createdAt: Date;
@@ -62,7 +65,7 @@ const PaymentSchema = new Schema<IPayment>(
     },
     itemType: {
       type: String,
-      enum: ['requirement_slots', 'profile_package', 'job_assist', 'wallet_topup'],
+      enum: ['requirement_slots', 'profile_package', 'job_assist', 'wallet_topup', 'academy_course_purchase'],
       required: true,
       index: true,
     },
@@ -114,6 +117,16 @@ const PaymentSchema = new Schema<IPayment>(
       required: true,
       unique: true,
       index: true,
+    },
+    acceptedPolicyVersion: {
+      type: String,
+    },
+    acceptedPoliciesAt: {
+      type: Date,
+    },
+    refundedAmountRupees: {
+      type: Number,
+      default: 0,
     },
     processedWebhookEvents: {
       type: [String],

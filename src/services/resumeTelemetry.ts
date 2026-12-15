@@ -3,8 +3,8 @@ import type { Counters } from '../models/ResumeQuality.js';
 import type { ExtractedResumeData } from './ai/ruleBasedFallback.js';
 
 import { independentlyCount } from './resumeReview.js';
-export const PARSER_VERSION = '3.2.0-preview';
-export const AUDIT_VERSION = '1.2.0';
+export const PARSER_VERSION = '4.0.0-llm-first';
+export const AUDIT_VERSION = '2.0.0';
 export const uploadScope = new AsyncLocalStorage<Counters>();
 const callScope = new AsyncLocalStorage<Counters>();
 
@@ -37,7 +37,7 @@ export function captureUsage(response: any) {
 export async function monitorProvider<T>(
   provider: string,
   model: string,
-  phase: 'vision' | 'parse' | 'repair',
+  phase: 'vision' | 'parse' | 'repair' | 'audit',
   fn: () => Promise<T>,
 ): Promise<T> {
   const counts = uploadScope.getStore();

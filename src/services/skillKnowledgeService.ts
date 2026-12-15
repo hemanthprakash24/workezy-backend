@@ -902,10 +902,13 @@ export class SkillKnowledgeService {
     }
 
     const dynamic: string[] = [title];
-    if (norm.includes('developer')) {
+    const isSoftwareDevTitle =
+      /\b(software|backend|frontend|full[\s-]*stack|web|mobile|ios|android|java|python|node|react|angular|dotnet|\.net|golang|ruby|php|application)\b/i.test(title) &&
+      !/\b(support|network|system|infra|devops|cloud|security|qa|test|sdet|data|ml|ai|mechanical|civil|electrical|hardware|field|sales|site\s+reliability)\b/i.test(title);
+    if (norm.includes('developer') && isSoftwareDevTitle) {
       dynamic.push(title.replace(/developer/i, 'Software Engineer'));
       dynamic.push(title.replace(/developer/i, 'Engineer'));
-    } else if (norm.includes('engineer')) {
+    } else if (norm.includes('engineer') && isSoftwareDevTitle) {
       dynamic.push(title.replace(/engineer/i, 'Developer'));
     }
     return Array.from(new Set(dynamic));

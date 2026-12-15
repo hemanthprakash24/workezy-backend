@@ -16,6 +16,8 @@ import { AIFactory } from '../services/ai/aiFactory.js';
 import { ROLES } from '../config/constants.js';
 import { MonitoringService } from '../services/monitoringService.js';
 import { UpstashRedisService } from '../services/upstashRedisService.js';
+import { AIGatewayService } from '../services/ai/aiGateway.js';
+import { ExtractionQueueService } from '../services/extractionQueueService.js';
 
 const router = Router();
 
@@ -85,10 +87,17 @@ router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => 
       ? verifiedCollectedRevenue
       : (estimatedSlotRevenue + estimatedSubRevenue);
 
+    const [aiGatewayMetrics, extractionQueue] = await Promise.all([
+      AIGatewayService.getPlatformMetrics(7).catch(() => null),
+      ExtractionQueueService.getQueueStats().catch(() => null),
+    ]);
+
     res.json({
       success: true,
       metrics: {
         resumeMetrics,
+        aiGatewayMetrics,
+        extractionQueue,
         totalCandidates,
         totalAgencies,
         activeRequirements,
@@ -100,6 +109,80 @@ router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => 
         activeAIModel: settings.activeAIModel,
       },
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const settings = (await SystemSettings.findOne().lean()) || ({} as any);
+    const [aiGatewayMetrics, extractionQueue] = await Promise.all([
+      AIGatewayService.getPlatformMetrics(1).catch(() => null),
+      ExtractionQueueService.getQueueStats().catch(() => null),
+    ]);
+    res.json({
+      success: true,
+      launchControls: settings.launchControls || {
+        allowCandidateRegistration: true,
+        allowAgencyRegistration: true,
+        allowResumeUploads: true,
+        pauseResumeProcessing: false,
+        pauseJdProcessing: false,
+        pauseJobAssistProcessing: false,
+        pauseNewPayments: false,
+        academyPurchasesEnabled: true,
+        recruitmentPaymentsEnabled: false,
+        liveRefundsEnabled: false,
+        maintenanceMode: false,
+        aiConcurrencyLimit: 2,
+        agencyQuotaReservedPercent: 20,
+      },
+      aiGatewayMetrics,
+      extractionQueue,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { reason, ...updates } = req.body || {};
+    let settings = await SystemSettings.findOne();
+    if (!settings) settings = await SystemSettings.create({});
+
+    const current = settings.launchControls || ({} as any);
+    const nextControls = {
+      allowCandidateRegistration: updates.allowCandidateRegistration ?? current.allowCandidateRegistration ?? true,
+      allowAgencyRegistration: updates.allowAgencyRegistration ?? current.allowAgencyRegistration ?? true,
+      allowResumeUploads: updates.allowResumeUploads ?? current.allowResumeUploads ?? true,
+      pauseResumeProcessing: updates.pauseResumeProcessing ?? current.pauseResumeProcessing ?? false,
+      pauseJdProcessing: updates.pauseJdProcessing ?? current.pauseJdProcessing ?? false,
+      pauseJobAssistProcessing: updates.pauseJobAssistProcessing ?? current.pauseJobAssistProcessing ?? false,
+      pauseNewPayments: updates.pauseNewPayments ?? current.pauseNewPayments ?? false,
+      academyPurchasesEnabled: updates.academyPurchasesEnabled ?? current.academyPurchasesEnabled ?? true,
+      recruitmentPaymentsEnabled: updates.recruitmentPaymentsEnabled ?? current.recruitmentPaymentsEnabled ?? false,
+      liveRefundsEnabled: updates.liveRefundsEnabled ?? current.liveRefundsEnabled ?? false,
+      maintenanceMode: updates.maintenanceMode ?? current.maintenanceMode ?? false,
+      aiConcurrencyLimit: Math.min(20, Math.max(1, Number(updates.aiConcurrencyLimit ?? current.aiConcurrencyLimit ?? 2))),
+      agencyQuotaReservedPercent: Math.min(80, Math.max(5, Number(updates.agencyQuotaReservedPercent ?? current.agencyQuotaReservedPercent ?? 20))),
+    };
+
+    settings.launchControls = nextControls;
+    settings.lastUpdatedBy = req.user?.userId ? new (await import('mongoose')).default.Types.ObjectId(req.user.userId) : undefined;
+    await settings.save();
+
+    await AuditLog.create({
+      actorId: req.user?.userId,
+      actorRole: req.user?.role,
+      action: 'UPDATE_LAUNCH_CONTROLS',
+      entityType: 'SystemSettings',
+      entityId: settings._id.toString(),
+      details: { reason: reason || 'Launch control update', nextControls },
+    });
+
+    res.json({ success: true, launchControls: settings.launchControls });
   } catch (err) {
     next(err);
   }

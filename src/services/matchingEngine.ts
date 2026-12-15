@@ -725,14 +725,7 @@ export class MatchingEngine {
     if (!requirement) throw new Error('Requirement not found.');
 
     const reqSkills = await JobRequirementSkill.find({ requirementId }).lean();
-    
-    // Only candidates whose consent allows visibility to agencies
-    const allVisibleCandidates = await Candidate.find({
-      'consent.profileVisibility': { $ne: 'private' },
-      $or: [{ resumeIntelligence: { $exists: false } }, { isProfileConfirmed: true }],
-    }).lean();
 
-    // Pre-filter by recruiter's Current Location & Preferred Relocation Location if specified
     const normCity = (val: string) => {
       const c = String(val || '').trim().toLowerCase();
       if (!c) return '';
@@ -754,93 +747,144 @@ export class MatchingEngine {
     const srcLoc = String((requirement as any).sourceCurrentLocation || '').trim();
     const prefLoc = String((requirement as any).preferredRelocationLocation || '').trim();
 
-    const candidates = allVisibleCandidates.filter((cand: any) => {
-      if (srcLoc && !isCityMatch(cand.currentCity || '', srcLoc)) return false;
-      if (prefLoc) {
-        const targets: string[] = Array.isArray(cand.preferences?.targetLocations)
-          ? cand.preferences.targetLocations
-          : [];
-        if (!targets.some((loc) => isCityMatch(loc, prefLoc))) return false;
-      }
-      return true;
-    });
-
     let tier80Plus = 0;
     let tier70To79 = 0;
     let tier50To69 = 0;
     let tierBelow50 = 0;
+    let totalEvaluated = 0;
 
-    const batchSize = options.batchSize || 200;
+    const batchSize = options.batchSize || 500;
+    const baseFilter: Record<string, any> = {
+      'consent.profileVisibility': { $ne: 'private' },
+      extractionStatus: { $nin: ['degraded', 'failed'] },
+      $or: [{ resumeIntelligence: { $exists: false } }, { isProfileConfirmed: true }],
+    };
 
-    // Process candidates in chunks
-    for (let i = 0; i < candidates.length; i += batchSize) {
-      const chunk = candidates.slice(i, i + batchSize);
-      const chunkCandIds = chunk.map((c) => c._id);
+    const projection = {
+      fullName: 1,
+      currentTitle: 1,
+      totalExperienceYears: 1,
+      relevantExperienceYears: 1,
+      experienceByTrack: 1,
+      technicalPercent: 1,
+      clientFacingPercent: 1,
+      consultantRoleType: 1,
+      roleSpecialization: 1,
+      currentCity: 1,
+      preferences: 1,
+      consent: 1,
+      lastActiveAt: 1,
+      isProfileConfirmed: 1,
+      education: 1,
+      gender: 1,
+    };
 
-      // Single query for all skills and projects in this chunk
-      const [allSkills, allProjects] = await Promise.all([
-        CandidateSkill.find({ candidateId: { $in: chunkCandIds } }).lean(),
-        CandidateProject.find({ candidateId: { $in: chunkCandIds } }).lean(),
-      ]);
+    let lastId: any = null;
+    while (true) {
+      const pageQuery: Record<string, any> = lastId
+        ? { ...baseFilter, _id: { $gt: lastId } }
+        : baseFilter;
 
-      // Group skills & projects by candidateId
-      const skillsByCand = new Map<string, any[]>();
-      for (const skill of allSkills) {
-        const cIdStr = skill.candidateId.toString();
-        if (!skillsByCand.has(cIdStr)) skillsByCand.set(cIdStr, []);
-        skillsByCand.get(cIdStr)!.push(skill);
+      const cursorQuery: any = Candidate.find(pageQuery, projection);
+      const hasCursor = typeof cursorQuery.sort === 'function';
+      const fetchedBatch = hasCursor
+        ? await cursorQuery.sort({ _id: 1 }).limit(batchSize).lean()
+        : await cursorQuery.lean();
+
+      if (fetchedBatch.length === 0) break;
+      lastId = fetchedBatch[fetchedBatch.length - 1]._id;
+
+      // If Candidate.find was unpaginated (e.g. unit-test mock returning > batchSize), chunk in-memory and exit loop
+      const subBatches: any[][] = [];
+      if (!hasCursor || fetchedBatch.length > batchSize) {
+        for (let k = 0; k < fetchedBatch.length; k += batchSize) {
+          subBatches.push(fetchedBatch.slice(k, k + batchSize));
+        }
+      } else {
+        subBatches.push(fetchedBatch);
       }
 
-      const projectsByCand = new Map<string, any[]>();
-      for (const proj of allProjects) {
-        const cIdStr = proj.candidateId.toString();
-        if (!projectsByCand.has(cIdStr)) projectsByCand.set(cIdStr, []);
-        projectsByCand.get(cIdStr)!.push(proj);
-      }
-
-      const bulkOps: any[] = [];
-
-      for (const candidate of chunk) {
-        const rawCandSkills = skillsByCand.get(candidate._id.toString()) || [];
-        const candProjects = projectsByCand.get(candidate._id.toString()) || [];
-        const candSkills = rawCandSkills;
-        const evaluation = this.evaluateCandidateInMemory(requirement, candidate, reqSkills, candSkills, candProjects);
-
-        if (evaluation.scoreCategory === '80_plus') tier80Plus++;
-        else if (evaluation.scoreCategory === '70_to_79') tier70To79++;
-        else if (evaluation.scoreCategory === '50_to_69') tier50To69++;
-        else tierBelow50++;
-
-        bulkOps.push({
-          updateOne: {
-            filter: { requirementId: requirement._id, candidateId: candidate._id },
-            update: {
-              $set: {
-                requirementId: requirement._id,
-                candidateId: candidate._id,
-                overallScore: evaluation.overallScore,
-                mandatoryPassed: evaluation.mandatoryPassed,
-                scoreCategory: evaluation.scoreCategory,
-                skillMatches: evaluation.skillMatches,
-                matchingExplanation: evaluation.matchingExplanation,
-                experienceMatchScore: evaluation.experienceMatchScore,
-                locationMatch: evaluation.locationMatch,
-                salaryMatch: evaluation.salaryMatch,
-                noticePeriodMatch: evaluation.noticePeriodMatch,
-              },
-            },
-            upsert: true,
-          },
+      for (const rawBatch of subBatches) {
+        const chunk = rawBatch.filter((cand: any) => {
+          if (srcLoc && !isCityMatch(cand.currentCity || '', srcLoc)) return false;
+          if (prefLoc) {
+            const targets: string[] = Array.isArray(cand.preferences?.targetLocations)
+              ? cand.preferences.targetLocations
+              : [];
+            if (!targets.some((loc) => isCityMatch(loc, prefLoc))) return false;
+          }
+          return true;
         });
+
+        if (chunk.length === 0) continue;
+
+        totalEvaluated += chunk.length;
+        const chunkCandIds = chunk.map((c) => c._id);
+
+        const [allSkills, allProjects] = await Promise.all([
+          CandidateSkill.find({ candidateId: { $in: chunkCandIds } }).lean(),
+          CandidateProject.find({ candidateId: { $in: chunkCandIds } }).lean(),
+        ]);
+
+        const skillsByCand = new Map<string, any[]>();
+        for (const skill of allSkills) {
+          const cIdStr = skill.candidateId.toString();
+          if (!skillsByCand.has(cIdStr)) skillsByCand.set(cIdStr, []);
+          skillsByCand.get(cIdStr)!.push(skill);
+        }
+
+        const projectsByCand = new Map<string, any[]>();
+        for (const proj of allProjects) {
+          const cIdStr = proj.candidateId.toString();
+          if (!projectsByCand.has(cIdStr)) projectsByCand.set(cIdStr, []);
+          projectsByCand.get(cIdStr)!.push(proj);
+        }
+
+        const bulkOps: any[] = [];
+
+        for (const candidate of chunk) {
+          const candSkills = skillsByCand.get(candidate._id.toString()) || [];
+          const candProjects = projectsByCand.get(candidate._id.toString()) || [];
+          const evaluation = this.evaluateCandidateInMemory(requirement, candidate, reqSkills, candSkills, candProjects);
+
+          if (evaluation.scoreCategory === '80_plus') tier80Plus++;
+          else if (evaluation.scoreCategory === '70_to_79') tier70To79++;
+          else if (evaluation.scoreCategory === '50_to_69') tier50To69++;
+          else tierBelow50++;
+
+          bulkOps.push({
+            updateOne: {
+              filter: { requirementId: requirement._id, candidateId: candidate._id },
+              update: {
+                $set: {
+                  requirementId: requirement._id,
+                  candidateId: candidate._id,
+                  overallScore: evaluation.overallScore,
+                  mandatoryPassed: evaluation.mandatoryPassed,
+                  scoreCategory: evaluation.scoreCategory,
+                  skillMatches: evaluation.skillMatches,
+                  matchingExplanation: evaluation.matchingExplanation,
+                  experienceMatchScore: evaluation.experienceMatchScore,
+                  locationMatch: evaluation.locationMatch,
+                  salaryMatch: evaluation.salaryMatch,
+                  noticePeriodMatch: evaluation.noticePeriodMatch,
+                },
+              },
+              upsert: true,
+            },
+          });
+        }
+
+        if (bulkOps.length > 0) {
+          await CandidateMatch.bulkWrite(bulkOps, { ordered: false });
+        }
       }
 
-      if (bulkOps.length > 0) {
-        await CandidateMatch.bulkWrite(bulkOps, { ordered: false });
-      }
+      if (!hasCursor || fetchedBatch.length < batchSize) break;
     }
 
     return {
-      totalEvaluated: candidates.length,
+      totalEvaluated,
       distribution: {
         tier80Plus,
         tier70To79,

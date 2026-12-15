@@ -3,7 +3,10 @@ import { JobRequirement } from '../models/JobRequirement.js';
 import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
 import { JobApplication } from '../models/JobApplication.js';
 import { MatchingEngine } from './matchingEngine.js';
+import { CandidateSkill } from '../models/CandidateSkill.js';
+import { CandidateProject } from '../models/CandidateProject.js';
 import { Subscription } from '../models/Subscription.js';
+import { SystemSettings } from '../models/SystemSettings.js';
 import { BillingService } from './billingService.js';
 
 export class JobAssistService {
@@ -57,78 +60,133 @@ export class JobAssistService {
     newApplicationsSubmitted: number;
     summary: Array<{ candidateName: string; requirementTitle: string; matchScore: number }>;
   }> {
+    const settings = await SystemSettings.findOne().select('launchControls').lean<any>();
+    if (settings?.launchControls?.maintenanceMode || settings?.launchControls?.pauseJobAssistProcessing) {
+      return { candidatesProcessed: 0, newApplicationsSubmitted: 0, summary: [] };
+    }
     const query: any = {
       hasActiveJobAssist: true,
       jobAssistExpiresAt: { $gt: new Date() },
       'consent.allowInternalAutoApply': true,
+      extractionStatus: { $nin: ['degraded', 'failed'] },
       $or: [{ resumeIntelligence: { $exists: false } }, { isProfileConfirmed: true }],
     };
     if (candidateId) query._id = candidateId;
 
-    const candidates = await Candidate.find(query);
-    // Find active internal requirements
     const activeRequirements = await JobRequirement.find({
       status: 'active',
       expiresAt: { $gt: new Date() },
-    });
+    }).lean();
 
+    if (activeRequirements.length === 0) {
+      return { candidatesProcessed: 0, newApplicationsSubmitted: 0, summary: [] };
+    }
+
+    const reqIds = activeRequirements.map((r) => r._id);
+    const allReqSkills = await JobRequirementSkill.find({ requirementId: { $in: reqIds } }).lean();
+    const reqSkillsMap = new Map<string, any[]>();
+    for (const rs of allReqSkills) {
+      const k = rs.requirementId.toString();
+      if (!reqSkillsMap.has(k)) reqSkillsMap.set(k, []);
+      reqSkillsMap.get(k)!.push(rs);
+    }
+
+    let candidatesProcessed = 0;
     let newApplicationsSubmitted = 0;
     const summary: Array<{ candidateName: string; requirementTitle: string; matchScore: number }> = [];
+    const batchSize = 200;
+    let lastId: any = null;
 
-    for (const cand of candidates) {
-      for (const req of activeRequirements) {
-        // 1. Check if application already exists (prevent duplicates)
-        const alreadyApplied = await JobApplication.findOne({
-          requirementId: req._id,
-          candidateId: cand._id,
-        });
+    while (true) {
+      const batchQuery = lastId ? { ...query, _id: { $gt: lastId } } : query;
+      const candidates = await Candidate.find(batchQuery).sort({ _id: 1 }).limit(batchSize).lean();
+      if (candidates.length === 0) break;
+      lastId = candidates[candidates.length - 1]._id;
+      candidatesProcessed += candidates.length;
 
-        if (alreadyApplied) continue;
+      const candIds = candidates.map((c) => c._id);
+      const [allCandSkills, allCandProjects, existingApps] = await Promise.all([
+        CandidateSkill.find({ candidateId: { $in: candIds } }).lean(),
+        CandidateProject.find({ candidateId: { $in: candIds } }).lean(),
+        JobApplication.find({ candidateId: { $in: candIds }, requirementId: { $in: reqIds } })
+          .select('candidateId requirementId')
+          .lean(),
+      ]);
 
-        // 2. Fetch requirement skills and evaluate candidate with matching engine
-        const reqSkills = await JobRequirementSkill.find({ requirementId: req._id }).lean();
-        const evaluation = await MatchingEngine.evaluateCandidate(req, cand, reqSkills as any);
+      const skillsByCand = new Map<string, any[]>();
+      for (const s of allCandSkills) {
+        const k = s.candidateId.toString();
+        if (!skillsByCand.has(k)) skillsByCand.set(k, []);
+        skillsByCand.get(k)!.push(s);
+      }
+      const projectsByCand = new Map<string, any[]>();
+      for (const p of allCandProjects) {
+        const k = p.candidateId.toString();
+        if (!projectsByCand.has(k)) projectsByCand.set(k, []);
+        projectsByCand.get(k)!.push(p);
+      }
+      const appliedSet = new Set(
+        existingApps.map((a: any) => `${a.candidateId.toString()}:${a.requirementId.toString()}`)
+      );
 
-        // 3. Strict match criteria: Candidate must pass mandatory skills AND have >= 65% overall score
-        if (evaluation.mandatoryPassed && evaluation.overallScore >= 65) {
-          try {
-            await JobApplication.create({
-              requirementId: req._id,
-              candidateId: cand._id,
-              source: 'job_assist_auto',
-              status: 'submitted',
-              matchScore: evaluation.overallScore,
-              matchExplanation: evaluation.matchingExplanation,
-              isEligible: true,
-              notes: 'Automatically submitted via Workessy Candidate Job Assist (Internal Platform Opportunity).',
-            });
+      for (const cand of candidates) {
+        const cKey = cand._id.toString();
+        const candSkills = skillsByCand.get(cKey) || [];
+        const candProjects = projectsByCand.get(cKey) || [];
 
-            // Increment count in active subscription
-            await Subscription.updateOne(
-              { candidateId: cand._id, isActive: true },
-              { $inc: { totalApplicationsTriggered: 1 } }
-            );
+        for (const req of activeRequirements) {
+          const rKey = req._id.toString();
+          if (appliedSet.has(`${cKey}:${rKey}`)) continue;
 
-            newApplicationsSubmitted++;
-            summary.push({
-              candidateName: cand.fullName,
-              requirementTitle: req.title,
-              matchScore: evaluation.overallScore,
-            });
-          } catch (err: any) {
-            // Idempotent duplicate-key guard (MongoDB E11000 on unique requirementId + candidateId index)
-            if (err?.code === 11000 || (err?.name === 'MongoServerError' && err?.code === 11000)) {
-              console.log(`[JobAssist] Application already exists for candidate ${cand._id} and requirement ${req._id}. Handled idempotently.`);
-              continue;
+          const reqSkills = reqSkillsMap.get(rKey) || [];
+          const evaluation = MatchingEngine.evaluateCandidateInMemory(
+            req,
+            cand,
+            reqSkills as any,
+            candSkills,
+            candProjects
+          );
+
+          if (evaluation.mandatoryPassed && evaluation.overallScore >= 65) {
+            try {
+              await JobApplication.create({
+                requirementId: req._id,
+                candidateId: cand._id,
+                source: 'job_assist_auto',
+                status: 'submitted',
+                matchScore: evaluation.overallScore,
+                matchExplanation: evaluation.matchingExplanation,
+                isEligible: true,
+                notes: 'Automatically submitted via Workessy Candidate Job Assist (Internal Platform Opportunity).',
+              });
+
+              appliedSet.add(`${cKey}:${rKey}`);
+              await Subscription.updateOne(
+                { candidateId: cand._id, isActive: true },
+                { $inc: { totalApplicationsTriggered: 1 } }
+              );
+
+              newApplicationsSubmitted++;
+              summary.push({
+                candidateName: cand.fullName,
+                requirementTitle: req.title,
+                matchScore: evaluation.overallScore,
+              });
+            } catch (err: any) {
+              if (err?.code === 11000 || (err?.name === 'MongoServerError' && err?.code === 11000)) {
+                continue;
+              }
+              throw err;
             }
-            throw err;
           }
         }
       }
+
+      if (candidates.length < batchSize) break;
     }
 
     return {
-      candidatesProcessed: candidates.length,
+      candidatesProcessed,
       newApplicationsSubmitted,
       summary,
     };

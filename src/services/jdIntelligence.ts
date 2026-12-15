@@ -3,6 +3,7 @@ import { MATCH_RULES, MatchRule } from '../config/constants.js';
 import { SkillKnowledgeService } from './skillKnowledgeService.js';
 import { UNIVERSAL_CANONICAL_CATALOG, ICanonicalSkillDefinition } from './canonicalSkillCatalog.js';
 import { wrapUntrustedDocument, sanitizeAiJdPayload } from '../utils/aiSecurity.js';
+import { ExtractionCacheService, computeSha256, normalizeTextForHash } from './extractionCacheService.js';
 
 export const JD_INTELLIGENCE_VERSION = '2.1.0';
 
@@ -497,11 +498,25 @@ export class JDIntelligenceService {
   static async analyzeJobDescription(
     title: string,
     jdText: string,
-    options?: { preserveManualTitle?: boolean }
+    options?: { preserveManualTitle?: boolean; tenantScope?: string }
   ): Promise<ExtractedJDRequirement> {
     const rawInputTitle = (title || '').trim();
     const cleanJdText = (jdText || '').trim();
     const preserveManualTitle = Boolean(options?.preserveManualTitle && rawInputTitle.length > 0);
+    const jdContentHash = computeSha256(normalizeTextForHash(`${rawInputTitle}\n${cleanJdText}`));
+
+    if (options?.tenantScope) {
+      const cached = await ExtractionCacheService.getVerifiedCache<ExtractedJDRequirement>({
+        tenantScope: options.tenantScope,
+        documentType: 'jd',
+        contentHash: jdContentHash,
+        promptVersion: JD_INTELLIGENCE_VERSION,
+        schemaVersion: '2.0',
+      });
+      if (cached?.payload) {
+        return cached.payload;
+      }
+    }
 
     // 1. Universal Document Section Segmentation
     const sections = this.segmentJDSections(cleanJdText);
@@ -518,10 +533,12 @@ export class JDIntelligenceService {
     const prompt = this.buildAIExtractionPrompt(rawInputTitle, cleanJdText, primaryDomain);
     const schema = this.getAIExtractionSchema();
 
-    // 4. Execute AI with Fallback
-    const aiResult = await AIFactory.executeWithFallback<Partial<ExtractedJDRequirement>>(
+    // 4. Execute AI with Gateway Fallback & Telemetry
+    const aiExec = await AIFactory.executeWithProviderDetails<Partial<ExtractedJDRequirement>>(
       async (ai) => {
-        const parsed = await ai.generateJSON<Partial<ExtractedJDRequirement>>(prompt, schema);
+        const parsed = await ai.generateJSON<Partial<ExtractedJDRequirement>>(prompt, schema, {
+          reasoningEffort: 'low',
+        } as any);
         const bounded = sanitizeAiJdPayload(parsed);
         if (bounded) {
           return bounded as Partial<ExtractedJDRequirement>;
@@ -530,6 +547,7 @@ export class JDIntelligenceService {
       },
       'Job Description Intelligence'
     );
+    const aiResult = aiExec.result;
 
     let finalResult: ExtractedJDRequirement;
 
@@ -544,6 +562,19 @@ export class JDIntelligenceService {
         domainCertaintyScore
       );
       finalResult.providerUsed = 'ai_provider';
+      if (options?.tenantScope) {
+        await ExtractionCacheService.storeVerifiedCache({
+          tenantScope: options.tenantScope,
+          documentType: 'jd',
+          contentHash: jdContentHash,
+          promptVersion: JD_INTELLIGENCE_VERSION,
+          schemaVersion: '2.0',
+          provider: aiExec.providerName || 'ai_provider',
+          modelName: aiExec.modelName || 'unknown',
+          verificationStatus: 'verified',
+          extractedPayload: finalResult as any,
+        }).catch(() => undefined);
+      }
     } else {
       // Deterministic Multi-Domain Rule Engine
       console.warn(
@@ -563,7 +594,9 @@ export class JDIntelligenceService {
     if (preserveManualTitle) {
       finalResult.title = rawInputTitle;
       finalResult.originalTitle = rawInputTitle;
-      finalResult.alternateDesignations = this.generateAlternateDesignations(rawInputTitle, primaryDomain);
+      if (!aiResult || !finalResult.alternateDesignations || finalResult.alternateDesignations.length === 0) {
+        finalResult.alternateDesignations = this.generateAlternateDesignations(rawInputTitle, primaryDomain);
+      }
     }
 
     // 4C. Designation confidence & discrepancy detection
@@ -3197,6 +3230,20 @@ export class JDIntelligenceService {
     // Known canonical skills always pass immediately
     if (SkillKnowledgeService.resolveCanonicalSkill(raw)) {
       return 'skill_or_tool';
+    }
+
+    // Experience duration / numeric threshold fragments (e.g. "Least 3+ Years", "3+ years experience")
+    if (/\b(?:\d+\+?\s*(?:years?|yrs?|months?|mos?)|at\s+least|minimum\s+\d+|up\s+to\s+\d+)\b/i.test(lower) || /^(?:least|minimum|min|max)\b/i.test(lower)) {
+      return 'incomplete_fragment';
+    }
+
+    // Generic verb-led action clauses & section-heading noise (e.g. "Address Issues", "Sharing Across Teams", "Sharing and Qualifications")
+    // Preserves legitimate functional competencies like "Incident Management", "Customer Complaint Resolution", "Root Cause Analysis", "Document Management".
+    if (
+      /^(?:address|resolve|handle|share|sharing|drive|deliver|coordinate|perform|execute|escalate|track)\s+(?:issues?|problems?|teams?|across|stakeholders?|clients?|customers?|tasks?|work|goals?|qualifications?|updates?)\b/i.test(lower) ||
+      /\b(?:across\s+teams?|and\s+qualifications?|qualifications?|address\s+issues?)\b/i.test(lower)
+    ) {
+      return 'incomplete_fragment';
     }
 
     // Incomplete prepositional / verb / copula fragments (e.g. "in a startup", "with retail", "projects is desirable")

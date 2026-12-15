@@ -18,6 +18,21 @@ export interface ISystemSettings extends Document {
   ollamaTimeoutMs?: number;
   aiFallbackProvider?: 'gemini' | 'groq' | 'ollama' | 'openai' | 'none';
   aiFallbackModel?: string;
+  launchControls?: {
+    allowCandidateRegistration: boolean;
+    allowAgencyRegistration: boolean;
+    allowResumeUploads: boolean;
+    pauseResumeProcessing: boolean;
+    pauseJdProcessing: boolean;
+    pauseJobAssistProcessing: boolean;
+    pauseNewPayments: boolean;
+    academyPurchasesEnabled?: boolean;
+    recruitmentPaymentsEnabled?: boolean;
+    liveRefundsEnabled?: boolean;
+    maintenanceMode: boolean;
+    aiConcurrencyLimit: number;
+    agencyQuotaReservedPercent: number;
+  };
   lastUpdatedBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -86,6 +101,21 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
     aiFallbackModel: {
       type: String,
       default: 'gemini-1.5-flash',
+    },
+    launchControls: {
+      allowCandidateRegistration: { type: Boolean, default: true },
+      allowAgencyRegistration: { type: Boolean, default: true },
+      allowResumeUploads: { type: Boolean, default: true },
+      pauseResumeProcessing: { type: Boolean, default: false },
+      pauseJdProcessing: { type: Boolean, default: false },
+      pauseJobAssistProcessing: { type: Boolean, default: false },
+      pauseNewPayments: { type: Boolean, default: false },
+      academyPurchasesEnabled: { type: Boolean, default: true },
+      recruitmentPaymentsEnabled: { type: Boolean, default: false },
+      liveRefundsEnabled: { type: Boolean, default: false },
+      maintenanceMode: { type: Boolean, default: false },
+      aiConcurrencyLimit: { type: Number, default: 2 },
+      agencyQuotaReservedPercent: { type: Number, default: 20 },
     },
     lastUpdatedBy: {
       type: Schema.Types.ObjectId,

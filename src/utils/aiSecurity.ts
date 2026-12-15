@@ -65,7 +65,7 @@ export function validateAndBoundResumeOutput(raw: unknown): ExtractedResumeData 
   const validStrengths = new Set(['strong', 'partial', 'weak']);
 
   const boundedSkills = obj.skills
-    .slice(0, 30)
+    .slice(0, 200)
     .filter((s: any) => s && typeof s === 'object' && typeof s.skillName === 'string' && s.skillName.trim().length > 0)
     .map((s: any) => {
       const skillName = stripControlAndHtml(s.skillName, 100);
@@ -102,7 +102,7 @@ export function validateAndBoundResumeOutput(raw: unknown): ExtractedResumeData 
 
   const boundedProjects = Array.isArray(obj.projects)
     ? obj.projects
-        .slice(0, 15)
+        .slice(0, 40)
         .filter((p: any) => p && typeof p === 'object')
         .map((p: any) => ({
           projectName: stripControlAndHtml(p.projectName || 'Project', 150),
@@ -148,6 +148,9 @@ export function validateAndBoundResumeOutput(raw: unknown): ExtractedResumeData 
     fullName: stripControlAndHtml(obj.fullName, 120) || 'Candidate',
     email: stripControlAndHtml(obj.email, 160),
     phone: stripControlAndHtml(obj.phone, 40),
+    linkedinUrl: obj.linkedinUrl ? stripControlAndHtml(obj.linkedinUrl, 250) : undefined,
+    githubUrl: obj.githubUrl ? stripControlAndHtml(obj.githubUrl, 250) : undefined,
+    portfolioUrl: obj.portfolioUrl ? stripControlAndHtml(obj.portfolioUrl, 250) : undefined,
     currentTitle: stripControlAndHtml(obj.currentTitle, 160),
     totalExperienceYears: clampNumber(obj.totalExperienceYears, 0, 60, 0),
     currentCity: stripControlAndHtml(obj.currentCity, 120),
