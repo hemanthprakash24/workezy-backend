@@ -17,6 +17,21 @@ export type UniversalDomain =
   | 'management'
   | 'general';
 
+export type SkillRelationshipCategory =
+  | 'exact_equivalence'
+  | 'formatting_spelling_variation'
+  | 'acronym_expanded_form'
+  | 'parent_technology'
+  | 'child_technology'
+  | 'technical_evidence'
+  | 'related_competency'
+  | 'related_designation'
+  | 'alternative_product'
+  | 'transferable_competency'
+  | 'unrelated_incompatible';
+
+export type SkillValidationStatus = 'seed_verified' | 'recruiter_verified' | 'ai_unverified' | 'invalidated';
+
 export interface ISkillKnowledgeBase extends Document {
   _id: mongoose.Types.ObjectId;
   canonicalName: string;
@@ -37,6 +52,11 @@ export interface ISkillKnowledgeBase extends Document {
   confidence: number;
   frequency: number;
   source: 'seed' | 'resume_learning' | 'jd_learning' | 'ai_discovery' | 'recruiter_verified';
+  relationshipCategory?: SkillRelationshipCategory;
+  provenance?: string;
+  modelVersion?: string;
+  schemaVersion?: string;
+  validationStatus?: SkillValidationStatus;
   firstSeenAt: Date;
   lastSeenAt: Date;
   createdAt: Date;
@@ -142,6 +162,40 @@ const SkillKnowledgeBaseSchema = new Schema<ISkillKnowledgeBase>(
       type: String,
       enum: ['seed', 'resume_learning', 'jd_learning', 'ai_discovery', 'recruiter_verified'],
       default: 'resume_learning',
+    },
+    relationshipCategory: {
+      type: String,
+      enum: [
+        'exact_equivalence',
+        'formatting_spelling_variation',
+        'acronym_expanded_form',
+        'parent_technology',
+        'child_technology',
+        'technical_evidence',
+        'related_competency',
+        'related_designation',
+        'alternative_product',
+        'transferable_competency',
+        'unrelated_incompatible',
+      ],
+      default: 'exact_equivalence',
+    },
+    provenance: {
+      type: String,
+      trim: true,
+    },
+    modelVersion: {
+      type: String,
+      trim: true,
+    },
+    schemaVersion: {
+      type: String,
+      trim: true,
+    },
+    validationStatus: {
+      type: String,
+      enum: ['seed_verified', 'recruiter_verified', 'ai_unverified', 'invalidated'],
+      default: 'seed_verified',
     },
     firstSeenAt: {
       type: Date,

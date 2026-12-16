@@ -1,6 +1,16 @@
-import { SkillKnowledgeBase, ISkillKnowledgeBase, UniversalDomain } from '../models/SkillKnowledgeBase.js';
+import {
+  SkillKnowledgeBase,
+  ISkillKnowledgeBase,
+  UniversalDomain,
+  SkillRelationshipCategory,
+} from '../models/SkillKnowledgeBase.js';
 import { UNIVERSAL_CANONICAL_CATALOG, ICanonicalSkillDefinition } from './canonicalSkillCatalog.js';
 import { UpstashRedisService } from './upstashRedisService.js';
+import {
+  extractTermsFromQuery,
+  parseBooleanQuery,
+  BooleanAstNode,
+} from './booleanQueryParser.js';
 
 // Fast in-memory lookup maps
 const CANONICAL_MAP = new Map<string, ICanonicalSkillDefinition>();
@@ -396,26 +406,59 @@ export class SkillKnowledgeService {
   }
 
   /**
-   * Robust multi-word quoted phrase extractor for recruiter keyword entry.
+   * Robust multi-word quoted phrase & Boolean-aware extractor for recruiter keyword entry.
    * Quoted phrases (e.g. "Blue Prism", "Machine Learning") are preserved intact as single phrases.
    */
   static parseRecruiterKeywordInput(rawInput: string): string[] {
     if (!rawInput || !rawInput.trim()) return [];
-
-    const tokens: string[] = [];
-    // Regex matches double-quoted strings, single-quoted strings, or comma/semicolon/newline-delimited text
-    const regex = /(?:\"([^\"]+)\"|'([^']+)'|([^,;\n\r]+))/g;
-    let match: RegExpExecArray | null;
-
-    while ((match = regex.exec(rawInput)) !== null) {
-      let phrase = (match[1] || match[2] || match[3] || '').trim();
-      phrase = phrase.replace(/^["']+|["']+$/g, '').trim();
-      if (phrase.length >= 2) {
-        tokens.push(phrase);
+    try {
+      return extractTermsFromQuery(rawInput)
+        .map((t) => t.term.trim())
+        .filter((t) => t.length >= 2);
+    } catch {
+      const tokens: string[] = [];
+      const regex = /(?:\"([^\"]+)\"|'([^']+)'|([^,;\n\r]+))/g;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(rawInput)) !== null) {
+        let phrase = (match[1] || match[2] || match[3] || '').trim();
+        phrase = phrase.replace(/^["']+|["']+$/g, '').trim();
+        if (phrase.length >= 2) {
+          tokens.push(phrase);
+        }
       }
+      return tokens;
     }
+  }
 
-    return tokens;
+  static parseBooleanSearchExpression(rawInput: string): BooleanAstNode | null {
+    return parseBooleanQuery(rawInput);
+  }
+
+  /**
+   * Universal deterministic morphological normalizer for skill/competency phrases
+   * (e.g. Systems Administrator <-> System Admin <-> System Administration).
+   */
+  static normalizeMorphologicalKey(skillName: string): string {
+    const norm = normalizeSkillText(skillName);
+    if (!norm) return '';
+    // Preserve punctuation-sensitive tech tokens verbatim
+    if (/^(c\+\+|c#|cpp|csharp|dotnet|\.net|aws|gcp|sql|nosql|js|ts|css|html|php|r|go|rust|java|javascript|jenkins|kubernetes|postgres|redis|linux)$/i.test(norm)) {
+      return toCompactKey(norm);
+    }
+    const words = norm.split(/[\s-]+/).filter(Boolean).map((w) => {
+      if (w === 'sysadmin') return 'system admin';
+      if (w === 'systems') return 'system';
+      if (w === 'administrator' || w === 'administrators' || w === 'administration' || w === 'admins') return 'admin';
+      if (w === 'engineers') return 'engineer';
+      if (w === 'developers' || w === 'development' || w === 'developing' || w === 'developed' || w === 'develop') return 'develop';
+      if (w === 'managers' || w === 'management' || w === 'managing') return 'manage';
+      if (w === 'analytics' || w === 'analysis') return 'analy';
+      if (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') && !w.endsWith('is') && !w.endsWith('js')) {
+        return w.slice(0, -1);
+      }
+      return w;
+    });
+    return words.join(' ').replace(/[^a-z0-9]/g, '');
   }
 
   /**
@@ -618,6 +661,24 @@ export class SkillKnowledgeService {
       return true;
     }
 
+    // Universal morphological equivalence for multi-word / administrative competencies
+    // (e.g., System Admin <-> Systems Administrator <-> SysAdmin <-> System Administration)
+    // Checked before associatedRole so Systems Administrator <-> System Admin succeeds,
+    // while IT Administrator / Systems Engineer still do not match.
+    const morphA = this.normalizeMorphologicalKey(skillA);
+    const morphB = this.normalizeMorphologicalKey(skillB);
+    const wordCountA = normA.split(/\s+/).filter(Boolean).length;
+    const wordCountB = normB.split(/\s+/).filter(Boolean).length;
+    if (
+      morphA &&
+      morphB &&
+      morphA === morphB &&
+      morphA.length >= 6 &&
+      (wordCountA >= 2 || wordCountB >= 2 || normA === 'sysadmin' || normB === 'sysadmin')
+    ) {
+      return true;
+    }
+
     // Explicit Relationship Check: Technical Evidence is NOT an Exact Synonym
     if (this.isTechnicalEvidence(skillA, skillB) || this.isTechnicalEvidence(skillB, skillA)) {
       return false;
@@ -744,6 +805,50 @@ export class SkillKnowledgeService {
   }
 
   /**
+   * Explicit 11-category relationship classifier between a candidate skill and requirement skill
+   */
+  static classifyRelationship(candidateSkill: string, requirementSkill: string): SkillRelationshipCategory {
+    if (!candidateSkill || !requirementSkill) return 'unrelated_incompatible';
+    const normA = normalizeSkillText(candidateSkill);
+    const normB = normalizeSkillText(requirementSkill);
+    if (normA === normB) return 'exact_equivalence';
+
+    if (this.isParentPlatformName(normA) && this.isChildTechnology(requirementSkill, candidateSkill)) {
+      return 'parent_technology';
+    }
+    if (this.isChildTechnology(candidateSkill, requirementSkill)) {
+      return 'child_technology';
+    }
+    if (this.isTechnicalEvidence(candidateSkill, requirementSkill)) {
+      return 'technical_evidence';
+    }
+    if (this.isAssociatedRole(candidateSkill, requirementSkill)) {
+      return 'related_designation';
+    }
+    if (this.areSkillsEquivalent(candidateSkill, requirementSkill)) {
+      const canonA = this.resolveCanonicalSkill(candidateSkill);
+      const canonB = this.resolveCanonicalSkill(requirementSkill);
+      if (canonA && canonB && canonA.id === canonB.id) {
+        const abbrs = (canonB.abbreviationVariants || []).map((a) => toCompactKey(a));
+        if (abbrs.includes(toCompactKey(candidateSkill))) return 'acronym_expanded_form';
+        const spacings = [
+          ...(canonB.spacingVariants || []),
+          ...(canonB.commonSpellingVariants || []),
+        ].map((s) => toCompactKey(s));
+        if (spacings.includes(toCompactKey(candidateSkill))) return 'formatting_spelling_variation';
+        return 'exact_equivalence';
+      }
+      return 'formatting_spelling_variation';
+    }
+    if (this.isRelatedTechnology(candidateSkill, requirementSkill)) {
+      const alts = this.getAcceptableAlternatives(requirementSkill).map((a) => toCompactKey(a));
+      if (alts.includes(toCompactKey(candidateSkill))) return 'alternative_product';
+      return 'related_competency';
+    }
+    return 'unrelated_incompatible';
+  }
+
+  /**
    * Checks if a skill name represents a parent cloud platform
    */
   private static isParentPlatformName(norm: string): boolean {
@@ -761,7 +866,17 @@ export class SkillKnowledgeService {
    * into persistent MongoDB and live in-memory alias dictionary.
    */
   static async learnSkills(
-    skills: Array<{ name: string; domain?: string; aliases?: string[] }>,
+    skills: Array<{
+      name: string;
+      domain?: string;
+      aliases?: string[];
+      relationshipCategory?: SkillRelationshipCategory;
+      confidence?: number;
+      provenance?: string;
+      modelVersion?: string;
+      schemaVersion?: string;
+      validationStatus?: 'seed_verified' | 'recruiter_verified' | 'ai_unverified' | 'invalidated';
+    }>,
     source: 'resume_learning' | 'jd_learning' | 'ai_discovery' | 'recruiter_verified' = 'resume_learning'
   ): Promise<void> {
     if (!skills || skills.length === 0) return;
@@ -773,23 +888,33 @@ export class SkillKnowledgeService {
 
       if (norm.length < 2 || norm.length > 60) continue;
 
-      // Register in-memory lookup if not already bound to a seeded canonical skill
-      if (!COMPACT_KEY_MAP.has(compact)) {
-        COMPACT_KEY_MAP.set(compact, norm);
-      }
-      if (!ALIAS_LOOKUP.has(norm)) {
-        ALIAS_LOOKUP.set(norm, norm);
-      }
+      const validationStatus =
+        item.validationStatus ||
+        (source === 'recruiter_verified'
+          ? 'recruiter_verified'
+          : source === 'ai_discovery'
+          ? 'ai_unverified'
+          : 'recruiter_verified');
 
-      if (item.aliases) {
-        for (const a of item.aliases) {
-          const aNorm = normalizeSkillText(a);
-          const aCompact = toCompactKey(a);
-          if (!ALIAS_LOOKUP.has(aNorm)) {
-            ALIAS_LOOKUP.set(aNorm, norm);
-          }
-          if (!COMPACT_KEY_MAP.has(aCompact)) {
-            COMPACT_KEY_MAP.set(aCompact, norm);
+      // Do not publish unverified AI-generated aliases as globally trusted equivalences in memory
+      if (validationStatus !== 'ai_unverified' && validationStatus !== 'invalidated') {
+        if (!COMPACT_KEY_MAP.has(compact)) {
+          COMPACT_KEY_MAP.set(compact, norm);
+        }
+        if (!ALIAS_LOOKUP.has(norm)) {
+          ALIAS_LOOKUP.set(norm, norm);
+        }
+
+        if (item.aliases) {
+          for (const a of item.aliases) {
+            const aNorm = normalizeSkillText(a);
+            const aCompact = toCompactKey(a);
+            if (!ALIAS_LOOKUP.has(aNorm)) {
+              ALIAS_LOOKUP.set(aNorm, norm);
+            }
+            if (!COMPACT_KEY_MAP.has(aCompact)) {
+              COMPACT_KEY_MAP.set(aCompact, norm);
+            }
           }
         }
       }
@@ -804,6 +929,12 @@ export class SkillKnowledgeService {
               compactKey: compact,
               domain: item.domain || 'it_software',
               source,
+              relationshipCategory: item.relationshipCategory || 'exact_equivalence',
+              confidence: item.confidence ?? (source === 'ai_discovery' ? 0.75 : 1.0),
+              provenance: item.provenance || source,
+              modelVersion: item.modelVersion,
+              schemaVersion: item.schemaVersion || '3.0.0',
+              validationStatus,
               firstSeenAt: new Date(),
             },
             $addToSet: {
@@ -819,6 +950,78 @@ export class SkillKnowledgeService {
       }
     }
     await UpstashRedisService.bumpNamespaceVersion('tax');
+  }
+
+  /**
+   * Bounded semantic enrichment for unseen skills during requirement preparation (never during Start Search).
+   * Respects free-tier quota and returns an honest incomplete status if AI is unavailable.
+   */
+  static async enrichUnseenSkills(
+    unseenSkills: string[]
+  ): Promise<{
+    enrichmentStatus: 'complete' | 'incomplete_quota_or_unavailable';
+    enrichments: Array<{
+      skill: string;
+      synonyms: string[];
+      relatedCompetencies: string[];
+      alternativeProducts: string[];
+      relatedDesignations: string[];
+    }>;
+  }> {
+    const clean = Array.from(new Set(unseenSkills.map((s) => s.trim()).filter((s) => s.length >= 2))).slice(0, 10);
+    if (clean.length === 0) {
+      return { enrichmentStatus: 'complete', enrichments: [] };
+    }
+
+    try {
+      const { AIFactory } = await import('./ai/aiFactory.js');
+      const prompt = `Return a strict JSON array for these skills/competencies (IT or non-IT). For each item provide ONLY verified synonyms, relatedCompetencies, alternativeProducts, and relatedDesignations (no hallucinated unrelated tools):\nSkills: ${JSON.stringify(clean)}\nSchema: [{"skill":string,"synonyms":string[],"relatedCompetencies":string[],"alternativeProducts":string[],"relatedDesignations":string[]}]`;
+      const res = await AIFactory.executeWithProviderDetails<any[]>(
+        async (provider) => {
+          const raw = await provider.generateJSON<any>(prompt, 'Return valid JSON array only.', {
+            temperature: 0.1,
+          });
+          return Array.isArray(raw) ? raw : Array.isArray(raw?.skills) ? raw.skills : [];
+        },
+        'Unseen Skill Enrichment'
+      );
+
+      const list = Array.isArray(res.result) ? res.result : [];
+      const modelUsed = res.modelName || res.providerName || 'llm';
+      for (const item of list) {
+        if (!item?.skill) continue;
+        await this.learnSkills(
+          [
+            {
+              name: String(item.skill),
+              aliases: Array.isArray(item.synonyms) ? item.synonyms.map(String).slice(0, 8) : [],
+              relationshipCategory: 'exact_equivalence',
+              confidence: 0.78,
+              provenance: 'bounded_ai_skill_enrichment',
+              modelVersion: modelUsed,
+              schemaVersion: '3.0.0',
+              validationStatus: 'ai_unverified',
+            },
+          ],
+          'ai_discovery'
+        );
+      }
+      return {
+        enrichmentStatus: 'complete',
+        enrichments: list.map((item: any) => ({
+          skill: String(item.skill || ''),
+          synonyms: Array.isArray(item.synonyms) ? item.synonyms.map(String) : [],
+          relatedCompetencies: Array.isArray(item.relatedCompetencies) ? item.relatedCompetencies.map(String) : [],
+          alternativeProducts: Array.isArray(item.alternativeProducts) ? item.alternativeProducts.map(String) : [],
+          relatedDesignations: Array.isArray(item.relatedDesignations) ? item.relatedDesignations.map(String) : [],
+        })),
+      };
+    } catch {
+      return {
+        enrichmentStatus: 'incomplete_quota_or_unavailable',
+        enrichments: [],
+      };
+    }
   }
 
   /**
@@ -887,28 +1090,50 @@ export class SkillKnowledgeService {
   }
 
   /**
-   * Returns known alternate designations/roles for a job title
+   * Returns known alternate designations/roles for a job title without unsafe substring collisions
+   * (e.g., "Blue Prism Developer" must NOT map to generic "Software Engineer" / "SDE").
    */
   static getDesignationSynonyms(title: string): string[] {
     if (!title) return [];
     const norm = normalizeSkillText(title);
+    const titleWords = norm.split(/\s+/).filter(Boolean);
 
+    // First pass: exact normalized match in DESIGNATION_SYNONYMS
     for (const [canonical, alternates] of Object.entries(DESIGNATION_SYNONYMS)) {
       const normCanonical = normalizeSkillText(canonical);
       const allNorm = [normCanonical, ...alternates.map((a) => normalizeSkillText(a))];
-      if (allNorm.some((a) => a === norm || norm.includes(a) || a.includes(norm))) {
+      if (allNorm.some((a) => a === norm)) {
         return Array.from(new Set([canonical, ...alternates]));
       }
     }
 
+    // Second pass: safe token-boundary match only when no specialized platform/domain prefix is lost
+    const specializedPrefixes = /\b(blue\s*prism|uipath|automation\s*anywhere|rpa|sap|salesforce|servicenow|workday|pega|saviynt|oracle|dynamics|power\s*bi|tableau|snowflake|databricks|aws|azure|gcp|kubernetes|devops|sre|qa|sdet|test|security|cyber|network|infra|system|sysadmin)\b/i;
+    const hasSpecializedPrefix = specializedPrefixes.test(norm);
+
+    if (!hasSpecializedPrefix) {
+      for (const [canonical, alternates] of Object.entries(DESIGNATION_SYNONYMS)) {
+        const normCanonical = normalizeSkillText(canonical);
+        const allNorm = [normCanonical, ...alternates.map((a) => normalizeSkillText(a))];
+        if (allNorm.some((a) => a.split(/\s+/).length >= 2 && (norm.includes(a) || a.includes(norm)))) {
+          return Array.from(new Set([canonical, ...alternates]));
+        }
+      }
+    }
+
     const dynamic: string[] = [title];
+    if (/\bblue\s*prism\b/i.test(title)) {
+      dynamic.push('Blue Prism Developer', 'Blue Prism Consultant', 'RPA Developer (Blue Prism)');
+      return Array.from(new Set(dynamic));
+    }
+
     const isSoftwareDevTitle =
       /\b(software|backend|frontend|full[\s-]*stack|web|mobile|ios|android|java|python|node|react|angular|dotnet|\.net|golang|ruby|php|application)\b/i.test(title) &&
-      !/\b(support|network|system|infra|devops|cloud|security|qa|test|sdet|data|ml|ai|mechanical|civil|electrical|hardware|field|sales|site\s+reliability)\b/i.test(title);
-    if (norm.includes('developer') && isSoftwareDevTitle) {
+      !/\b(support|network|system|infra|devops|cloud|security|qa|test|sdet|data|ml|ai|mechanical|civil|electrical|hardware|field|sales|site\s+reliability|blue\s*prism|rpa|sap)\b/i.test(title);
+    if (norm.includes('developer') && isSoftwareDevTitle && titleWords.length <= 3) {
       dynamic.push(title.replace(/developer/i, 'Software Engineer'));
       dynamic.push(title.replace(/developer/i, 'Engineer'));
-    } else if (norm.includes('engineer') && isSoftwareDevTitle) {
+    } else if (norm.includes('engineer') && isSoftwareDevTitle && titleWords.length <= 3) {
       dynamic.push(title.replace(/engineer/i, 'Developer'));
     }
     return Array.from(new Set(dynamic));

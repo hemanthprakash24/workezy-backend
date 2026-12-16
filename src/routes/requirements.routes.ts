@@ -750,10 +750,21 @@ router.get('/resolve-synonyms', requireAuth, enforceAgencyIsolation, async (req,
 // 1d. Universal Batch Skill Normalization & Quoted Phrase Tokenizer
 router.post('/normalize-skills', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
   try {
-    const { rawText, skills: rawSkillsList } = req.body;
+    const { rawText, skills: rawSkillsList, enrichUnseen } = req.body;
     let tokens: string[] = [];
+    let booleanAst: any = null;
 
     if (rawText && typeof rawText === 'string') {
+      if (/\b(AND|OR|NOT)\b|[()]/i.test(rawText)) {
+        try {
+          booleanAst = SkillKnowledgeService.parseBooleanSearchExpression(rawText);
+        } catch (syntaxErr: any) {
+          return res.status(400).json({
+            success: false,
+            message: syntaxErr?.message || 'Invalid Boolean search expression.',
+          });
+        }
+      }
       tokens = SkillKnowledgeService.parseRecruiterKeywordInput(rawText);
     } else if (Array.isArray(rawSkillsList)) {
       tokens = rawSkillsList.map((s) => String(s).trim()).filter((s) => s.length >= 2);
@@ -790,17 +801,30 @@ router.post('/normalize-skills', requireAuth, enforceAgencyIsolation, async (req
       }
     }
 
+    let enrichmentStatus: 'complete' | 'incomplete_quota_or_unavailable' | 'skipped' = 'skipped';
+    const unseenTokens = expandedTokens.filter((t) => !SkillKnowledgeService.resolveCanonicalSkill(t));
+    const enrichmentMap = new Map<string, { synonyms: string[]; relatedCompetencies: string[]; alternativeProducts: string[]; relatedDesignations: string[] }>();
+
+    if (enrichUnseen && unseenTokens.length > 0) {
+      const enriched = await SkillKnowledgeService.enrichUnseenSkills(unseenTokens);
+      enrichmentStatus = enriched.enrichmentStatus;
+      for (const e of enriched.enrichments) {
+        enrichmentMap.set(e.skill.toLowerCase(), e);
+      }
+    }
+
     const normalizedResults = expandedTokens.map((token) => {
       const canonical = SkillKnowledgeService.resolveCanonicalSkill(token);
       const typo = !canonical ? SkillKnowledgeService.suggestTypoCorrection(token) : null;
-      let alternatives = SkillKnowledgeService.getAcceptableAlternatives(canonical ? canonical.canonicalName : token);
+      let suggestedAlternatives = SkillKnowledgeService.getAcceptableAlternatives(canonical ? canonical.canonicalName : token);
       const parentTech = SkillKnowledgeService.getParentTechnology(canonical ? canonical.canonicalName : token);
       const synonyms = SkillKnowledgeService.getSynonyms(canonical ? canonical.canonicalName : token);
       const classification = SkillKnowledgeService.classifySkillKeyword(token);
+      const unseenEnrichment = enrichmentMap.get(token.toLowerCase());
 
       // Safeguard: AWS Cloud Architecture must not have multi-cloud alternatives automatically approved
       if (token.toLowerCase().includes('aws cloud architecture') || (canonical && canonical.id === 'aws-cloud-architecture')) {
-        alternatives = alternatives.filter((a) => !/\b(azure|microsoft\s*azure|gcp|google\s*cloud)\b/i.test(a));
+        suggestedAlternatives = suggestedAlternatives.filter((a) => !/\b(azure|microsoft\s*azure|gcp|google\s*cloud)\b/i.test(a));
       }
 
       return {
@@ -809,10 +833,18 @@ router.post('/normalize-skills', requireAuth, enforceAgencyIsolation, async (req
         isCanonical: Boolean(canonical),
         domain: canonical?.domain,
         jobFamily: canonical?.jobFamily,
-        synonyms: canonical ? canonical.exactSynonyms : synonyms,
+        synonyms: canonical
+          ? canonical.exactSynonyms
+          : Array.from(new Set([...synonyms, ...(unseenEnrichment?.synonyms || [])])),
         spacingVariants: canonical?.spacingVariants || [],
         abbreviationVariants: canonical?.abbreviationVariants || [],
-        acceptableAlternatives: alternatives,
+        // Never auto-approve competing/alternative products; surface as suggestions requiring explicit recruiter authorization
+        acceptableAlternatives: [],
+        suggestedAlternatives: Array.from(
+          new Set([...suggestedAlternatives, ...(unseenEnrichment?.alternativeProducts || [])])
+        ),
+        relatedCompetencies: unseenEnrichment?.relatedCompetencies || [],
+        relatedDesignations: unseenEnrichment?.relatedDesignations || [],
         parentTechnology: parentTech,
         typoSuggestion: typo,
         classification,
@@ -822,6 +854,8 @@ router.post('/normalize-skills', requireAuth, enforceAgencyIsolation, async (req
     res.json({
       success: true,
       tokens: expandedTokens,
+      booleanAst,
+      enrichmentStatus,
       normalizedSkills: normalizedResults,
     });
   } catch (err: any) {

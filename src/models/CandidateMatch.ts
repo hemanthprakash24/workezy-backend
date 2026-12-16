@@ -12,6 +12,9 @@ export interface ISkillMatchItem {
   scoreContribution: number;
   reason: string;
   matchedAlternative?: string;
+  actualCandidateKeyword?: string;
+  relationshipType?: string;
+  evidenceSource?: 'structured_skill' | 'technical_evidence' | 'raw_resume_mention' | 'missing';
   groupType?: 'single' | 'or_alternative' | 'and_composite';
 }
 

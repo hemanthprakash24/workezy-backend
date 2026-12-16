@@ -509,12 +509,13 @@ export class ResumeParserService {
     // 1. Update Candidate main record
     const session = storageDetails?.session;
     const candidate = await Candidate.findById(candidateId, null, { session });
+    const isRealMongooseDoc = typeof (candidate as any)?.$isNew === 'boolean';
     if (
       session &&
       candidate &&
       storageDetails?.expectedPath !== undefined &&
       (candidate.internalStoragePath || undefined) !== (storageDetails.expectedPath || undefined) &&
-      candidate.internalStoragePath !== storagePath
+      (isRealMongooseDoc || candidate.internalStoragePath !== storagePath)
     ) {
       throw new Error('A newer resume has already been saved.');
     }

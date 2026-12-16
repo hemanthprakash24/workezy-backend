@@ -6,6 +6,7 @@ import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateMatch, ICandidateMatch, ISkillMatchItem } from '../models/CandidateMatch.js';
 import { MATCH_RULES, EVIDENCE_STRENGTH } from '../config/constants.js';
 import { SkillKnowledgeService } from './skillKnowledgeService.js';
+import { parseBooleanQuery, evaluateBooleanAst } from './booleanQueryParser.js';
 
 
 function formatMonthsLabel(totalMonths: number): string {
@@ -14,6 +15,67 @@ function formatMonthsLabel(totalMonths: number): string {
   if (yrs > 0 && mos > 0) return `${yrs} yr${yrs > 1 ? 's' : ''} ${mos} mo${mos > 1 ? 's' : ''}`;
   if (yrs > 0) return `${yrs} yr${yrs > 1 ? 's' : ''}`;
   return `${mos} mo${mos !== 1 ? 's' : ''}`;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function categoryRank(cat?: string): number {
+  if (cat === 'current_project') return 3;
+  if (cat === 'previous_project') return 2;
+  if (cat === 'general_skills') return 1;
+  return 0;
+}
+
+function strengthRank(str?: string): number {
+  if (str === EVIDENCE_STRENGTH.STRONG) return 3;
+  if (str === EVIDENCE_STRENGTH.PARTIAL) return 2;
+  if (str === EVIDENCE_STRENGTH.WEAK) return 1;
+  return 0;
+}
+
+/**
+ * Order-invariant best-evidence selector across all matching candidate skill aliases.
+ * Prevents first-match short-circuiting when a weak alias precedes a strong current-project alias.
+ */
+function selectBestCandidateSkill<T extends { skillName: string; category?: string; evidenceStrength?: string; yearsExperience?: number }>(
+  matches: T[]
+): T | null {
+  if (!matches || matches.length === 0) return null;
+  if (matches.length === 1) return matches[0];
+  return [...matches].sort((a, b) => {
+    const catDiff = categoryRank(b.category) - categoryRank(a.category);
+    if (catDiff !== 0) return catDiff;
+    const strDiff = strengthRank(b.evidenceStrength) - strengthRank(a.evidenceStrength);
+    if (strDiff !== 0) return strDiff;
+    const expDiff = Number(b.yearsExperience || 0) - Number(a.yearsExperience || 0);
+    if (expDiff !== 0) return expDiff;
+    return String(a.skillName || '').localeCompare(String(b.skillName || ''));
+  })[0];
+}
+
+/**
+ * Phrase-aware, negation-safe raw resume discovery check.
+ * Never splits multi-word phrases into independent OR tokens and never treats negated mentions as matches.
+ */
+function findPhraseInRawResume(rawText: string, phrases: string[]): string | null {
+  if (!rawText || !rawText.trim()) return null;
+  const negationPrefix = /\b(?:no|without|lack|lacks|lacking|not|never|zero)\s+(?:hands-on\s+)?(?:experience|knowledge|exposure|familiarity|skills?|proficiency)?\s*(?:in|with|of|on)?\s*$/i;
+  for (const phrase of phrases) {
+    const clean = String(phrase || '').trim();
+    if (clean.length < 2) continue;
+    const pattern = new RegExp(`(^|[^a-zA-Z0-9+#.])(${escapeRegExp(clean)})(?=$|[^a-zA-Z0-9+#.])`, 'gi');
+    let m: RegExpExecArray | null;
+    while ((m = pattern.exec(rawText)) !== null) {
+      const startIdx = m.index + (m[1] ? m[1].length : 0);
+      const preceding = rawText.slice(Math.max(0, startIdx - 50), startIdx);
+      if (!negationPrefix.test(preceding)) {
+        return m[2];
+      }
+    }
+  }
+  return null;
 }
 
 export class MatchingEngine {
@@ -42,6 +104,7 @@ export class MatchingEngine {
     }>,
     options?: {
       allowTechnicalEvidenceToSatisfyMandatory?: boolean;
+      resumeTextRaw?: string;
     }
   ): {
     totalWeight: number;
@@ -74,7 +137,7 @@ export class MatchingEngine {
           ...SkillKnowledgeService.getSynonyms(reqSkill.skillName),
         ])
       );
-      matchedCandSkill = candSkills.find((cs) => {
+      const primaryMatches = candSkills.filter((cs) => {
         if (SkillKnowledgeService.areSkillsEquivalent(cs.skillName, reqSkill.skillName)) {
           return true;
         }
@@ -85,9 +148,16 @@ export class MatchingEngine {
         }
         return false;
       });
+      matchedCandSkill = selectBestCandidateSkill(primaryMatches);
+
+      let isOrAlternativeMatch = false;
+      let relationshipType = 'unrelated_incompatible';
+      let evidenceSource: 'structured_skill' | 'technical_evidence' | 'raw_resume_mention' | 'missing' = 'missing';
 
       if (matchedCandSkill) {
-        matchedAlternativeName = reqSkill.skillName;
+        matchedAlternativeName = matchedCandSkill.skillName;
+        relationshipType = SkillKnowledgeService.classifyRelationship(matchedCandSkill.skillName, reqSkill.skillName);
+        evidenceSource = 'structured_skill';
       } else if (
         (groupType === 'or_alternative' || (reqSkill.acceptableAlternatives && reqSkill.acceptableAlternatives.length > 0)) &&
         reqSkill.acceptableAlternatives &&
@@ -96,19 +166,24 @@ export class MatchingEngine {
         // 2. OR-Alternative Evaluation: evaluate strictly recruiter-approved alternatives
         // Unapproved alternatives must never match automatically without recruiter authorization
         const alternatives = reqSkill.acceptableAlternatives;
+        const altCandidates: any[] = [];
 
         for (const alt of alternatives) {
-          const altMatch = candSkills.find((cs) => {
+          const altMatches = candSkills.filter((cs) => {
             return (
               SkillKnowledgeService.areSkillsEquivalent(cs.skillName, alt) ||
               cs.skillName.toLowerCase() === alt.toLowerCase()
             );
           });
-          if (altMatch) {
-            matchedCandSkill = altMatch;
-            matchedAlternativeName = alt;
-            break;
-          }
+          altCandidates.push(...altMatches);
+        }
+        const bestAlt = selectBestCandidateSkill(altCandidates);
+        if (bestAlt) {
+          matchedCandSkill = bestAlt;
+          matchedAlternativeName = bestAlt.skillName;
+          isOrAlternativeMatch = true;
+          relationshipType = 'alternative_product';
+          evidenceSource = 'structured_skill';
         }
       }
 
@@ -116,14 +191,17 @@ export class MatchingEngine {
       // If exact skill was not directly matched, check if candidate possesses recognized sub-components/tools
       // (e.g. Blue Prism Control Room, Process Studio, Object Studio for Blue Prism)
       if (!matchedCandSkill) {
-        const techMatch = candSkills.find((cs) => {
+        const techMatches = candSkills.filter((cs) => {
           return SkillKnowledgeService.isTechnicalEvidence(cs.skillName, reqSkill.skillName);
         });
+        const techMatch = selectBestCandidateSkill(techMatches);
 
         if (techMatch) {
           matchedCandSkill = techMatch;
-          matchedAlternativeName = reqSkill.skillName;
+          matchedAlternativeName = techMatch.skillName;
           isTechnicalEvidenceMatch = true;
+          relationshipType = 'technical_evidence';
+          evidenceSource = 'technical_evidence';
         }
       }
 
@@ -134,7 +212,9 @@ export class MatchingEngine {
         const requiredComposites = reqSkill.compositeSkills;
         const matchedComps: any[] = [];
         for (const comp of requiredComposites) {
-          const compFound = candSkills.find((cs) => SkillKnowledgeService.areSkillsEquivalent(cs.skillName, comp));
+          const compFound = selectBestCandidateSkill(
+            candSkills.filter((cs) => SkillKnowledgeService.areSkillsEquivalent(cs.skillName, comp))
+          );
           if (!compFound) {
             compositeDeficit = true;
             missingComposites.push(comp);
@@ -143,8 +223,10 @@ export class MatchingEngine {
           }
         }
         if (!compositeDeficit && matchedComps.length > 0) {
-          matchedCandSkill = matchedComps[0];
+          matchedCandSkill = selectBestCandidateSkill(matchedComps) || matchedComps[0];
           matchedAlternativeName = reqSkill.skillName;
+          relationshipType = 'exact_equivalence';
+          evidenceSource = 'structured_skill';
         }
       }
 
@@ -191,9 +273,12 @@ export class MatchingEngine {
           techEvidenceNote = ` (Matched via technical component evidence: '${matchedCandSkill.skillName}'; partial evidence credit awarded)`;
         }
 
-        const altNote = matchedAlternativeName && matchedAlternativeName.toLowerCase() !== reqSkill.skillName.toLowerCase()
-          ? ` (matched acceptable OR-alternative: ${matchedAlternativeName})`
-          : '';
+        const altNote =
+          matchedAlternativeName && matchedAlternativeName.toLowerCase() !== reqSkill.skillName.toLowerCase()
+            ? isOrAlternativeMatch
+              ? ` (matched acceptable OR-alternative: ${matchedAlternativeName})`
+              : ` (matched via alias: ${matchedAlternativeName})`
+            : '';
 
         const allowTechForMandatory = Boolean(
           reqSkill.allowTechnicalEvidenceToSatisfyMandatory ??
@@ -322,35 +407,61 @@ export class MatchingEngine {
         }
         reason = `Composite AND requirement partially unsatisfied. Missing required components: ${missingComposites.join(', ')}.`;
       } else {
-        // Skill completely missing
-        ruleSatisfied = false;
-        if (
-          reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT ||
-          reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS
-        ) {
-          mandatoryPassed = false;
-          const hasGeneralPlatform = candSkills.some((cs) => {
-            const norm = cs.skillName.toLowerCase();
-            return norm === 'aws' || norm === 'amazon web services' || norm === 'aws cloud';
-          });
-          // Check if candidate has a related technology that was not approved as an alternative
-          const candidateHasRelated = candSkills.find((cs) =>
-            SkillKnowledgeService.isRelatedTechnology(cs.skillName, reqSkill.skillName)
-          );
+        // 4. Phrase-aware, negation-safe raw resume discovery fallback (never satisfies mandatory rules)
+        const rawResumeHit =
+          options?.resumeTextRaw && !compositeDeficit
+            ? findPhraseInRawResume(options.resumeTextRaw, [reqSkill.skillName, ...autoExpandedSynonyms])
+            : null;
 
+        if (rawResumeHit) {
+          matchedAlternativeName = rawResumeHit;
+          evidenceSource = 'raw_resume_mention';
+          relationshipType = SkillKnowledgeService.classifyRelationship(rawResumeHit, reqSkill.skillName);
+          evidenceStrength = EVIDENCE_STRENGTH.WEAK;
+          candidateCategory = 'general_skills';
+          ruleSatisfied = false;
           if (
-            hasGeneralPlatform &&
-            (reqSkill.skillName.toLowerCase().includes('cloud architecture') ||
-              reqSkill.skillName.toLowerCase().includes('solutions architecture'))
+            reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT ||
+            reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS
           ) {
-            reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied. General AWS platform experience alone does not prove Cloud Architecture experience (requires architecture design, dependency mapping, scalability, or cost optimization responsibilities).`;
-          } else if (candidateHasRelated) {
-            reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied. Candidate possesses related technology '${candidateHasRelated.skillName}', which is not approved as an equivalent without recruiter authorization.`;
+            mandatoryPassed = false;
+            contribution = 0;
+            reason = `Unverified raw resume mention '${rawResumeHit}' found for mandatory '${reqSkill.skillName}', but does not establish project evidence or mandatory compliance.`;
           } else {
-            reason = `Mandatory requirement for '${reqSkill.skillName}' completely absent from candidate profile.`;
+            contribution = weight * 0.25;
+            reason = `Unverified mention '${rawResumeHit}' discovered in raw resume text (weak discovery signal; no project duration).`;
           }
         } else {
-          reason = `Skill '${reqSkill.skillName}' not found.`;
+          // Skill completely missing
+          ruleSatisfied = false;
+          if (
+            reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT ||
+            reqSkill.matchRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS
+          ) {
+            mandatoryPassed = false;
+            const hasGeneralPlatform = candSkills.some((cs) => {
+              const norm = cs.skillName.toLowerCase();
+              return norm === 'aws' || norm === 'amazon web services' || norm === 'aws cloud';
+            });
+            // Check if candidate has a related technology that was not approved as an alternative
+            const candidateHasRelated = candSkills.find((cs) =>
+              SkillKnowledgeService.isRelatedTechnology(cs.skillName, reqSkill.skillName)
+            );
+
+            if (
+              hasGeneralPlatform &&
+              (reqSkill.skillName.toLowerCase().includes('cloud architecture') ||
+                reqSkill.skillName.toLowerCase().includes('solutions architecture'))
+            ) {
+              reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied. General AWS platform experience alone does not prove Cloud Architecture experience (requires architecture design, dependency mapping, scalability, or cost optimization responsibilities).`;
+            } else if (candidateHasRelated) {
+              reason = `Mandatory requirement for '${reqSkill.skillName}' not satisfied. Candidate possesses related technology '${candidateHasRelated.skillName}', which is not approved as an equivalent without recruiter authorization.`;
+            } else {
+              reason = `Mandatory requirement for '${reqSkill.skillName}' completely absent from candidate profile.`;
+            }
+          } else {
+            reason = `Skill '${reqSkill.skillName}' not found.`;
+          }
         }
       }
 
@@ -366,6 +477,9 @@ export class MatchingEngine {
         scoreContribution: Math.round(contribution * 10) / 10,
         reason,
         matchedAlternative: matchedAlternativeName,
+        actualCandidateKeyword: matchedAlternativeName,
+        relationshipType,
+        evidenceSource,
         groupType,
       });
 
@@ -423,6 +537,7 @@ export class MatchingEngine {
       skillScorePercent,
     } = this.evaluateSkillMatchItems(candSkills as any, reqSkills as any, {
       allowTechnicalEvidenceToSatisfyMandatory: Boolean(requirement?.allowTechnicalEvidenceToSatisfyMandatory),
+      resumeTextRaw: typeof candidate?.resumeTextRaw === 'string' ? candidate.resumeTextRaw : undefined,
     });
     let mandatoryPassed = skillMandatoryPassed;
 
@@ -892,5 +1007,30 @@ export class MatchingEngine {
         tierBelow50,
       },
     };
+  }
+
+  /**
+   * Zero-LLM Boolean AST evaluation against structured CandidateSkill and optional phrase-aware raw resume text.
+   */
+  static evaluateBooleanSkillExpression(
+    expression: string,
+    candSkills: Array<{ skillName: string; category?: string; evidenceStrength?: string }>,
+    resumeTextRaw?: string
+  ): boolean {
+    const ast = parseBooleanQuery(expression);
+    if (!ast) return true;
+    return evaluateBooleanAst(ast, (term) => {
+      const syns = SkillKnowledgeService.getSynonyms(term);
+      const hasStructured = candSkills.some(
+        (cs) =>
+          SkillKnowledgeService.areSkillsEquivalent(cs.skillName, term) ||
+          syns.some((s) => SkillKnowledgeService.areSkillsEquivalent(cs.skillName, s))
+      );
+      if (hasStructured) return true;
+      if (resumeTextRaw) {
+        return Boolean(findPhraseInRawResume(resumeTextRaw, [term, ...syns]));
+      }
+      return false;
+    });
   }
 }
