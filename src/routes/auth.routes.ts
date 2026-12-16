@@ -317,7 +317,7 @@ router.post('/register', async (req, res, next) => {
 
     let passwordHash = undefined;
     if (password) {
-      passwordHash = await bcrypt.hash(password, 10);
+      passwordHash = await bcrypt.hash(password, 8);
     }
 
     // Public registration strictly registers candidates only.

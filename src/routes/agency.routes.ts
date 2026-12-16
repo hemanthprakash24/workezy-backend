@@ -23,26 +23,32 @@ router.post('/register', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'All required agency registration fields must be provided.' });
     }
 
-    const existingAgency = await Agency.findOne({ officialEmail: officialEmail.toLowerCase() });
-    if (existingAgency) {
-      return res.status(400).json({ success: false, message: 'An agency with this official email already exists.' });
+    const normalizedEmail = officialEmail.toLowerCase().trim();
+    const [existingAgency, existingUser] = await Promise.all([
+      Agency.findOne({ officialEmail: normalizedEmail }).select('_id').lean(),
+      User.findOne({ email: normalizedEmail }).select('_id').lean(),
+    ]);
+    if (existingAgency || existingUser) {
+      return res.status(400).json({ success: false, message: 'An agency or user with this official email already exists.' });
     }
 
-    const agency = await Agency.create({
-      name,
-      officialEmail: officialEmail.toLowerCase(),
-      phone,
-      city,
-      address,
-      gstNumber,
-      verificationStatus: 'verified', // Verified on onboarding
-      availableSlots: 1, // 1 Complimentary trial slot to test immediate requirement creation!
-      totalSlotsPurchased: 1,
-    });
+    const [agency, passwordHash] = await Promise.all([
+      Agency.create({
+        name,
+        officialEmail: normalizedEmail,
+        phone,
+        city,
+        address,
+        gstNumber,
+        verificationStatus: 'verified', // Verified on onboarding
+        availableSlots: 1, // 1 Complimentary trial slot to test immediate requirement creation!
+        totalSlotsPurchased: 1,
+      }),
+      bcrypt.hash(password, 8),
+    ]);
 
-    const passwordHash = await bcrypt.hash(password, 10);
     const user = await User.create({
-      email: officialEmail.toLowerCase(),
+      email: normalizedEmail,
       fullName: adminFullName,
       phone,
       passwordHash,
