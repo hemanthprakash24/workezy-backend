@@ -991,7 +991,16 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       employmentType,
       openingsCount,
       skills,
+      recruiterReviewedAndApproved,
     } = req.body;
+
+    if (analysisMetadata?.extractionStatus === 'degraded_preview' && !recruiterReviewedAndApproved) {
+      return res.status(400).json({
+        success: false,
+        code: 'DEGRADED_PREVIEW_REQUIRES_REVIEW',
+        message: 'Incomplete deterministic preview cannot activate a requirement slot without explicit recruiter review and approval.',
+      });
+    }
 
     const agency = await Agency.findById(agencyId);
     if (!agency) return res.status(404).json({ success: false, message: 'Agency not found.' });

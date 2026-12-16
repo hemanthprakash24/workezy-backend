@@ -43,6 +43,9 @@ export class GroqProvider implements IAIProvider {
         temperature: options?.temperature ?? 0.2,
         max_tokens: options?.maxTokens ?? (options?.jsonMode ? 8192 : 4096),
         ...(options?.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        ...((options as any)?.reasoningEffort && this.model.includes('gpt-oss')
+          ? { reasoning_effort: (options as any).reasoningEffort }
+          : {}),
       }),
       signal: AbortSignal.timeout(30000),
     });
@@ -72,9 +75,14 @@ export class GroqProvider implements IAIProvider {
     return data.choices?.[0]?.message?.content || '';
   }
 
-  async generateJSON<T>(prompt: string, schemaDescription?: string): Promise<T> {
+  async generateJSON<T>(prompt: string, schemaDescription?: string, options?: AICompletionOptions): Promise<T> {
     const fullPrompt = `${prompt}\n\nStrict requirement: Output pure JSON only without formatting wrappers.\n${schemaDescription || ''}`;
-    const text = await this.generateText(fullPrompt, { jsonMode: true, temperature: 0.1, maxTokens: 8192 });
+    const text = await this.generateText(fullPrompt, {
+      jsonMode: true,
+      temperature: options?.temperature ?? 0.1,
+      maxTokens: options?.maxTokens ?? 8192,
+      ...(options as any),
+    });
     const clean = text.replace(/```json\n?|\n?```/g, '').trim();
     const jsonMatch = clean.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
     const toParse = jsonMatch ? jsonMatch[0] : clean;

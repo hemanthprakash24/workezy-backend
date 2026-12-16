@@ -66,8 +66,11 @@ export class AIFactory {
       if (mongoose.connection && mongoose.connection.readyState === 1) {
         settings = await SystemSettings.findOne().lean();
       }
-      const providerName = settings?.aiProvider || process.env.AI_PROVIDER || 'gemini';
-      const modelName = settings?.activeAIModel;
+      const providerName = process.env.AI_PROVIDER || settings?.aiProvider || 'groq';
+      const modelName =
+        providerName === 'groq'
+          ? process.env.GROQ_MODEL || settings?.activeAIModel || 'openai/gpt-oss-20b'
+          : settings?.activeAIModel;
 
       return this.createProvider(providerName, modelName, {
         baseUrl: settings?.ollamaBaseUrl,
@@ -90,12 +93,15 @@ export class AIFactory {
       if (mongoose.connection && mongoose.connection.readyState === 1) {
         settings = await SystemSettings.findOne().lean();
       }
-      const fallbackName = settings?.aiFallbackProvider;
+      const fallbackName = process.env.AI_FALLBACK_PROVIDER || settings?.aiFallbackProvider || 'groq';
       if (!fallbackName || fallbackName === 'none') {
         return null;
       }
 
-      const fallbackModel = settings?.aiFallbackModel;
+      const fallbackModel =
+        process.env.AI_FALLBACK_MODEL ||
+        settings?.aiFallbackModel ||
+        (fallbackName === 'groq' ? 'openai/gpt-oss-120b' : undefined);
       return this.createProvider(fallbackName, fallbackModel, {
         baseUrl: settings?.ollamaBaseUrl,
         timeoutMs: settings?.ollamaTimeoutMs,
@@ -245,8 +251,11 @@ export class AIFactory {
       }
     }
 
-    const fallback = await this.getFallbackProvider();
-    if (fallback) {
+    let fallback = await this.getFallbackProvider();
+    if (fallback && triedKeys.has(`${fallback.name}:${fallback.modelName}`) && fallback.name === 'groq' && fallback.modelName !== 'openai/gpt-oss-120b') {
+      fallback = this.createProvider('groq', 'openai/gpt-oss-120b');
+    }
+    if (fallback && !triedKeys.has(`${fallback.name}:${fallback.modelName}`)) {
       const key = `${fallback.name}:${fallback.modelName}`;
       triedKeys.add(key);
       try {

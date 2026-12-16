@@ -79,11 +79,11 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
     aiProvider: {
       type: String,
       enum: ['gemini', 'groq', 'ollama', 'openai', 'mock'],
-      default: 'ollama',
+      default: 'groq',
     },
     activeAIModel: {
       type: String,
-      default: 'qwen2.5:3b',
+      default: 'openai/gpt-oss-20b',
     },
     ollamaBaseUrl: {
       type: String,
@@ -96,11 +96,11 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
     aiFallbackProvider: {
       type: String,
       enum: ['gemini', 'groq', 'ollama', 'openai', 'none'],
-      default: 'gemini',
+      default: 'groq',
     },
     aiFallbackModel: {
       type: String,
-      default: 'gemini-1.5-flash',
+      default: 'openai/gpt-oss-120b',
     },
     launchControls: {
       allowCandidateRegistration: { type: Boolean, default: true },

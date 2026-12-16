@@ -26,6 +26,13 @@ const DEFAULT_PROVIDER_QUOTAS: Record<string, ProviderQuotaConfig> = {
     tpdLimit: 500000,
     freeTierApproved: true,
   },
+  'groq:openai/gpt-oss-120b': {
+    rpmLimit: 30,
+    tpmLimit: 8000,
+    rpdLimit: 100,
+    tpdLimit: 500000,
+    freeTierApproved: true,
+  },
   'gemini:gemini-2.0-flash': {
     rpmLimit: 15,
     tpmLimit: 1000000,
