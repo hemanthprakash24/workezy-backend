@@ -894,6 +894,7 @@ router.post('/free-posting', requireAuth, enforceAgencyIsolation, async (req: Au
       openingsCount,
       shiftRequirements,
       workingDays,
+      interviewRequirements,
       languageRequirements,
       externalApplyUrl,
     } = req.body;
@@ -955,6 +956,7 @@ router.post('/free-posting', requireAuth, enforceAgencyIsolation, async (req: Au
       openingsCount: openingsCount ? Number(openingsCount) : 1,
       shiftRequirements: shiftRequirements ? String(shiftRequirements).trim() : undefined,
       workingDays: workingDays ? String(workingDays).trim() : undefined,
+      interviewRequirements: interviewRequirements ? String(interviewRequirements).trim() : undefined,
       languageRequirements: Array.isArray(languageRequirements) ? languageRequirements : [],
       postingType: 'free_job_posting',
       externalApplyUrl: cleanUrl || undefined,
@@ -1009,6 +1011,7 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       workMode,
       shiftRequirements,
       workingDays,
+      interviewRequirements,
       languageRequirements,
       isFresherEligible,
       designationConfidence,
@@ -1142,6 +1145,7 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       workMode: workMode || 'unspecified',
       shiftRequirements: shiftRequirements ? String(shiftRequirements).trim() : undefined,
       workingDays: workingDays ? String(workingDays).trim() : undefined,
+      interviewRequirements: interviewRequirements ? String(interviewRequirements).trim() : undefined,
       languageRequirements: Array.isArray(languageRequirements) ? languageRequirements : [],
       isFresherEligible: Boolean(isFresherEligible),
       designationConfidence: designationConfidence || undefined,
@@ -1560,15 +1564,35 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
 
       if (!isRevealed) {
         const displayCode = String(m._id || idx).slice(-4).toUpperCase();
+        const skillMatchSummary = Array.isArray(m.skillMatches)
+          ? m.skillMatches.slice(0, 25).map((s: any) => ({
+              skillName: s.skillName,
+              matchedKeywordOrAlias: s.actualCandidateKeyword || s.matchedAlternative || undefined,
+              relationshipType: s.relationshipType || undefined,
+              candidateExperienceBand:
+                typeof s.candidateExperienceYears === 'number' && Number.isFinite(s.candidateExperienceYears)
+                  ? s.candidateExperienceYears === 0
+                    ? 'No verified duration'
+                    : formatExperienceBand(s.candidateExperienceYears)
+                  : 'Not verified',
+              ruleSatisfied: Boolean(s.ruleSatisfied),
+              isMandatory: String(s.rule || '').startsWith('mandatory'),
+              evidenceStrength: s.evidenceStrength || 'missing',
+            }))
+          : [];
         return {
           matchId: m._id,
           candidateName: `Candidate #${displayCode}`,
-          experienceBand: formatExperienceBand(cand?.totalExperienceYears),
+          experienceBand:
+            typeof cand?.totalExperienceYears === 'number' && Number.isFinite(cand.totalExperienceYears)
+              ? formatExperienceBand(cand.totalExperienceYears)
+              : 'Experience not verified',
           scoreCategory: m.scoreCategory,
           scoreBandLabel: formatScoreBandLabel(m.scoreCategory),
           matchedSkillCount: Array.isArray(m.skillMatches)
             ? m.skillMatches.filter((s: any) => Boolean(s.ruleSatisfied)).length
             : 0,
+          skillMatchSummary,
           relevantExperienceYears: cand?.relevantExperienceYears,
           experienceByTrack: cand?.experienceByTrack || [],
           technicalPercent: cand?.technicalPercent,

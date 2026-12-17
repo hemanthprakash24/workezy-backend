@@ -413,6 +413,7 @@ export interface ExtractedSkillItem {
   minYearsExperience: number | null;
   weight: number;
   synonyms: string[];
+  groupType?: 'single' | 'or_alternative' | 'and_composite';
   acceptableAlternatives?: string[];
   parentSkill?: string;
   subSkills?: string[];
@@ -464,6 +465,7 @@ export interface ExtractedJDRequirement {
   noticePeriodDaysMax?: number | null;
   shiftRequirements?: string;
   workingDays?: string;
+  interviewRequirements?: string;
   languageRequirements?: string[];
   isFresherEligible?: boolean;
   designationConfidence?: 'high' | 'medium' | 'low';
@@ -715,6 +717,7 @@ export class JDIntelligenceService {
     }
     finalResult.shiftRequirements = attrs.shiftRequirements;
     finalResult.workingDays = attrs.workingDays;
+    finalResult.interviewRequirements = attrs.interviewRequirements;
     finalResult.languageRequirements = attrs.languageRequirements;
     finalResult.noticePeriodDaysMax = attrs.noticePeriodDaysMax;
     finalResult.isFresherEligible = attrs.isFresherEligible;
@@ -874,7 +877,7 @@ export class JDIntelligenceService {
         matchedNewSection = 'summary';
       } else if (/^(?:job\s+description|role\s+description|position\s+description)\b/i.test(headerPart)) {
         matchedNewSection = 'responsibilities';
-      } else if (/^(?:benefits|perks|what\s+we\s+offer|compensation|equal\s+opportunity|additional\s+information)/i.test(headerPart)) {
+      } else if (/^(?:benefits|benefit\s+package|employee\s+benefits|perks(?:\s*&\s*benefits)?|what\s+we\s+offer|we\s+offer|our\s+offer|what\s+we\s+provide|why\s+join\s+us|compensation(?:\s*&\s*benefits)?|equal\s+opportunity|additional\s+information)/i.test(headerPart)) {
         matchedNewSection = 'other';
       }
 
@@ -1389,6 +1392,7 @@ export class JDIntelligenceService {
     workMode: 'onsite' | 'remote' | 'hybrid' | 'unspecified';
     shiftRequirements: string;
     workingDays: string;
+    interviewRequirements: string;
     languageRequirements: string[];
     noticePeriodDaysMax: number | null;
     isFresherEligible: boolean;
@@ -1399,7 +1403,10 @@ export class JDIntelligenceService {
     let workMode: 'onsite' | 'remote' | 'hybrid' | 'unspecified' = 'unspecified';
     if (/\bhybrid(?=\b|[A-Z]|$)/i.test(text)) {
       workMode = 'hybrid';
-    } else if (/\b(work\s+from\s+office|wfo|on[\s-]site|onsite|in[\s-]office)(?=\b|[A-Z]|$)/i.test(text)) {
+    } else if (
+      /\b(work\s+from\s+office|wfo|on[\s-]site|onsite|in[\s-]office)(?=\b|[A-Z]|$)/i.test(text) ||
+      /\bwork\s+(?:\d+\s+days?\s+)?from\s+(?:[\w/]+\s+)*office\b/i.test(text)
+    ) {
       workMode = 'onsite';
     } else if (/\b(work\s+from\s+home|wfh|fully\s+remote|100%\s+remote|\bremote)(?=\b|[A-Z]|$)/i.test(text)) {
       workMode = 'remote';
@@ -1421,9 +1428,19 @@ export class JDIntelligenceService {
     let workingDays = '';
     const daysMatch =
       text.match(/\b([56]\s+days?\s+working(?:\s+and\s+1\s+(?:week\s+)?rotational\s+off)?)\b/i) ||
+      text.match(/\b([56]\s+days?)\s+(?:a\s+week\s+)?from\s+(?:[\w/]+\s+)*office\b/i) ||
       text.match(/\b(monday\s+to\s+(?:friday|saturday))\b/i);
     if (daysMatch) {
       workingDays = daysMatch[0].replace(/\s+/g, ' ').trim();
+    }
+
+    // Interview Requirements (face-to-face, in-person, walk-in, minimum interview rounds)
+    let interviewRequirements = '';
+    const interviewMatch = text.match(
+      /[^.\n]*(?:(?:face[\s-]+to[\s-]+face|in[\s-]+person|walk[\s-]+in)\s+interview|minimum\s+\d+\s+(?:face[\s-]+to[\s-]+face|technical|hr)?\s*interview)[^.\n]*/i
+    );
+    if (interviewMatch) {
+      interviewRequirements = interviewMatch[0].replace(/\s+/g, ' ').trim();
     }
 
     // Language Requirements
@@ -1454,6 +1471,7 @@ export class JDIntelligenceService {
       workMode,
       shiftRequirements,
       workingDays,
+      interviewRequirements,
       languageRequirements: Array.from(languages),
       noticePeriodDaysMax,
       isFresherEligible,
@@ -1937,8 +1955,12 @@ export class JDIntelligenceService {
       experienceConflict: expExtraction.experienceConflict,
       location,
       openToRemote,
-      employmentType: 'full_time',
-      extractedSkills: this.decomposeCombinedSkills(extractedSkills),
+      employmentType: this.detectEmploymentType(jdText),
+      extractedSkills: this.refineExtractedSkillsUniversal(
+        this.decomposeCombinedSkills(extractedSkills),
+        sections,
+        jdText
+      ),
       educationRequirements: education,
       certificationRequirements: certifications,
       keyResponsibilities: this.extractKeyResponsibilities(sections, jdText, domain),
@@ -3453,10 +3475,16 @@ export class JDIntelligenceService {
     _domain: UniversalDomain,
     existingCompact: Set<string>
   ): ExtractedSkillItem[] {
-    const scope = `${sections.requirements || ''}\n${sections.preferred || ''}\n${sections.summary || ''}\n${text}`;
+    // Strictly exclude promotional/benefits ('other') section from competency extraction
+    const hasStructuredSections = Boolean((sections.requirements || '').trim() || (sections.preferred || '').trim());
+    const scope = hasStructuredSections
+      ? `${sections.requirements || ''}\n${sections.preferred || ''}\n${sections.summary || ''}\n${sections.responsibilities || ''}`
+      : `${sections.summary || ''}\n${sections.responsibilities || ''}\n${text}`;
     const cueRegex = /(?:proficiency|expertise|experience|hands[\s-]on(?:\s+experience)?|knowledge|understanding|competenc(?:e|ies)|familiarity|exposure|skilled|proficient|well[\s-]versed|using|integrating\s+with|including(?:\s+but\s+not\s+limited\s+to)?|such\s+as|e\.g\.,?)\s*(?:in|with|of|on)?\s+([^\n;()]+)/gi;
 
-    const stripPrefixes = /^(?:strong|good|solid|deep|extensive|sound|practical|working|basic|intermediate|advanced|various|common|modern|scalable|enterprise|related|multiple|other|different)\s+/i;
+    const stripPrefixes = /^(?:strong|good|solid|deep|extensive|sound|practical|working|basic|intermediate|advanced|various|common|modern|scalable|enterprise|related|multiple|other|different|added)\s+/i;
+    const qualifierLikePrefix = /^(?:(?:open[\s-]*source|modern|enterprise|various|core|popular|standard)\s+)*(?:frameworks?|tools?|processes|technologies|platforms?|languages?|concepts?|skills?|systems?)\s+(?:such\s+as|like|including)\s+/i;
+    const standaloneGerundStop = /^(?:building|managing|using|sharing|delivering|meeting|developing|seeking|taking|working|adding|creating|integrating|handling|utilizing|maintaining|supporting|ensuring|collaborating)$/i;
     const found: ExtractedSkillItem[] = [];
     const localSeen = new Set<string>(existingCompact);
 
@@ -3479,12 +3507,14 @@ export class JDIntelligenceService {
           while (token !== prevToken) {
             prevToken = token;
             token = token.replace(/^(?:the|a|an|in|with|of|on|for|to|at|by|from|working\s+in|working\s+with)\s+/i, '').trim();
+            token = token.replace(qualifierLikePrefix, '').trim();
           }
           token = token.replace(stripPrefixes, '').replace(stripPrefixes, '').trim();
           token = token.replace(/^(?:methods?|tools?|models?|techniques?|solutions?|architectures?|frameworks?|concepts?)\b/i, '').trim();
           token = token.replace(/\s+(?:methods?|tools?|concepts?|solutions?|projects?|activities|frameworks?)$/i, '').trim();
           token = token.replace(/[.,;:\-]+$/, '').trim();
 
+          if (standaloneGerundStop.test(token)) continue;
           if (!this.isValidUnseenSkillPhrase(token)) continue;
 
           const canon = SkillKnowledgeService.resolveCanonicalSkill(token);
@@ -3874,9 +3904,10 @@ export class JDIntelligenceService {
       }
     }
 
-    // Automatically decompose combined skills into independent canonical skills (without injecting noisy deterministic skills)
+    // Automatically decompose combined skills and apply universal section, experience, and OR-group refinement
     const cleanSkills = this.decomposeCombinedSkills(rawSkills);
-    const finalSkills = cleanSkills.length > 0 ? cleanSkills : deterministicSkills;
+    const mergedSkills = cleanSkills.length > 0 ? cleanSkills : deterministicSkills;
+    const finalSkills = this.refineExtractedSkillsUniversal(mergedSkills, sections, cleanJdText);
 
     const detEducation = this.extractEducation(sections, cleanJdText);
     const hasExact15YrEdu = detEducation.some((e) => e.degreeLevel === '15 years full-time education');
@@ -3913,10 +3944,10 @@ export class JDIntelligenceService {
       cleanJdText
     );
 
-    const contractToHire = /\bcontract[\s-]+to[\s-]+hire\b|\bc2h\b/i.test(cleanJdText);
-    const resolvedEmploymentType: ExtractedJDRequirement['employmentType'] = contractToHire
-      ? 'contract_to_hire'
-      : (aiResult.employmentType as any) || 'full_time';
+    const resolvedEmploymentType: ExtractedJDRequirement['employmentType'] = this.detectEmploymentType(
+      cleanJdText,
+      aiResult.employmentType
+    );
 
     const reliability = this.computeSemanticEhri({
       cleanJdText,
@@ -3950,6 +3981,7 @@ export class JDIntelligenceService {
       location,
       openToRemote: Boolean(aiResult.openToRemote || /remote|hybrid/i.test(cleanJdText)),
       employmentType: resolvedEmploymentType,
+      interviewRequirements: (aiResult as any).interviewRequirements || undefined,
       extractedSkills: finalSkills,
       suggestedRelatedTechnologies: Array.isArray((aiResult as any).suggestedRelatedTechnologies)
         ? (aiResult as any).suggestedRelatedTechnologies.slice(0, 12)
@@ -4002,6 +4034,174 @@ export class JDIntelligenceService {
     return out.slice(0, 7);
   }
 
+  private static detectEmploymentType(
+    text: string,
+    aiEmploymentType?: string
+  ): ExtractedJDRequirement['employmentType'] {
+    if (/\bcontract[\s-]+to[\s-]+hire\b|\bc2h\b/i.test(text)) return 'contract_to_hire';
+    if (/\bpart[\s-]+time\b/i.test(text)) return 'part_time';
+    if (/\b(full[\s-]+time|permanent\s+(?:role|position|employee)|regular\s+full[\s-]+time)\b/i.test(text)) {
+      return 'full_time';
+    }
+    if (/\b(contract\s+(?:role|position|basis)|freelance|fixed[\s-]+term\s+contract)\b/i.test(text)) {
+      return 'contract';
+    }
+    if (aiEmploymentType && ['contract', 'contract_to_hire', 'part_time'].includes(aiEmploymentType)) {
+      return aiEmploymentType as ExtractedJDRequirement['employmentType'];
+    }
+    return 'any';
+  }
+
+  private static refineExtractedSkillsUniversal(
+    skills: ExtractedSkillItem[],
+    sections: JDSectionSegmentation,
+    cleanJdText: string
+  ): ExtractedSkillItem[] {
+    if (!Array.isArray(skills) || skills.length === 0) return [];
+
+    const reqText = sections.requirements || '';
+    const prefText = sections.preferred || '';
+    const otherText = sections.other || '';
+    const allSentences = `${reqText}\n${sections.responsibilities || ''}\n${prefText}\n${cleanJdText}`
+      .split(/\r?\n|(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 4);
+
+    // 1. Canonicalize & deduplicate, excluding promotional-only extractions
+    const deduped: ExtractedSkillItem[] = [];
+    const seen = new Set<string>();
+    for (const sk of skills) {
+      const rawName = String(sk.skillName || '').trim();
+      if (!rawName || rawName.length < 2) continue;
+
+      // Exclude items that appear ONLY in promotional/benefits ('other') section
+      const lowerName = rawName.toLowerCase();
+      const inOther = otherText.toLowerCase().includes(lowerName);
+      const inCore =
+        reqText.toLowerCase().includes(lowerName) ||
+        prefText.toLowerCase().includes(lowerName) ||
+        (sections.responsibilities || '').toLowerCase().includes(lowerName) ||
+        (sections.summary || '').toLowerCase().includes(lowerName) ||
+        (sections.header || '').toLowerCase().includes(lowerName);
+      if (inOther && !inCore) continue;
+
+      const canon = SkillKnowledgeService.resolveCanonicalSkill(rawName);
+      const finalName = canon ? canon.canonicalName : rawName;
+      const compact = finalName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!compact || seen.has(compact)) continue;
+      seen.add(compact);
+
+      deduped.push({
+        ...sk,
+        skillName: finalName,
+        normalizedSkillName: finalName.toLowerCase(),
+        synonyms: Array.from(new Set([...(sk.synonyms || []), ...(canon ? canon.exactSynonyms : [])])),
+        rawSnippet: sk.rawSnippet || rawName,
+      });
+    }
+
+    // 2. Section-aware mandatory vs preferred + sentence-scoped minYearsExperience
+    const softeningCue = /\b(nice\s+to\s+have|good\s+to\s+have|is\s+an?\s+advantage|advantageous|optional|plus|bonus|added\s+experience|exposure\s+to|familiarity\s+with)\b/i;
+    const reqSentences = reqText.split(/\r?\n|(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+
+    for (const sk of deduped) {
+      const secLower = String(sk.section || '').toLowerCase();
+      const inReqText = reqText.toLowerCase().includes(sk.skillName.toLowerCase());
+      const inPrefText = prefText.toLowerCase().includes(sk.skillName.toLowerCase());
+      const isPrefSec =
+        secLower.includes('nice') ||
+        secLower.includes('prefer') ||
+        secLower.includes('good') ||
+        (inPrefText && !inReqText);
+      const isReqSec = !isPrefSec && (secLower.includes('req') || secLower.includes('must') || inReqText);
+
+      // Find best matching sentence in Requirements
+      const matchingReqSentence = reqSentences.find((sent) => {
+        const sl = sent.toLowerCase();
+        return sl.includes(sk.skillName.toLowerCase()) ||
+          (sk.rawSnippet && sl.includes(sk.rawSnippet.toLowerCase())) ||
+          (sk.synonyms || []).some((syn) => syn.length >= 2 && sl.includes(syn.toLowerCase()));
+      });
+
+      const hasPrimaryMandatoryAnchor = deduped.some((s) => s.skillCategory === 'primary_mandatory');
+      if (isPrefSec) {
+        sk.matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+      } else if (
+        !hasPrimaryMandatoryAnchor &&
+        (isReqSec || matchingReqSentence) &&
+        sk.matchRule !== MATCH_RULES.MANDATORY_CURRENT_PROJECT &&
+        !['saviynt_capability', 'integration_technology', 'enterprise_integration', 'communication', 'process_specific'].includes(String(sk.skillCategory || ''))
+      ) {
+        const sent = matchingReqSentence || sk.rawSnippet || '';
+        const isSoft = softeningCue.test(sent);
+        const hasStrongReqSignal =
+          /\b(must\s+have|mandatory|required|essential|at\s+least\s+\d+\s+years?|\d+(?:\s*[-–]\s*\d+)?\s*\+?\s*years?\s+of|hands[\s-]on\s+experience|working\s+knowledge|expertise\s+in)\b/i.test(sent);
+        // Check if skill appears ONLY after "such as" / "like" as an illustrative example
+        const afterSuchAs = sent.match(/(?:such\s+as|like|including)\s+([^.;]+)/i);
+        const isIllustrativeOnly =
+          Boolean(afterSuchAs) &&
+          afterSuchAs![1].toLowerCase().includes(sk.skillName.toLowerCase()) &&
+          !new RegExp(`^[^.]*?\\b${sk.skillName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b(?=.*?(?:such\\s+as|like))`, 'i').test(sent);
+
+        if (hasStrongReqSignal && !isSoft && !isIllustrativeOnly) {
+          sk.matchRule = MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+        }
+      }
+
+      // Bind sentence-scoped minimum years (e.g. "At least 3 years of experience building and managing microservices")
+      if (sk.minYearsExperience === null || sk.minYearsExperience === undefined) {
+        const expSent = allSentences.find((sent) => {
+          const sl = sent.toLowerCase();
+          const hasSkill =
+            sl.includes(sk.skillName.toLowerCase()) ||
+            (sk.synonyms || []).some((syn) => syn.length >= 3 && sl.includes(syn.toLowerCase()));
+          if (!hasSkill) return false;
+          return /(?:at\s+least|minimum(?:\s+of)?|min\.?)\s*\d+(?:\.\d+)?\s*\+?\s*years?/i.test(sent);
+        });
+        if (expSent) {
+          const ym = expSent.match(/(?:at\s+least|minimum(?:\s+of)?|min\.?)\s*(\d+(?:\.\d+)?)\s*\+?\s*years?/i);
+          if (ym) {
+            const yrs = parseFloat(ym[1]);
+            if (Number.isFinite(yrs) && yrs > 0 && yrs <= 40) {
+              sk.minYearsExperience = yrs;
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Disjunctive OR-group consolidation (e.g. "Thrift or gRPC", "Grafana, Kibana, Prometheus, Splunk, or Graphite")
+    const removeIndices = new Set<number>();
+    const orListSentences = reqSentences.filter((s) => /\bor\b/i.test(s));
+    for (const sent of orListSentences) {
+      // Find clauses with "... X or Y" / "such as A, B, or C"
+      const orSegmentMatch = sent.match(/(?:such\s+as\s+)?([A-Za-z0-9+#.\-/,\s]{2,120}\s+or\s+[A-Za-z0-9+#.\-/\s]{2,40})/i);
+      if (!orSegmentMatch) continue;
+      const segLower = orSegmentMatch[1].toLowerCase();
+      const matchedIndices: number[] = [];
+      deduped.forEach((sk, idx) => {
+        if (removeIndices.has(idx)) return;
+        const n = sk.skillName.toLowerCase();
+        if (n.length >= 2 && new RegExp(`(^|[^a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^a-z0-9])`, 'i').test(segLower)) {
+          matchedIndices.push(idx);
+        }
+      });
+      if (matchedIndices.length >= 2) {
+        const primaryIdx = matchedIndices[0];
+        const alts = matchedIndices.slice(1).map((i) => deduped[i].skillName);
+        deduped[primaryIdx].groupType = 'or_alternative';
+        deduped[primaryIdx].acceptableAlternatives = Array.from(
+          new Set([...(deduped[primaryIdx].acceptableAlternatives || []), ...alts])
+        );
+        for (const rIdx of matchedIndices.slice(1)) {
+          removeIndices.add(rIdx);
+        }
+      }
+    }
+
+    return deduped.filter((_, idx) => !removeIndices.has(idx));
+  }
+
   private static computeSemanticEhri(params: {
     cleanJdText: string;
     primaryTitle: string;
@@ -4049,6 +4249,15 @@ export class JDIntelligenceService {
     if (hasExperienceConflict) {
       score -= 10;
       penalties.push({ code: 'EXPERIENCE_CONFLICT', penalty: 10, reason: 'Conflicting experience statements detected in JD.' });
+    }
+
+    if (skills.length > 0 && skills.every((s) => !String(s.matchRule || '').startsWith('mandatory'))) {
+      score -= 15;
+      penalties.push({
+        code: 'NO_MANDATORY_SKILLS_IDENTIFIED',
+        penalty: 15,
+        reason: 'No mandatory competencies were identified; recruiter confirmation required.',
+      });
     }
 
     const ehriScore = Math.max(0, Math.min(100, score));
