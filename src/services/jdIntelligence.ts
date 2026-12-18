@@ -4124,24 +4124,42 @@ export class JDIntelligenceService {
       });
 
       const hasPrimaryMandatoryAnchor = deduped.some((s) => s.skillCategory === 'primary_mandatory');
+      const isRestrictedCategory = ['saviynt_capability', 'integration_technology', 'enterprise_integration'].includes(String(sk.skillCategory || ''));
+      const isCommunicationOrProcess = ['communication', 'process_specific'].includes(String(sk.skillCategory || ''));
       if (isPrefSec) {
         sk.matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
       } else if (
         !hasPrimaryMandatoryAnchor &&
         (isReqSec || matchingReqSentence) &&
         sk.matchRule !== MATCH_RULES.MANDATORY_CURRENT_PROJECT &&
-        !['saviynt_capability', 'integration_technology', 'enterprise_integration', 'communication', 'process_specific'].includes(String(sk.skillCategory || ''))
+        !isRestrictedCategory
       ) {
         const sent = matchingReqSentence || sk.rawSnippet || '';
-        const isSoft = softeningCue.test(sent);
-        const hasStrongReqSignal =
-          /\b(must\s+have|mandatory|required|essential|at\s+least\s+\d+\s+years?|\d+(?:\s*[-–]\s*\d+)?\s*\+?\s*years?\s+of|hands[\s-]on\s+experience|working\s+knowledge|expertise\s+in)\b/i.test(sent);
+        const clauses = sent
+          .split(/\s*;\s*|,\s+with\s+(?=(?:added|additional|bonus|optional|nice|good|exposure|familiarity)\b)|\s+with\s+(?=(?:added|additional|bonus|optional|nice|good|exposure|familiarity)\b)/i)
+          .map((c) => c.trim())
+          .filter(Boolean);
+        const skillClause =
+          clauses.find((c) => {
+            const cl = c.toLowerCase();
+            return (
+              cl.includes(sk.skillName.toLowerCase()) ||
+              (sk.rawSnippet && cl.includes(sk.rawSnippet.toLowerCase())) ||
+              (sk.synonyms || []).some((syn) => syn.length >= 2 && cl.includes(syn.toLowerCase()))
+            );
+          }) || sent;
+
+        const isSoft = softeningCue.test(skillClause);
+        const explicitMandatoryCue = /\b(must\s+have|mandatory|required|essential)\b/i;
+        const hasStrongReqSignal = isCommunicationOrProcess
+          ? explicitMandatoryCue.test(skillClause)
+          : /\b(must\s+have|mandatory|required|essential|at\s+least\s+\d+\s+years?|\d+(?:\s*[-–]\s*\d+)?\s*\+?\s*years?\s+of|hands[\s-]on\s+experience|working\s+knowledge|expertise\s+in)\b/i.test(sent);
         // Check if skill appears ONLY after "such as" / "like" as an illustrative example
-        const afterSuchAs = sent.match(/(?:such\s+as|like|including)\s+([^.;]+)/i);
+        const afterSuchAs = skillClause.match(/(?:such\s+as|like|including)\s+([^.;]+)/i);
         const isIllustrativeOnly =
           Boolean(afterSuchAs) &&
           afterSuchAs![1].toLowerCase().includes(sk.skillName.toLowerCase()) &&
-          !new RegExp(`^[^.]*?\\b${sk.skillName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b(?=.*?(?:such\\s+as|like))`, 'i').test(sent);
+          !new RegExp(`^[^.]*?\\b${sk.skillName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b(?=.*?(?:such\\s+as|like))`, 'i').test(skillClause);
 
         if (hasStrongReqSignal && !isSoft && !isIllustrativeOnly) {
           sk.matchRule = MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;

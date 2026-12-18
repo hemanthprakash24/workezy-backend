@@ -124,4 +124,95 @@ describe('Final Approved Universal Remediation Acceptance Suite', () => {
     expect(relatedOnly.overallScore).toBeLessThan(50);
     expect(llmSpy).not.toHaveBeenCalled();
   });
+
+  it('promotes explicit hands-on experience and essential communication statements to mandatory without poisoning from trailing added-experience clauses', async () => {
+    const jdWithComm = JD12_TEXT.replace(
+      'Nice to have',
+      'Strong communication skills and proven ability to collaborate with cross-functional teams; excellent English communication is essential.\n\nNice to have'
+    );
+    vi.spyOn(AIFactory, 'executeWithProviderDetails').mockResolvedValue({
+      result: {
+        designation: 'Senior Software Engineer - Java with Azure',
+        alternateDesignations: ['Senior Java Developer'],
+        minExperienceYears: 5,
+        maxExperienceYears: 8,
+        extractedSkills: [
+          { skillName: 'Java', skillCategory: 'technical', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: '5-8 years of hands-on experience with Java', confidence: 0.95 },
+          { skillName: 'Go', skillCategory: 'technical', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'added experience in Go Lang', confidence: 0.85 },
+          { skillName: 'English Communication', skillCategory: 'communication', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'excellent English communication', confidence: 0.9 },
+          { skillName: 'Communication', skillCategory: 'communication', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'Strong communication skills', confidence: 0.8 },
+          { skillName: 'Thrift', skillCategory: 'technical', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'Thrift or gRPC', confidence: 0.85 },
+          { skillName: 'gRPC', skillCategory: 'technical', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'Thrift or gRPC', confidence: 0.85 },
+          { skillName: 'Maven', skillCategory: 'technical', matchRule: 'preferred_current_or_previous', section: 'Nice to have', rawSnippet: 'Maven', confidence: 0.8 },
+        ],
+      },
+      providerName: 'groq',
+      modelName: 'openai/gpt-oss-20b',
+      latencyMs: 120,
+      usedFallback: false,
+    } as any);
+
+    const res = await JDIntelligenceService.analyzeJobDescription('Senior Software Engineer – Java with Azure', jdWithComm, {
+      preserveManualTitle: true,
+    });
+
+    const java = res.extractedSkills.find((s) => s.skillName === 'Java');
+    const go = res.extractedSkills.find((s) => s.skillName === 'Go');
+    const engComm = res.extractedSkills.find((s) => s.skillName === 'English Communication');
+    const genComm = res.extractedSkills.find((s) => s.skillName === 'Communication');
+    const maven = res.extractedSkills.find((s) => s.skillName === 'Maven');
+    const orGroup = res.extractedSkills.find((s) => s.groupType === 'or_alternative');
+
+    expect(java?.matchRule).toBe(MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS);
+    expect(go?.matchRule).toBe(MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS);
+    expect(engComm?.matchRule).toBe(MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS);
+    expect(genComm?.matchRule).toBe(MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS);
+    expect(maven?.matchRule).toBe(MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS);
+    expect(orGroup).toBeDefined();
+  });
+
+  it('applies clause-level mandatory and essential classification universally to non-IT JDs', async () => {
+    const nonItJd = `
+Job Description
+Role: Customer Support Executive
+
+Requirements
+3+ years of hands-on experience in CRM Ticketing and Customer Escalation Management, with added experience in Salesforce.
+Strong interpersonal skills; excellent English Communication is essential.
+
+Nice to have
+Familiarity with Zendesk.
+`;
+    vi.spyOn(AIFactory, 'executeWithProviderDetails').mockResolvedValue({
+      result: {
+        designation: 'Customer Support Executive',
+        alternateDesignations: ['Customer Service Executive'],
+        minExperienceYears: 3,
+        maxExperienceYears: 5,
+        extractedSkills: [
+          { skillName: 'CRM Ticketing', skillCategory: 'functional', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'CRM Ticketing', confidence: 0.9 },
+          { skillName: 'Customer Escalation Management', skillCategory: 'functional', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'Customer Escalation Management', confidence: 0.9 },
+          { skillName: 'Salesforce', skillCategory: 'technical', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'added experience in Salesforce', confidence: 0.8 },
+          { skillName: 'Interpersonal Skills', skillCategory: 'communication', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'Strong interpersonal skills', confidence: 0.8 },
+          { skillName: 'English Communication', skillCategory: 'communication', matchRule: 'preferred_current_or_previous', section: 'Requirements', rawSnippet: 'excellent English Communication', confidence: 0.9 },
+          { skillName: 'Zendesk', skillCategory: 'technical', matchRule: 'preferred_current_or_previous', section: 'Nice to have', rawSnippet: 'Zendesk', confidence: 0.8 },
+        ],
+      },
+      providerName: 'groq',
+      modelName: 'openai/gpt-oss-20b',
+      latencyMs: 100,
+      usedFallback: false,
+    } as any);
+
+    const res = await JDIntelligenceService.analyzeJobDescription('Customer Support Executive', nonItJd, {
+      preserveManualTitle: true,
+    });
+
+    expect(res.extractedSkills.find((s) => s.skillName === 'CRM Ticketing')?.matchRule).toBe(MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS);
+    expect(res.extractedSkills.find((s) => s.skillName === 'Customer Escalation Management')?.matchRule).toBe(MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS);
+    expect(res.extractedSkills.find((s) => s.skillName === 'English Communication')?.matchRule).toBe(MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS);
+    expect(res.extractedSkills.find((s) => s.skillName.toLowerCase().includes('salesforce'))?.matchRule).toBe(MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS);
+    expect(res.extractedSkills.find((s) => s.skillName === 'Interpersonal Skills')?.matchRule).toBe(MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS);
+    expect(res.extractedSkills.find((s) => s.skillName === 'Zendesk')?.matchRule).toBe(MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS);
+  });
 });

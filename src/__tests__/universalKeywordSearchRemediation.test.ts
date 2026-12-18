@@ -104,13 +104,21 @@ describe('Universal Contextual Keyword Intelligence, Boolean Search & Matching R
       expect(SkillKnowledgeService.areSkillsEquivalent('DevOps', 'Dev-Ops')).toBe(true);
     });
 
-    it('preserves specialization in getDesignationSynonyms (Blue Prism Developer != SDE)', () => {
-      const alts = SkillKnowledgeService.getDesignationSynonyms('Blue Prism Developer');
-      const lower = alts.map((a) => a.toLowerCase());
-      expect(lower).not.toContain('software engineer');
-      expect(lower).not.toContain('sde');
-      expect(lower).not.toContain('programmer');
-      expect(lower).toContain('blue prism developer');
+    it('preserves specialization in getDesignationSynonyms across IT and non-IT designations', () => {
+      const bpAlts = SkillKnowledgeService.getDesignationSynonyms('Blue Prism Developer');
+      const lowerBp = bpAlts.map((a) => a.toLowerCase());
+      expect(lowerBp).not.toContain('software engineer');
+      expect(lowerBp).not.toContain('sde');
+      expect(lowerBp).not.toContain('programmer');
+      expect(lowerBp).toContain('blue prism developer');
+
+      const dashAlts = SkillKnowledgeService.getDesignationSynonyms('Senior Software Engineer – Java with Azure');
+      expect(dashAlts.some((a) => /Java Azure Engineer/i.test(a))).toBe(true);
+      expect(dashAlts.some((a) => /Java Azure Developer/i.test(a))).toBe(true);
+
+      const nonItAlts = SkillKnowledgeService.getDesignationSynonyms('Customer Support Executive');
+      expect(nonItAlts.length).toBeGreaterThanOrEqual(2);
+      expect(nonItAlts.some((a) => /customer|support/i.test(a))).toBe(true);
     });
 
     it('classifies 11 relationship categories accurately', () => {

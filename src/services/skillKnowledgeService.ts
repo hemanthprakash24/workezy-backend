@@ -1130,12 +1130,33 @@ export class SkillKnowledgeService {
     const isSoftwareDevTitle =
       /\b(software|backend|frontend|full[\s-]*stack|web|mobile|ios|android|java|python|node|react|angular|dotnet|\.net|golang|ruby|php|application)\b/i.test(title) &&
       !/\b(support|network|system|infra|devops|cloud|security|qa|test|sdet|data|ml|ai|mechanical|civil|electrical|hardware|field|sales|site\s+reliability|blue\s*prism|rpa|sap)\b/i.test(title);
-    if (norm.includes('developer') && isSoftwareDevTitle && titleWords.length <= 3) {
-      dynamic.push(title.replace(/developer/i, 'Software Engineer'));
-      dynamic.push(title.replace(/developer/i, 'Engineer'));
-    } else if (norm.includes('engineer') && isSoftwareDevTitle && titleWords.length <= 3) {
-      dynamic.push(title.replace(/engineer/i, 'Developer'));
+    if (norm.includes('developer') && isSoftwareDevTitle) {
+      dynamic.push(title.replace(/\bdeveloper\b/i, 'Software Engineer'));
+      dynamic.push(title.replace(/\bdeveloper\b/i, 'Engineer'));
+    } else if (norm.includes('engineer') && isSoftwareDevTitle) {
+      dynamic.push(title.replace(/\bengineer\b/i, 'Developer'));
     }
+
+    // Universal specialization-preserving rearrangement for "Role – Tech1 with Tech2" / "Role - Tech"
+    const splitMatch = title.match(/^(Senior|Sr\.?|Lead|Principal|Junior|Jr\.?)?\s*([^-–—]+?)\s*[-–—]\s*(.+)$/i);
+    if (splitMatch && isSoftwareDevTitle) {
+      const seniority = splitMatch[1] ? `${splitMatch[1].replace(/\.$/, '')} ` : '';
+      const spec = splitMatch[3].replace(/\bwith\b/gi, ' ').replace(/\s+/g, ' ').trim();
+      if (spec.length >= 2 && spec.length <= 45) {
+        dynamic.push(`${seniority}${spec} Engineer`.trim());
+        dynamic.push(`${seniority}${spec} Developer`.trim());
+      }
+    }
+
+    // Universal non-IT role-suffix equivalence preserving domain prefix
+    if (!hasSpecializedPrefix && !isSoftwareDevTitle && titleWords.length >= 2 && titleWords.length <= 5) {
+      if (/\bexecutive\b/i.test(title)) {
+        dynamic.push(title.replace(/\bexecutive\b/i, 'Specialist'));
+      } else if (/\bspecialist\b/i.test(title)) {
+        dynamic.push(title.replace(/\bspecialist\b/i, 'Executive'));
+      }
+    }
+
     return Array.from(new Set(dynamic));
   }
 
