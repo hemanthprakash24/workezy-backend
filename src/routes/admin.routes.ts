@@ -450,13 +450,24 @@ router.get('/ai-status', async (req: AuthenticatedRequest, res, next) => {
     const healthData = await AIFactory.checkAllProvidersHealth();
     const settings = await SystemSettings.findOne().lean();
 
+    const activeProvider = process.env.AI_PROVIDER || settings?.aiProvider || 'groq';
+    const activeModel =
+      activeProvider === 'groq'
+        ? process.env.GROQ_MODEL || settings?.activeAIModel || 'openai/gpt-oss-20b'
+        : settings?.activeAIModel;
+    const fallbackProvider = process.env.AI_FALLBACK_PROVIDER || settings?.aiFallbackProvider || 'groq';
+    const fallbackModel =
+      process.env.AI_FALLBACK_MODEL ||
+      settings?.aiFallbackModel ||
+      (fallbackProvider === 'groq' ? 'openai/gpt-oss-120b' : '');
+
     res.json({
       success: true,
       config: {
-        activeProvider: settings?.aiProvider || process.env.AI_PROVIDER || 'gemini',
-        activeModel: settings?.activeAIModel,
-        fallbackProvider: settings?.aiFallbackProvider || 'none',
-        fallbackModel: settings?.aiFallbackModel || '',
+        activeProvider,
+        activeModel,
+        fallbackProvider,
+        fallbackModel,
         ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
         ollamaTimeoutMs: settings?.ollamaTimeoutMs || 30000,
       },

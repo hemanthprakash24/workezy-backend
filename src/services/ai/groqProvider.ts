@@ -15,14 +15,86 @@ export class GroqProvider implements IAIProvider {
 
   async checkHealth(): Promise<any> {
     const startTime = Date.now();
+    if (!this.apiKey) {
+      return {
+        healthy: false,
+        provider: this.name,
+        model: this.modelName,
+        statusCategory: 'invalid_credentials',
+        latencyMs: Date.now() - startTime,
+        error: 'GROQ_API_KEY is not configured.',
+      };
+    }
+
     try {
-      if (!this.apiKey) {
-        return { healthy: false, provider: this.name, model: this.modelName, error: 'GROQ_API_KEY is not configured.' };
+      // Probe /openai/v1/models so health checks verify credentials + model availability with 0 LLM tokens consumed
+      const response = await fetch('https://api.groq.com/openai/v1/models', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const latencyMs = Date.now() - startTime;
+      if (!response.ok) {
+        let statusCategory = 'provider_unavailable';
+        let error = `Groq service temporarily unavailable (HTTP ${response.status}).`;
+        if (response.status === 401 || response.status === 403) {
+          statusCategory = 'invalid_credentials';
+          error = `Invalid or unauthorized Groq API credentials (HTTP ${response.status}).`;
+        } else if (response.status === 404) {
+          statusCategory = 'invalid_model';
+          error = `Groq model '${this.modelName}' was not found (HTTP 404).`;
+        } else if (response.status === 429) {
+          statusCategory = 'rate_limit_exceeded';
+          error = 'Groq rate limit exceeded (HTTP 429).';
+        }
+        return {
+          healthy: false,
+          provider: this.name,
+          model: this.modelName,
+          statusCode: response.status,
+          statusCategory,
+          latencyMs,
+          error,
+        };
       }
-      const test = await this.generateText('Ping', { maxTokens: 5, temperature: 0 });
-      return { healthy: true, provider: this.name, model: this.modelName, latencyMs: Date.now() - startTime };
+
+      const data: any = await response.json();
+      const models = Array.isArray(data?.data) ? data.data : [];
+      const modelAvailable = models.some((m: any) => m?.id === this.modelName);
+      if (!modelAvailable) {
+        return {
+          healthy: false,
+          provider: this.name,
+          model: this.modelName,
+          statusCode: 404,
+          statusCategory: 'invalid_model',
+          latencyMs,
+          error: `Configured model '${this.modelName}' is unavailable on this Groq account.`,
+        };
+      }
+
+      return {
+        healthy: true,
+        provider: this.name,
+        model: this.modelName,
+        statusCategory: 'healthy',
+        latencyMs,
+      };
     } catch (err: any) {
-      return { healthy: false, provider: this.name, model: this.modelName, latencyMs: Date.now() - startTime, error: err.message };
+      const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      return {
+        healthy: false,
+        provider: this.name,
+        model: this.modelName,
+        statusCategory: isTimeout ? 'timeout' : 'network_error',
+        latencyMs: Date.now() - startTime,
+        error: isTimeout
+          ? 'Groq health check timed out.'
+          : `Network failure reaching Groq API: ${err?.message || 'Unknown error'}`,
+      };
     }
   }
 
