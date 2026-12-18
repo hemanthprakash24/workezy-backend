@@ -361,4 +361,61 @@ router.delete('/:id', async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
+// 9. Retry Failed Private CV Extraction (0 extra charges if already reserved/failed)
+router.post('/:id/retry', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const agencyId = req.user!.agencyId!;
+    const cand = await PrivateAgencyCandidate.findOne({ _id: req.params.id, agencyId });
+    if (!cand) return res.status(404).json({ success: false, message: 'Private CV not found.' });
+    if (cand.extractionStatus !== 'failed') {
+      return res.json({ success: true, message: 'CV is already extracted.', candidate: cand });
+    }
+    if (!cand.internalStoragePath) {
+      return res.status(400).json({ success: false, message: 'Original file missing; please re-upload.' });
+    }
+
+    const idempotencyKey = `privcv:${agencyId}:${cand.sourceFileHash}:retry`;
+    await ScreeningCreditService.reserveCredit(agencyId, idempotencyKey, 'private_cv', cand.sourceFileHash);
+    try {
+      const storage = StorageServiceFactory.getStorageService();
+      const buffer = await (storage as any).getFileBuffer(cand.internalStoragePath);
+      const rawText = await ResumeParserService.extractRawText(buffer, cand.mimeType, cand.originalFileName);
+      const parsed = await ResumeParserService.parseResumeIntelligence(rawText, {
+        tenantScope: `agency:${agencyId}`,
+        fileHash: cand.sourceFileHash,
+      });
+      if (!parsed || (!parsed.fullName && (!parsed.skills || parsed.skills.length === 0))) {
+        throw new Error('Retry extraction did not produce usable structured data.');
+      }
+      cand.fullName = parsed.fullName || cand.fullName;
+      cand.email = parsed.email || cand.email;
+      cand.phone = parsed.phone || cand.phone;
+      cand.currentTitle = parsed.currentTitle || cand.currentTitle;
+      cand.totalExperienceYears = Number(parsed.totalExperienceYears ?? cand.totalExperienceYears ?? 0);
+      cand.currentCity = parsed.currentCity || cand.currentCity;
+      cand.summary = parsed.summary || cand.summary;
+      cand.skills = Array.isArray(parsed.skills)
+        ? parsed.skills.map((s: any) => ({
+            skillName: String(s.skillName || '').trim(),
+            category: s.category || 'general',
+            evidenceStrength: s.evidenceStrength || 'partial',
+            yearsExperience: typeof s.yearsExperience === 'number' ? s.yearsExperience : undefined,
+          })).filter((s: any) => s.skillName)
+        : [];
+      cand.extractionStatus = (parsed as any).extractionStatus || 'verified';
+      cand.extractionError = undefined;
+      await cand.save();
+      await ScreeningCreditService.consumeReservation(idempotencyKey, cand._id.toString());
+      res.json({ success: true, message: 'Private CV extraction retried successfully.', candidate: cand });
+    } catch (retryErr: any) {
+      await ScreeningCreditService.releaseReservation(idempotencyKey);
+      cand.extractionError = retryErr?.message || 'Retry failed';
+      await cand.save();
+      return res.status(422).json({ success: false, message: cand.extractionError });
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

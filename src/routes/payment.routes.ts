@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { requireAuth, requireRole, AuthenticatedRequest } from '../middleware/auth.js';
 import { BillingService } from '../services/billingService.js';
+import { ScreeningCreditService } from '../services/screeningCreditService.js';
 import { JobAssistService } from '../services/jobAssistService.js';
 import { RazorpayService } from '../services/razorpayService.js';
 import { Payment, IPayment } from '../models/Payment.js';
@@ -62,6 +63,17 @@ async function fulfillPaymentOrder(
       effectiveUserId,
       { paymentMethod: 'razorpay', skipLedger: true }
     );
+  }
+  if (itemType === 'screening_package') {
+    const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
+    const screeningPkg = (paymentRecord.metadata?.packageType || overrides?.packageType || 'screen_50') as
+      | 'screen_50'
+      | 'screen_100'
+      | 'screen_250'
+      | 'screen_500'
+      | 'screen_1000';
+    if (!targetAgencyId) throw new Error('Agency ID required for screening package fulfillment.');
+    return ScreeningCreditService.purchaseScreeningPackage(targetAgencyId, screeningPkg, effectiveUserId);
   }
   if (itemType === 'job_assist') {
     const cand = await Candidate.findOne({ userId: paymentRecord.userId || actorUserId });
@@ -125,7 +137,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       acceptedPolicyVersion,
     } = req.body;
 
-    if (['requirement_slots', 'profile_package', 'wallet_topup'].includes(itemType)) {
+    if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup'].includes(itemType)) {
       if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.RECRUITER, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
         return res.status(403).json({ success: false, message: 'Forbidden: Agency authorization required for this order type.' });
       }
@@ -179,6 +191,20 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
         }
       }
       baseAmount = BillingService.resolveProfilePackageSpec(packageType, pricing).basePrice;
+    } else if (itemType === 'screening_package') {
+      if (!pricing.launchControls?.paidScreeningEnabled) {
+        return res.status(503).json({
+          success: false,
+          message: 'Paid screening packages are not yet enabled. Use your free trial or contact support.',
+        });
+      }
+      if (!['screen_50', 'screen_100', 'screen_250', 'screen_500', 'screen_1000'].includes(packageType)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid screening packageType. Must be screen_50, screen_100, screen_250, screen_500, or screen_1000.',
+        });
+      }
+      baseAmount = ScreeningCreditService.resolveScreeningPackageSpec(packageType, pricing).basePrice;
     } else if (itemType === 'job_assist') {
       baseAmount = pricing.jobAssistPriceRupees;
     } else if (itemType === 'wallet_topup') {
