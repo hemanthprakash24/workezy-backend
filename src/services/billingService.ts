@@ -36,8 +36,17 @@ export class BillingService {
     if (!settings) {
       settings = await SystemSettings.create({
         requirementSlotPriceRupees: SYSTEM_DEFAULTS.DEFAULT_SLOT_PRICE,
+        profilePackage10PriceRupees: SYSTEM_DEFAULTS.DEFAULT_PKG_10_PRICE,
         profilePackage30PriceRupees: SYSTEM_DEFAULTS.DEFAULT_PKG_30_PRICE,
         profilePackage50PriceRupees: SYSTEM_DEFAULTS.DEFAULT_PKG_50_PRICE,
+        profilePackage100PriceRupees: SYSTEM_DEFAULTS.DEFAULT_PKG_100_PRICE,
+        screeningTrialCredits: SYSTEM_DEFAULTS.DEFAULT_SCREENING_TRIAL_CREDITS,
+        externalAppFreeAllowance: SYSTEM_DEFAULTS.DEFAULT_EXTERNAL_APP_ALLOWANCE,
+        screeningPackage50PriceRupees: SYSTEM_DEFAULTS.DEFAULT_SCREENING_50_PRICE,
+        screeningPackage100PriceRupees: SYSTEM_DEFAULTS.DEFAULT_SCREENING_100_PRICE,
+        screeningPackage250PriceRupees: SYSTEM_DEFAULTS.DEFAULT_SCREENING_250_PRICE,
+        screeningPackage500PriceRupees: SYSTEM_DEFAULTS.DEFAULT_SCREENING_500_PRICE,
+        screeningPackage1000PriceRupees: SYSTEM_DEFAULTS.DEFAULT_SCREENING_1000_PRICE,
         jobAssistPriceRupees: SYSTEM_DEFAULTS.DEFAULT_JOB_ASSIST_PRICE,
         jobAssistDurationMonths: SYSTEM_DEFAULTS.DEFAULT_JOB_ASSIST_MONTHS,
         gstRatePercent: SYSTEM_DEFAULTS.DEFAULT_GST_RATE_PERCENT,
@@ -133,6 +142,35 @@ export class BillingService {
     };
   }
 
+  static resolveProfilePackageSpec(
+    packageType: string,
+    pricing: ISystemSettings
+  ): { allowance: number; basePrice: number } {
+    const map: Record<string, { allowance: number; basePrice: number }> = {
+      pkg_10: {
+        allowance: 10,
+        basePrice: Number(pricing.profilePackage10PriceRupees ?? SYSTEM_DEFAULTS.DEFAULT_PKG_10_PRICE),
+      },
+      pkg_30: {
+        allowance: 30,
+        basePrice: Number(pricing.profilePackage30PriceRupees ?? SYSTEM_DEFAULTS.DEFAULT_PKG_30_PRICE),
+      },
+      pkg_50: {
+        allowance: 50,
+        basePrice: Number(pricing.profilePackage50PriceRupees ?? SYSTEM_DEFAULTS.DEFAULT_PKG_50_PRICE),
+      },
+      pkg_100: {
+        allowance: 100,
+        basePrice: Number(pricing.profilePackage100PriceRupees ?? SYSTEM_DEFAULTS.DEFAULT_PKG_100_PRICE),
+      },
+    };
+    const spec = map[packageType];
+    if (!spec) {
+      throw new Error('Invalid packageType. Must be pkg_10, pkg_30, pkg_50, or pkg_100.');
+    }
+    return spec;
+  }
+
   /**
    * Purchase a candidate profile package for a specific requirement (called ONLY after
    * verified Razorpay payment, atomic wallet debit, or Super Admin grant).
@@ -140,22 +178,15 @@ export class BillingService {
   static async purchaseProfilePackage(
     agencyId: string,
     requirementId: string,
-    packageType: 'pkg_30' | 'pkg_50',
+    packageType: 'pkg_10' | 'pkg_30' | 'pkg_50' | 'pkg_100',
     userId: string,
     options?: { paymentMethod?: 'razorpay' | 'wallet' | 'admin_grant'; skipLedger?: boolean }
   ) {
-    if (!['pkg_30', 'pkg_50'].includes(packageType)) {
-      throw new Error('Invalid packageType. Must be pkg_30 or pkg_50.');
-    }
+    const pricing = await this.getPricingSettings();
+    const { allowance: profileAllowance, basePrice } = this.resolveProfilePackageSpec(packageType, pricing);
 
     const agency = await Agency.findById(agencyId);
     if (!agency) throw new Error('Agency not found.');
-
-    const pricing = await this.getPricingSettings();
-    const basePrice = packageType === 'pkg_30'
-      ? pricing.profilePackage30PriceRupees
-      : pricing.profilePackage50PriceRupees;
-    const profileAllowance = packageType === 'pkg_30' ? 30 : 50;
 
     const bill = this.calculateGST(basePrice, pricing.gstRatePercent);
 

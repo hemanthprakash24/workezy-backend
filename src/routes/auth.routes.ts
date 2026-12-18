@@ -320,7 +320,29 @@ router.post('/register', async (req, res, next) => {
       passwordHash = await bcrypt.hash(password, 8);
     }
 
-    // Public registration strictly registers candidates only.
+    const otpCode = generateSecureOtp();
+    const otpHash = hashOtp(otpCode);
+    const otpExpiresAt = new Date(Date.now() + OTP_TTL_MS);
+
+    try {
+      await NotificationDeliveryService.sendOtp({
+        email: email.toLowerCase(),
+        phone,
+        code: otpCode,
+        purpose: 'login',
+        expiresMinutes: 10,
+      });
+    } catch (deliveryErr: any) {
+      if (deliveryErr instanceof DeliveryProviderError) {
+        return res.status(deliveryErr.statusCode).json({
+          success: false,
+          message: 'Unable to deliver verification code right now. Please try again later.',
+        });
+      }
+      throw deliveryErr;
+    }
+
+    // Public registration strictly registers candidates only and requires OTP verification before login.
     // Agencies must register via /api/agency/register. Super Admin accounts cannot be created publicly.
     const user = await User.create({
       email: email.toLowerCase(),
@@ -328,7 +350,11 @@ router.post('/register', async (req, res, next) => {
       phone,
       passwordHash,
       role: ROLES.CANDIDATE,
-      isVerified: true,
+      isVerified: false,
+      otpCode: otpHash,
+      otpExpiresAt,
+      otpAttempts: 0,
+      otpLastSentAt: new Date(),
     });
 
     let candidateId = undefined;
@@ -343,24 +369,19 @@ router.post('/register', async (req, res, next) => {
       candidateId = cand._id.toString();
     }
 
-    const token = generateToken({
-      userId: user._id.toString(),
-      email: user.email,
-      role: user.role,
-      candidateId,
-      tokenVersion: user.tokenVersion ?? 0,
-    });
-
     res.status(201).json({
       success: true,
-      token,
+      requiresOtpVerification: true,
+      message: 'Account created. Please enter the verification code sent to your email to activate and sign in.',
       user: {
         id: user._id,
         email: user.email,
         fullName: user.fullName,
         role: user.role,
         candidateId,
+        isVerified: false,
       },
+      otpCode: process.env.NODE_ENV !== 'production' ? otpCode : undefined,
     });
   } catch (err) {
     next(err);
@@ -531,6 +552,14 @@ router.post('/login', async (req, res, next) => {
         return res.status(401).json({ success: false, message: 'Invalid credentials.' });
       }
       await clearFailedPasswordAttempts(user);
+      if (user.isVerified === false && user.role === ROLES.CANDIDATE) {
+        return res.status(403).json({
+          success: false,
+          code: 'OTP_VERIFICATION_REQUIRED',
+          requiresOtpVerification: true,
+          message: 'Please verify your email with the OTP code before signing in.',
+        });
+      }
     } else if (otpCode && user.role !== ROLES.SUPER_ADMIN) {
       if (!user.otpCode || !user.otpExpiresAt || user.otpExpiresAt < new Date()) {
         user.otpCode = undefined;
@@ -560,6 +589,7 @@ router.post('/login', async (req, res, next) => {
       user.otpCode = undefined;
       user.otpExpiresAt = undefined;
       user.otpAttempts = 0;
+      user.isVerified = true;
     } else {
       return res.status(400).json({ success: false, message: 'Valid password or OTP is required.' });
     }

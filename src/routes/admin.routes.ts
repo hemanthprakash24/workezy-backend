@@ -56,22 +56,78 @@ router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => 
       BillingService.getPricingSettings(),
     ]);
 
-    // Financial revenue calculation - direct from verified paid transactions
-    const [paidPayments, packagesRevenue, slotsRevenue, jobAssistRevenue] = await Promise.all([
+    // Financial revenue calculation - cash collections exclude internal wallet debits to prevent double-counting
+    const now = new Date();
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const weekStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const activeWindowStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    const [
+      paidCashPayments,
+      walletTopupPayments,
+      walletConsumedPayments,
+      refundedPayments,
+      revenueByProductAgg,
+      salesPeriodsAgg,
+      payingAgenciesIds,
+      walletLiabilityAgg,
+      activeCandidates,
+      slotsRevenue,
+      jobAssistRevenue,
+    ] = await Promise.all([
       Payment.aggregate([
-        { $match: { status: 'paid' } },
+        { $match: { status: 'paid', paymentMethod: { $ne: 'wallet' } } },
         {
           $group: {
             _id: null,
             totalBaseRupees: { $sum: '$amountRupees' },
             totalGstRupees: { $sum: '$gstAmountRupees' },
             totalCollectedRupees: { $sum: '$totalAmountRupees' },
+            paidCount: { $sum: 1 },
           },
         },
       ]),
-      ProfileReveal.aggregate([
-        { $group: { _id: null, totalReveals: { $sum: 1 } } },
+      Payment.aggregate([
+        { $match: { status: 'paid', itemType: 'wallet_topup' } },
+        { $group: { _id: null, total: { $sum: '$totalAmountRupees' } } },
       ]),
+      Payment.aggregate([
+        { $match: { status: 'paid', paymentMethod: 'wallet' } },
+        { $group: { _id: null, total: { $sum: '$totalAmountRupees' } } },
+      ]),
+      Payment.aggregate([
+        { $match: { status: 'refunded' } },
+        { $group: { _id: null, total: { $sum: '$totalAmountRupees' } } },
+      ]),
+      Payment.aggregate([
+        { $match: { status: 'paid', paymentMethod: { $ne: 'wallet' } } },
+        {
+          $group: {
+            _id: '$itemType',
+            baseRupees: { $sum: '$amountRupees' },
+            gstRupees: { $sum: '$gstAmountRupees' },
+            collectedRupees: { $sum: '$totalAmountRupees' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+      Payment.aggregate([
+        { $match: { status: 'paid', paymentMethod: { $ne: 'wallet' } } },
+        {
+          $group: {
+            _id: null,
+            dailySalesRupees: { $sum: { $cond: [{ $gte: ['$createdAt', dayStart] }, '$totalAmountRupees', 0] } },
+            weeklySalesRupees: { $sum: { $cond: [{ $gte: ['$createdAt', weekStart] }, '$totalAmountRupees', 0] } },
+            monthlySalesRupees: { $sum: { $cond: [{ $gte: ['$createdAt', monthStart] }, '$totalAmountRupees', 0] } },
+          },
+        },
+      ]),
+      Payment.distinct('agencyId', { status: 'paid', paymentMethod: { $ne: 'wallet' }, agencyId: { $ne: null } }),
+      Agency.aggregate([
+        { $group: { _id: null, totalLiability: { $sum: '$walletBalanceRupees' } } },
+      ]),
+      Candidate.countDocuments({ lastActiveAt: { $gte: activeWindowStart } }),
       Agency.aggregate([
         { $group: { _id: null, totalSlots: { $sum: '$totalSlotsPurchased' } } },
       ]),
@@ -80,7 +136,14 @@ router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => 
       ]),
     ]);
 
-    const verifiedCollectedRevenue = paidPayments[0]?.totalBaseRupees || 0;
+    const verifiedCollectedRevenue = paidCashPayments[0]?.totalBaseRupees || 0;
+    const totalGstCollectedRupees = paidCashPayments[0]?.totalGstRupees || 0;
+    const totalCashCollectedRupees = paidCashPayments[0]?.totalCollectedRupees || 0;
+    const walletTopupRupees = walletTopupPayments[0]?.total || 0;
+    const walletConsumedRupees = walletConsumedPayments[0]?.total || 0;
+    const refundedRupees = refundedPayments[0]?.total || 0;
+    const outstandingWalletLiabilityRupees = walletLiabilityAgg[0]?.totalLiability || 0;
+    const payingAgenciesCount = Array.isArray(payingAgenciesIds) ? payingAgenciesIds.length : 0;
     const estimatedSlotRevenue = (slotsRevenue[0]?.totalSlots || 0) * (settings.requirementSlotPriceRupees || 2500);
     const estimatedSubRevenue = jobAssistRevenue[0]?.totalRevenue || 0;
     const totalEstimatedRevenueRupees = verifiedCollectedRevenue > 0
@@ -99,12 +162,22 @@ router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => 
         aiGatewayMetrics,
         extractionQueue,
         totalCandidates,
+        activeCandidates,
         totalAgencies,
+        payingAgenciesCount,
         activeRequirements,
         totalProfileReveals,
         activeJobAssistSubscriptions,
         totalApplications,
         totalEstimatedRevenueRupees,
+        totalCashCollectedRupees,
+        totalGstCollectedRupees,
+        walletTopupRupees,
+        walletConsumedRupees,
+        outstandingWalletLiabilityRupees,
+        refundedRupees,
+        revenueByProduct: revenueByProductAgg,
+        salesPeriods: salesPeriodsAgg[0] || { dailySalesRupees: 0, weeklySalesRupees: 0, monthlySalesRupees: 0 },
         activeAIProvider: settings.aiProvider,
         activeAIModel: settings.activeAIModel,
       },
@@ -133,6 +206,10 @@ router.get('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
         pauseNewPayments: false,
         academyPurchasesEnabled: true,
         recruitmentPaymentsEnabled: false,
+        paidScreeningEnabled: false,
+        requireSlotForRequirement: false,
+        freeRequirementsPerDayLimit: 25,
+        freeJdsPerDayLimit: 30,
         liveRefundsEnabled: false,
         maintenanceMode: false,
         aiConcurrencyLimit: 2,
@@ -163,6 +240,10 @@ router.put('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
       pauseNewPayments: updates.pauseNewPayments ?? current.pauseNewPayments ?? false,
       academyPurchasesEnabled: updates.academyPurchasesEnabled ?? current.academyPurchasesEnabled ?? true,
       recruitmentPaymentsEnabled: updates.recruitmentPaymentsEnabled ?? current.recruitmentPaymentsEnabled ?? false,
+      paidScreeningEnabled: updates.paidScreeningEnabled ?? current.paidScreeningEnabled ?? false,
+      requireSlotForRequirement: updates.requireSlotForRequirement ?? current.requireSlotForRequirement ?? false,
+      freeRequirementsPerDayLimit: Math.min(500, Math.max(1, Number(updates.freeRequirementsPerDayLimit ?? current.freeRequirementsPerDayLimit ?? 25))),
+      freeJdsPerDayLimit: Math.min(500, Math.max(1, Number(updates.freeJdsPerDayLimit ?? current.freeJdsPerDayLimit ?? 30))),
       liveRefundsEnabled: updates.liveRefundsEnabled ?? current.liveRefundsEnabled ?? false,
       maintenanceMode: updates.maintenanceMode ?? current.maintenanceMode ?? false,
       aiConcurrencyLimit: Math.min(20, Math.max(1, Number(updates.aiConcurrencyLimit ?? current.aiConcurrencyLimit ?? 2))),
@@ -285,8 +366,17 @@ router.put('/pricing-settings', async (req: AuthenticatedRequest, res, next) => 
   try {
     const {
       requirementSlotPriceRupees,
+      profilePackage10PriceRupees,
       profilePackage30PriceRupees,
       profilePackage50PriceRupees,
+      profilePackage100PriceRupees,
+      screeningTrialCredits,
+      externalAppFreeAllowance,
+      screeningPackage50PriceRupees,
+      screeningPackage100PriceRupees,
+      screeningPackage250PriceRupees,
+      screeningPackage500PriceRupees,
+      screeningPackage1000PriceRupees,
       jobAssistPriceRupees,
       jobAssistDurationMonths,
       gstRatePercent,
@@ -307,8 +397,17 @@ router.put('/pricing-settings', async (req: AuthenticatedRequest, res, next) => 
     }
 
     if (requirementSlotPriceRupees !== undefined) settings.requirementSlotPriceRupees = requirementSlotPriceRupees;
+    if (profilePackage10PriceRupees !== undefined) settings.profilePackage10PriceRupees = profilePackage10PriceRupees;
     if (profilePackage30PriceRupees !== undefined) settings.profilePackage30PriceRupees = profilePackage30PriceRupees;
     if (profilePackage50PriceRupees !== undefined) settings.profilePackage50PriceRupees = profilePackage50PriceRupees;
+    if (profilePackage100PriceRupees !== undefined) settings.profilePackage100PriceRupees = profilePackage100PriceRupees;
+    if (screeningTrialCredits !== undefined) settings.screeningTrialCredits = screeningTrialCredits;
+    if (externalAppFreeAllowance !== undefined) settings.externalAppFreeAllowance = externalAppFreeAllowance;
+    if (screeningPackage50PriceRupees !== undefined) settings.screeningPackage50PriceRupees = screeningPackage50PriceRupees;
+    if (screeningPackage100PriceRupees !== undefined) settings.screeningPackage100PriceRupees = screeningPackage100PriceRupees;
+    if (screeningPackage250PriceRupees !== undefined) settings.screeningPackage250PriceRupees = screeningPackage250PriceRupees;
+    if (screeningPackage500PriceRupees !== undefined) settings.screeningPackage500PriceRupees = screeningPackage500PriceRupees;
+    if (screeningPackage1000PriceRupees !== undefined) settings.screeningPackage1000PriceRupees = screeningPackage1000PriceRupees;
     if (jobAssistPriceRupees !== undefined) settings.jobAssistPriceRupees = jobAssistPriceRupees;
     if (jobAssistDurationMonths !== undefined) settings.jobAssistDurationMonths = jobAssistDurationMonths;
     if (gstRatePercent !== undefined) settings.gstRatePercent = gstRatePercent;
@@ -569,7 +668,7 @@ router.get('/payments', async (req, res, next) => {
         .limit(limitNum)
         .lean(),
       Payment.aggregate([
-        { $match: { status: 'paid' } },
+        { $match: { status: 'paid', paymentMethod: { $ne: 'wallet' } } },
         {
           $group: {
             _id: null,

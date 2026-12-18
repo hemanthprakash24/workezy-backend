@@ -19,6 +19,7 @@ import paymentRoutes from './routes/payment.routes.js';
 import demoRoutes from './routes/demo.routes.js';
 import academyRoutes from './routes/academy.routes.js';
 import supportRoutes from './routes/support.routes.js';
+import privateCvRoutes from './routes/privateCv.routes.js';
 import { seedInitialData } from './utils/seed.js';
 import { seedAcademyCatalog } from './services/academySeed.js';
 import { BackgroundProcessingEngine } from './services/queueService.js';
@@ -167,6 +168,7 @@ app.get('/api/health', async (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/candidates', candidateRoutes);
 app.use('/api/agency', agencyRoutes);
+app.use('/api/agency/private-cvs', privateCvRoutes);
 app.use('/api/requirements', requirementsRoutes);
 app.use('/api/jobs', requirementsRoutes);
 app.use('/api/admin', adminRoutes);

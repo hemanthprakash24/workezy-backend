@@ -38,7 +38,7 @@ async function fulfillPaymentOrder(
 ): Promise<any> {
   const itemType = paymentRecord.itemType || overrides?.itemType;
   const quantity = paymentRecord.metadata?.quantity ?? overrides?.quantity ?? 1;
-  const packageType = (paymentRecord.metadata?.packageType || overrides?.packageType || 'pkg_30') as 'pkg_30' | 'pkg_50';
+  const packageType = (paymentRecord.metadata?.packageType || overrides?.packageType || 'pkg_30') as 'pkg_10' | 'pkg_30' | 'pkg_50' | 'pkg_100';
   const requirementId = paymentRecord.itemId || paymentRecord.metadata?.requirementId || overrides?.requirementId;
   const effectiveUserId = (paymentRecord.userId || actorUserId || '').toString();
 
@@ -166,8 +166,8 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       }
       baseAmount = pricing.requirementSlotPriceRupees * qty;
     } else if (itemType === 'profile_package') {
-      if (!['pkg_30', 'pkg_50'].includes(packageType)) {
-        return res.status(400).json({ success: false, message: 'Invalid packageType. Must be pkg_30 or pkg_50.' });
+      if (!['pkg_10', 'pkg_30', 'pkg_50', 'pkg_100'].includes(packageType)) {
+        return res.status(400).json({ success: false, message: 'Invalid packageType. Must be pkg_10, pkg_30, pkg_50, or pkg_100.' });
       }
       if (!requirementId || !mongoose.isValidObjectId(requirementId)) {
         return res.status(400).json({ success: false, message: 'Valid requirementId is required for profile package orders.' });
@@ -178,7 +178,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
           return res.status(403).json({ success: false, message: 'Forbidden: Requirement does not belong to your agency.' });
         }
       }
-      baseAmount = packageType === 'pkg_30' ? pricing.profilePackage30PriceRupees : pricing.profilePackage50PriceRupees;
+      baseAmount = BillingService.resolveProfilePackageSpec(packageType, pricing).basePrice;
     } else if (itemType === 'job_assist') {
       baseAmount = pricing.jobAssistPriceRupees;
     } else if (itemType === 'wallet_topup') {

@@ -138,7 +138,12 @@ describe('Multi-Tenant End-to-End User Acceptance Test (UAT) Suite', () => {
       expect(response.body.requirements[0].title).toBe('Frontend Lead');
     });
 
-    it('prevents creating a requirement when agency has zero available slots', async () => {
+    it('prevents creating a requirement when slot gate is enabled and agency has zero available slots', async () => {
+      const { BillingService } = await import('../services/billingService.js');
+      vi.spyOn(BillingService, 'getPricingSettings').mockResolvedValue({
+        defaultSlotValidityDays: 30,
+        launchControls: { requireSlotForRequirement: true },
+      } as any);
       vi.spyOn(Client, 'findOne').mockResolvedValue({ _id: new mongoose.Types.ObjectId() } as any);
       vi.spyOn(Agency, 'findById').mockResolvedValue({
         _id: new mongoose.Types.ObjectId(agencyA_Id),

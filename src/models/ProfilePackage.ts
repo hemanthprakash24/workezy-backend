@@ -4,7 +4,7 @@ export interface IProfilePackage extends Document {
   _id: mongoose.Types.ObjectId;
   agencyId: mongoose.Types.ObjectId;
   requirementId: mongoose.Types.ObjectId;
-  packageType: 'pkg_30' | 'pkg_50' | 'custom';
+  packageType: 'pkg_10' | 'pkg_30' | 'pkg_50' | 'pkg_100' | 'custom';
   profileAllowance: number;
   profilesRevealedCount: number;
   pricePaidRupees: number;
@@ -31,7 +31,7 @@ const ProfilePackageSchema = new Schema<IProfilePackage>(
     },
     packageType: {
       type: String,
-      enum: ['pkg_30', 'pkg_50', 'custom'],
+      enum: ['pkg_10', 'pkg_30', 'pkg_50', 'pkg_100', 'custom'],
       required: true,
     },
     profileAllowance: {

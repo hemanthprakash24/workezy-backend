@@ -97,6 +97,7 @@ export interface IJobRequirement extends Document {
   preferredRelocationLocation?: string;
   employmentType: 'full_time' | 'contract' | 'any';
   postingType?: 'requirement' | 'free_job_posting';
+  isPublic?: boolean;
   externalApplyUrl?: string;
   openingsCount: number;
   status: RequirementStatus;
@@ -141,6 +142,11 @@ const JobRequirementSchema = new Schema<IJobRequirement>(
     clientDisplayName: {
       type: String,
       trim: true,
+    },
+    isPublic: {
+      type: Boolean,
+      default: true,
+      index: true,
     },
     createdById: {
       type: Schema.Types.ObjectId,

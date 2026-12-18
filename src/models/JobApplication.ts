@@ -13,6 +13,10 @@ export interface IJobApplication extends Document {
   requirementId: mongoose.Types.ObjectId;
   candidateId: mongoose.Types.ObjectId;
   source: 'job_assist_auto' | 'candidate_manual' | 'recruiter_sourced';
+  applicationConsentScope?: 'requirement_only' | 'public_to_agencies';
+  screeningStatus?: 'screened' | 'pending_screening';
+  referralSource?: string;
+  utmSource?: string;
   status: 'submitted' | 'under_review' | 'shortlisted' | 'interview' | 'offered' | 'rejected' | 'hired';
   statusHistory: IStatusHistoryItem[];
   matchScore: number;
@@ -44,6 +48,25 @@ const JobApplicationSchema = new Schema<IJobApplication>(
       enum: ['job_assist_auto', 'candidate_manual', 'recruiter_sourced'],
       required: true,
       index: true,
+    },
+    applicationConsentScope: {
+      type: String,
+      enum: ['requirement_only', 'public_to_agencies'],
+      default: 'requirement_only',
+    },
+    screeningStatus: {
+      type: String,
+      enum: ['screened', 'pending_screening'],
+      default: 'screened',
+      index: true,
+    },
+    referralSource: {
+      type: String,
+      trim: true,
+    },
+    utmSource: {
+      type: String,
+      trim: true,
     },
     status: {
       type: String,

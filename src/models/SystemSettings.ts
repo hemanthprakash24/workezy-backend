@@ -4,8 +4,17 @@ import { SYSTEM_DEFAULTS } from '../config/constants.js';
 export interface ISystemSettings extends Document {
   _id: mongoose.Types.ObjectId;
   requirementSlotPriceRupees: number;
+  profilePackage10PriceRupees: number;
   profilePackage30PriceRupees: number;
   profilePackage50PriceRupees: number;
+  profilePackage100PriceRupees: number;
+  screeningTrialCredits: number;
+  externalAppFreeAllowance: number;
+  screeningPackage50PriceRupees: number;
+  screeningPackage100PriceRupees: number;
+  screeningPackage250PriceRupees: number;
+  screeningPackage500PriceRupees: number;
+  screeningPackage1000PriceRupees: number;
   jobAssistPriceRupees: number;
   jobAssistDurationMonths: number;
   gstRatePercent: number;
@@ -28,6 +37,10 @@ export interface ISystemSettings extends Document {
     pauseNewPayments: boolean;
     academyPurchasesEnabled?: boolean;
     recruitmentPaymentsEnabled?: boolean;
+    paidScreeningEnabled?: boolean;
+    requireSlotForRequirement?: boolean;
+    freeRequirementsPerDayLimit?: number;
+    freeJdsPerDayLimit?: number;
     liveRefundsEnabled?: boolean;
     maintenanceMode: boolean;
     aiConcurrencyLimit: number;
@@ -44,6 +57,10 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
       type: Number,
       default: SYSTEM_DEFAULTS.DEFAULT_SLOT_PRICE,
     },
+    profilePackage10PriceRupees: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_PKG_10_PRICE,
+    },
     profilePackage30PriceRupees: {
       type: Number,
       default: SYSTEM_DEFAULTS.DEFAULT_PKG_30_PRICE,
@@ -51,6 +68,38 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
     profilePackage50PriceRupees: {
       type: Number,
       default: SYSTEM_DEFAULTS.DEFAULT_PKG_50_PRICE,
+    },
+    profilePackage100PriceRupees: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_PKG_100_PRICE,
+    },
+    screeningTrialCredits: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_SCREENING_TRIAL_CREDITS,
+    },
+    externalAppFreeAllowance: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_EXTERNAL_APP_ALLOWANCE,
+    },
+    screeningPackage50PriceRupees: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_SCREENING_50_PRICE,
+    },
+    screeningPackage100PriceRupees: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_SCREENING_100_PRICE,
+    },
+    screeningPackage250PriceRupees: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_SCREENING_250_PRICE,
+    },
+    screeningPackage500PriceRupees: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_SCREENING_500_PRICE,
+    },
+    screeningPackage1000PriceRupees: {
+      type: Number,
+      default: SYSTEM_DEFAULTS.DEFAULT_SCREENING_1000_PRICE,
     },
     jobAssistPriceRupees: {
       type: Number,
@@ -112,6 +161,10 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
       pauseNewPayments: { type: Boolean, default: false },
       academyPurchasesEnabled: { type: Boolean, default: true },
       recruitmentPaymentsEnabled: { type: Boolean, default: false },
+      paidScreeningEnabled: { type: Boolean, default: false },
+      requireSlotForRequirement: { type: Boolean, default: false },
+      freeRequirementsPerDayLimit: { type: Number, default: 25 },
+      freeJdsPerDayLimit: { type: Number, default: 30 },
       liveRefundsEnabled: { type: Boolean, default: false },
       maintenanceMode: { type: Boolean, default: false },
       aiConcurrencyLimit: { type: Number, default: 2 },

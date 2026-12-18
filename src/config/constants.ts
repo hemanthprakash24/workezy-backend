@@ -1,7 +1,16 @@
 export const SYSTEM_DEFAULTS = {
   DEFAULT_SLOT_PRICE: 2500, // ₹2,500 per slot
+  DEFAULT_PKG_10_PRICE: 399, // ₹399 for up to 10 profiles
   DEFAULT_PKG_30_PRICE: 999, // ₹999 for up to 30 profiles
   DEFAULT_PKG_50_PRICE: 1260, // ₹1,260 for up to 50 profiles
+  DEFAULT_PKG_100_PRICE: 1999, // ₹1,999 for up to 100 profiles
+  DEFAULT_SCREENING_TRIAL_CREDITS: 10, // One-time free trial screening credits
+  DEFAULT_EXTERNAL_APP_ALLOWANCE: 50, // Free external application CV extraction allowance per agency
+  DEFAULT_SCREENING_50_PRICE: 299,
+  DEFAULT_SCREENING_100_PRICE: 499,
+  DEFAULT_SCREENING_250_PRICE: 999,
+  DEFAULT_SCREENING_500_PRICE: 1799,
+  DEFAULT_SCREENING_1000_PRICE: 2999,
   DEFAULT_JOB_ASSIST_PRICE: 200, // ₹200 for candidate Job Assist
   DEFAULT_JOB_ASSIST_MONTHS: 6, // 6 months duration
   DEFAULT_GST_RATE_PERCENT: 18, // 18% GST (India)

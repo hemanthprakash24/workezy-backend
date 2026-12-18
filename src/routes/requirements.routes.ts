@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { requireAuth, requireRole, AuthenticatedRequest, enforceAgencyIsolation } from '../middleware/auth.js';
 import { JobRequirement } from '../models/JobRequirement.js';
@@ -27,6 +28,8 @@ import { SystemSettings } from '../models/SystemSettings.js';
 import { StorageServiceFactory } from '../services/storageService.js';
 import { UpstashRedisService, UpstashRateLimitStore } from '../services/upstashRedisService.js';
 import { ApplicationNotificationService } from '../services/applicationNotificationService.js';
+import { NotificationDeliveryService } from '../services/notificationDeliveryService.js';
+import { parseBooleanQuery, evaluateBooleanAst } from '../services/booleanQueryParser.js';
 
 const router = Router();
 
@@ -119,6 +122,7 @@ router.get('/public', async (req, res, next) => {
 
     const filter: any = {
       status: REQUIREMENT_STATUS.ACTIVE,
+      isPublic: { $ne: false },
       $or: [
         { expiresAt: { $exists: false } },
         { expiresAt: { $gt: new Date() } },
@@ -304,7 +308,7 @@ router.get('/public/:id', async (req, res, next) => {
       ],
     }).lean();
 
-    if (!requirement) {
+    if (!requirement || requirement.isPublic === false) {
       return res.status(404).json({ success: false, message: 'Job listing not found or is no longer active.' });
     }
 
@@ -408,24 +412,77 @@ async function handleCandidateApply(req: AuthenticatedRequest, res: any, next: a
       });
     }
 
-    // Deterministic match score evaluation
-    const reqSkills = await JobRequirementSkill.find({ requirementId: requirement._id });
-    const matchEvaluation = await MatchingEngine.evaluateCandidate(requirement, candidate, reqSkills);
+    const consentScope: 'requirement_only' | 'public_to_agencies' =
+      req.body?.consentScope === 'public_to_agencies' ? 'public_to_agencies' : 'requirement_only';
+    const referralSource = typeof req.body?.referralSource === 'string' ? req.body.referralSource.trim().slice(0, 80) : undefined;
+    const utmSource = typeof req.body?.utmSource === 'string' ? req.body.utmSource.trim().slice(0, 80) : undefined;
+
+    if (consentScope === 'public_to_agencies' && candidate.consent?.profileVisibility !== 'public_to_agencies') {
+      candidate.consent = {
+        ...(candidate.consent || {}),
+        profileVisibility: 'public_to_agencies',
+        allowResumeSharing: true,
+        allowInternalAutoApply: Boolean(candidate.consent?.allowInternalAutoApply),
+        consentTimestamp: new Date(),
+      };
+      await candidate.save();
+    }
+
+    // Check introductory external application screening allowance (50 free extractions per verified agency)
+    let screeningStatus: 'screened' | 'pending_screening' = 'screened';
+    let matchScore = 0;
+    let matchExplanation = 'Pending screening (introductory external screening allowance reached).';
+    let isEligible = false;
+
+    if (mongoose.connection.readyState === 1) {
+      const settings = await BillingService.getPricingSettings().catch(() => null);
+      const freeExtAllowance = Number(settings?.externalAppFreeAllowance ?? 50);
+      const agencyReqIds = await JobRequirement.find({ agencyId: requirement.agencyId }).distinct('_id').catch(() => [requirement._id]);
+      const screenedExtCount = await JobApplication.countDocuments({
+        requirementId: { $in: agencyReqIds },
+        source: 'candidate_manual',
+        screeningStatus: 'screened',
+      }).catch(() => 0);
+
+      if (freeExtAllowance > 0 && screenedExtCount >= freeExtAllowance && !settings?.launchControls?.paidScreeningEnabled) {
+        screeningStatus = 'pending_screening';
+      }
+    }
+
+    if (screeningStatus === 'screened') {
+      // Deterministic match score evaluation (zero LLM calls)
+      const reqSkills = await JobRequirementSkill.find({ requirementId: requirement._id });
+      const matchEvaluation = await MatchingEngine.evaluateCandidate(requirement, candidate, reqSkills);
+      matchScore = matchEvaluation.overallScore;
+      matchExplanation = matchEvaluation.matchingExplanation;
+      isEligible = matchEvaluation.mandatoryPassed;
+    }
 
     const application = await JobApplication.create({
       requirementId: requirement._id,
       candidateId: candidate._id,
       source: 'candidate_manual',
+      applicationConsentScope: consentScope,
+      screeningStatus,
+      referralSource,
+      utmSource,
       status: 'submitted',
-      matchScore: matchEvaluation.overallScore,
-      matchExplanation: matchEvaluation.matchingExplanation,
-      isEligible: matchEvaluation.mandatoryPassed,
+      matchScore,
+      matchExplanation,
+      isEligible,
       notes: req.body?.notes || 'Direct candidate application from job discovery',
       appliedAt: new Date(),
     });
 
-    // Asynchronously dispatch email notification to the authenticated job owner (never rolls back application)
+    // Asynchronously dispatch email notification to the authenticated job owner & confirmation to candidate
     ApplicationNotificationService.enqueueApplicationNotification(application._id.toString());
+    if (candidate.email) {
+      NotificationDeliveryService.sendEmail({
+        to: candidate.email,
+        subject: `Application Received: ${requirement.title} — Workezzy`,
+        text: `Hi ${candidate.fullName || 'Candidate'},\n\nYour application for "${requirement.title}" has been submitted successfully.\n\nConsent scope: ${consentScope === 'public_to_agencies' ? 'Shared with Workezzy talent network' : 'This requirement only'}.\n\nBest regards,\nWorkezzy`,
+      }).catch(() => {});
+    }
 
     res.status(201).json({
       success: true,
@@ -939,6 +996,7 @@ router.post('/free-posting', requireAuth, enforceAgencyIsolation, async (req: Au
       clientDisclosureMode: resolvedDisclosureMode,
       isConfidential: resolvedIsConfidential,
       clientDisplayName: resolvedClientDisplayName,
+      isPublic: req.body.isPublic !== undefined ? Boolean(req.body.isPublic) : true,
       createdById: req.user?.userId,
       title: String(title).trim(),
       originalTitle: String(title).trim(),
@@ -1090,27 +1148,46 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       });
     }
 
-    // Check available slot
-    let availableSlot = await RequirementSlot.findOne({ agencyId, status: 'available' });
+    const pricing = await BillingService.getPricingSettings();
+    const requireSlot = Boolean(pricing.launchControls?.requireSlotForRequirement);
 
-    if (!availableSlot) {
-      if (agency.availableSlots <= 0) {
-        return res.status(402).json({
-          success: false,
-          message: 'No available requirement slots. Please purchase requirement slots to activate a new job requirement.',
+    // Enforce configurable slot gate OR daily fair-use limit when free requirement creation is enabled
+    let availableSlot: any = null;
+    if (requireSlot) {
+      availableSlot = await RequirementSlot.findOne({ agencyId, status: 'available' });
+
+      if (!availableSlot) {
+        if (agency.availableSlots <= 0) {
+          return res.status(402).json({
+            success: false,
+            message: 'No available requirement slots. Please purchase requirement slots to activate a new job requirement.',
+          });
+        }
+        // Create slot from available allowance
+        availableSlot = await RequirementSlot.create({
+          agencyId,
+          slotCode: `SLOT-${Date.now().toString(36).toUpperCase()}`,
+          status: 'available',
+          pricePaidRupees: 2500,
+          purchaseDate: new Date(),
         });
       }
-      // Create slot from available allowance
-      availableSlot = await RequirementSlot.create({
+    } else if (mongoose.connection.readyState === 1) {
+      const dailyLimit = Number(pricing.launchControls?.freeRequirementsPerDayLimit ?? 25);
+      const dayStart = new Date();
+      dayStart.setHours(0, 0, 0, 0);
+      const dailyCreatedCount = await JobRequirement.countDocuments({
         agencyId,
-        slotCode: `SLOT-${Date.now().toString(36).toUpperCase()}`,
-        status: 'available',
-        pricePaidRupees: 2500,
-        purchaseDate: new Date(),
-      });
+        createdAt: { $gte: dayStart },
+      }).catch(() => 0);
+      if (dailyLimit > 0 && dailyCreatedCount >= dailyLimit) {
+        return res.status(429).json({
+          success: false,
+          message: `Daily fair-use limit of ${dailyLimit} free requirements reached. Please try again tomorrow.`,
+        });
+      }
     }
 
-    const pricing = await BillingService.getPricingSettings();
     const validityDays = pricing.defaultSlotValidityDays || 30;
     const expiresAt = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000);
 
@@ -1126,6 +1203,7 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       clientDisclosureMode: resolvedDisclosureMode,
       isConfidential: resolvedIsConfidential,
       clientDisplayName: resolvedClientDisplayName,
+      isPublic: req.body.isPublic !== undefined ? Boolean(req.body.isPublic) : true,
       createdById: req.user?.userId,
       title: title.trim(),
       originalTitle: (originalTitle || title).trim(),
@@ -1184,20 +1262,22 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       employmentType: employmentType || 'full_time',
       openingsCount: openingsCount || 1,
       status: REQUIREMENT_STATUS.ACTIVE,
-      slotId: availableSlot._id,
-      slotOccupiedAt: new Date(),
+      slotId: availableSlot?._id,
+      slotOccupiedAt: availableSlot ? new Date() : undefined,
       expiresAt,
     });
 
-    // Mark slot occupied
-    availableSlot.status = 'occupied';
-    availableSlot.currentRequirementId = requirement._id;
-    availableSlot.activatedDate = new Date();
-    availableSlot.expiresDate = expiresAt;
-    await availableSlot.save();
+    // Mark slot occupied only when slot gate is active
+    if (availableSlot) {
+      availableSlot.status = 'occupied';
+      availableSlot.currentRequirementId = requirement._id;
+      availableSlot.activatedDate = new Date();
+      availableSlot.expiresDate = expiresAt;
+      await availableSlot.save();
 
-    agency.availableSlots = Math.max(0, agency.availableSlots - 1);
-    await agency.save();
+      agency.availableSlots = Math.max(0, agency.availableSlots - 1);
+      await agency.save();
+    }
 
     // Save requirement skills with recruiter-controlled match rules and finalized alternate keywords (synonyms)
     if (skills && Array.isArray(skills)) {
@@ -1519,7 +1599,16 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
       });
     }
 
-    const { tier } = req.query;
+    const {
+      tier,
+      booleanQuery,
+      minExp,
+      maxExp,
+      location,
+      noticePeriodMax,
+      maxSalaryLPA,
+      freshnessDays,
+    } = req.query;
     const pageNum = Math.max(1, parseInt((req.query.page as string) || '1', 10) || 1);
     const limitNum = Math.min(25, Math.max(1, parseInt((req.query.limit as string) || '20', 10) || 20));
     const maxUnrevealedCap = Math.max(25, Number(process.env.MAX_UNREVEALED_MATCHES) || 100);
@@ -1530,18 +1619,109 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
       query.scoreCategory = tier;
     }
 
-    const totalRaw = await CandidateMatch.countDocuments(query);
-    const effectiveTotal = Math.min(totalRaw, maxUnrevealedCap);
-    const remainingCap = Math.max(0, effectiveTotal - skip);
-    const cappedLimit = Math.min(limitNum, remainingCap);
+    const hasPostFilters = Boolean(
+      (typeof booleanQuery === 'string' && booleanQuery.trim()) ||
+      minExp !== undefined ||
+      maxExp !== undefined ||
+      (typeof location === 'string' && location.trim()) ||
+      noticePeriodMax !== undefined ||
+      maxSalaryLPA !== undefined ||
+      freshnessDays !== undefined
+    );
 
-    const matches = cappedLimit > 0
-      ? await CandidateMatch.find(query)
-          .populate('candidateId')
-          .sort({ overallScore: -1, _id: 1 })
-          .skip(skip)
-          .limit(cappedLimit)
-      : [];
+    let parsedBooleanAst: any = null;
+    if (typeof booleanQuery === 'string' && booleanQuery.trim()) {
+      try {
+        parsedBooleanAst = parseBooleanQuery(booleanQuery.trim());
+      } catch (syntaxErr: any) {
+        return res.status(400).json({
+          success: false,
+          message: syntaxErr?.message || 'Invalid Boolean search query syntax.',
+        });
+      }
+    }
+
+    let matches: any[] = [];
+    let effectiveTotal = 0;
+
+    if (hasPostFilters) {
+      const candidatePool = await CandidateMatch.find(query)
+        .populate('candidateId')
+        .sort({ overallScore: -1, _id: 1 })
+        .limit(maxUnrevealedCap);
+
+      const minExpNum = minExp !== undefined && minExp !== '' ? Number(minExp) : null;
+      const maxExpNum = maxExp !== undefined && maxExp !== '' ? Number(maxExp) : null;
+      const noticeMaxNum = noticePeriodMax !== undefined && noticePeriodMax !== '' ? Number(noticePeriodMax) : null;
+      const maxSalNum = maxSalaryLPA !== undefined && maxSalaryLPA !== '' ? Number(maxSalaryLPA) : null;
+      const locLower = typeof location === 'string' && location.trim() ? location.trim().toLowerCase() : null;
+      const freshCutoff =
+        freshnessDays !== undefined && freshnessDays !== '' && Number(freshnessDays) > 0
+          ? new Date(Date.now() - Number(freshnessDays) * 86400000)
+          : null;
+
+      const filtered = candidatePool.filter((m: any) => {
+        const cand: any = m.candidateId;
+        if (!cand) return false;
+        const exp = Number(cand.totalExperienceYears ?? 0);
+        if (minExpNum !== null && Number.isFinite(minExpNum) && exp < minExpNum) return false;
+        if (maxExpNum !== null && Number.isFinite(maxExpNum) && exp > maxExpNum) return false;
+        if (locLower) {
+          const city = String(cand.currentCity || '').toLowerCase();
+          const targets = Array.isArray(cand.preferences?.targetLocations)
+            ? cand.preferences.targetLocations.map((t: string) => String(t).toLowerCase())
+            : [];
+          if (!city.includes(locLower) && !targets.some((t: string) => t.includes(locLower))) return false;
+        }
+        if (noticeMaxNum !== null && Number.isFinite(noticeMaxNum)) {
+          const np = cand.preferences?.noticePeriodDays;
+          if (typeof np === 'number' && np > noticeMaxNum) return false;
+        }
+        if (maxSalNum !== null && Number.isFinite(maxSalNum)) {
+          const sal = cand.preferences?.expectedSalaryLPA;
+          if (typeof sal === 'number' && sal > maxSalNum) return false;
+        }
+        if (freshCutoff && cand.lastActiveAt && new Date(cand.lastActiveAt) < freshCutoff) return false;
+        if (parsedBooleanAst) {
+          const tokenParts: string[] = [];
+          if (cand.currentTitle) tokenParts.push(String(cand.currentTitle));
+          if (cand.summary) tokenParts.push(String(cand.summary));
+          for (const sm of m.skillMatches || []) {
+            if (sm.skillName) tokenParts.push(String(sm.skillName));
+            if (sm.actualCandidateKeyword) tokenParts.push(String(sm.actualCandidateKeyword));
+            if (sm.matchedAlternative) tokenParts.push(String(sm.matchedAlternative));
+          }
+          const haystackLower = tokenParts.join(' | ').toLowerCase();
+          const matched = evaluateBooleanAst(parsedBooleanAst, (term, quoted) => {
+            const needle = term.trim().toLowerCase();
+            if (!needle) return false;
+            if (quoted || /\s/.test(needle)) {
+              const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i').test(haystackLower);
+            }
+            return haystackLower.includes(needle);
+          });
+          if (!matched) return false;
+        }
+        return true;
+      });
+
+      effectiveTotal = Math.min(filtered.length, maxUnrevealedCap);
+      matches = filtered.slice(skip, skip + limitNum);
+    } else {
+      const totalRaw = await CandidateMatch.countDocuments(query);
+      effectiveTotal = Math.min(totalRaw, maxUnrevealedCap);
+      const remainingCap = Math.max(0, effectiveTotal - skip);
+      const cappedLimit = Math.min(limitNum, remainingCap);
+
+      matches = cappedLimit > 0
+        ? await CandidateMatch.find(query)
+            .populate('candidateId')
+            .sort({ overallScore: -1, _id: 1 })
+            .skip(skip)
+            .limit(cappedLimit)
+        : [];
+    }
 
     // Stable tie-breaker within equal overallScore: prioritize more recently active candidates
     matches.sort((a: any, b: any) => {
@@ -1704,7 +1884,7 @@ router.post('/:id/purchase-package', requireAuth, enforceAgencyIsolation, async 
 
     res.json({
       success: true,
-      message: `Profile package (${packageType === 'pkg_30' ? '30 profiles' : '50 profiles'}) purchased via agency wallet.`,
+      message: `Profile package (${result.profilePackage.profileAllowance} profiles) purchased via agency wallet.`,
       ...result,
     });
   } catch (err: any) {
@@ -1812,7 +1992,14 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
       const cand = app.candidateId;
       const cid = cand?._id?.toString();
       const isRevealed = cid ? Boolean(revealedMap.get(cid)) : false;
-      const canViewPii = Boolean(isRevealed || app.source === 'job_assist_auto');
+      const ownsApplication = String(app.requirementId || reqId) === String(reqId);
+      const isDirectApplicant = app.source === 'candidate_manual' || app.source === 'job_assist_auto';
+      const hasApplicantConsent =
+        cand?.consent?.allowResumeSharing !== false &&
+        (app.applicationConsentScope === 'requirement_only' ||
+          app.applicationConsentScope === 'public_to_agencies' ||
+          cand?.consent?.profileVisibility !== 'private');
+      const canViewPii = Boolean(isRevealed || (ownsApplication && isDirectApplicant && hasApplicantConsent));
       const canAccessCv = Boolean(
         (canViewPii || cand?.consent?.allowResumeSharing) && cand?.originalResumeUrl
       );
