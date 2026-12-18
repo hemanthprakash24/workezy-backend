@@ -48,6 +48,7 @@ export interface IJobRequirement extends Document {
   workMode?: 'onsite' | 'remote' | 'hybrid' | 'unspecified';
   shiftRequirements?: string;
   workingDays?: string;
+  interviewRequirements?: string;
   languageRequirements?: string[];
   isFresherEligible?: boolean;
   designationConfidence?: 'high' | 'medium' | 'low';
@@ -238,6 +239,10 @@ const JobRequirementSchema = new Schema<IJobRequirement>(
       trim: true,
     },
     workingDays: {
+      type: String,
+      trim: true,
+    },
+    interviewRequirements: {
       type: String,
       trim: true,
     },
