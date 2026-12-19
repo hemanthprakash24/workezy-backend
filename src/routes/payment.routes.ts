@@ -56,13 +56,17 @@ async function fulfillPaymentOrder(
   if (itemType === 'profile_package') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
     if (!targetAgencyId || !requirementId) throw new Error('Agency ID and Requirement ID required.');
-    return BillingService.purchaseProfilePackage(
+    const pkgResult = await BillingService.purchaseProfilePackage(
       targetAgencyId,
       requirementId,
       packageType,
       effectiveUserId,
       { paymentMethod: 'razorpay', skipLedger: true }
     );
+    await JobRequirement.findByIdAndUpdate(requirementId, {
+      activePackageId: pkgResult.profilePackage._id,
+    }).catch(() => {});
+    return pkgResult;
   }
   if (itemType === 'screening_package') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;

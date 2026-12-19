@@ -29,6 +29,8 @@ export class BillingService {
   static async getPricingSettings(): Promise<ISystemSettings> {
     const cached = await UpstashRedisService.get<ISystemSettings>(PRICING_CACHE_KEY);
     if (cached && typeof cached.requirementSlotPriceRupees === 'number') {
+      cached.screeningTrialCredits = 0;
+      cached.externalAppFreeAllowance = 0;
       return cached;
     }
 
@@ -54,6 +56,9 @@ export class BillingService {
         walletExpiryDays: SYSTEM_DEFAULTS.DEFAULT_WALLET_EXPIRY_DAYS,
       });
     }
+
+    settings.screeningTrialCredits = 0;
+    settings.externalAppFreeAllowance = 0;
 
     const ttlSec = Math.max(30, Number(process.env.CACHE_TTL_CONFIG_SEC) || 300);
     await UpstashRedisService.set(PRICING_CACHE_KEY, settings.toObject ? settings.toObject() : settings, ttlSec);
