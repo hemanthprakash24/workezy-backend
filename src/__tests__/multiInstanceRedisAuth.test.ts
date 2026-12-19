@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
@@ -12,7 +13,7 @@ describe('Phase F — Multi-Instance Redis & Auth Consistency Suite', () => {
 
   beforeAll(async () => {
     if (mongoose.connection.readyState === 0) {
-      await mongoose.connect('mongodb://127.0.0.1:27017/workessy_multi_inst_test');
+      await mongoose.connect(isolatedDatabase('workessy_multi_inst_test'));
     }
   });
 

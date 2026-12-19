@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import crypto from 'crypto';
@@ -24,7 +25,7 @@ describe('Security Remediation Regression Suite (SEC-01 to SEC-06)', () => {
 
   beforeAll(async () => {
     if (mongoose.connection.readyState === 0) {
-      await mongoose.connect('mongodb://127.0.0.1:27017/workessy_sec_test');
+      await mongoose.connect(isolatedDatabase('workessy_sec_test'));
     }
   });
 

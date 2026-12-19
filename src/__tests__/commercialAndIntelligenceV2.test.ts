@@ -2,7 +2,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import {generateToken, type TokenPayload} from '../utils/jwt.js';
+import { ProfilePackage } from '../models/ProfilePackage.js';
+import * as access from '../services/premiumAccess.js';
 import app from '../index.js';
 import { User } from '../models/User.js';
 import { Candidate } from '../models/Candidate.js';
@@ -20,10 +22,8 @@ import { NotificationDeliveryService } from '../services/notificationDeliverySer
 import { MatchingEngine } from '../services/matchingEngine.js';
 import { ROLES, SYSTEM_DEFAULTS } from '../config/constants.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'workessy_dev_secret_key_change_in_prod';
-
-function signToken(payload: Record<string, any>) {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '1h' });
+function signToken(payload: TokenPayload) {
+  return generateToken(payload);
 }
 
 describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
@@ -81,7 +81,7 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
     expect(savedUser.isVerified).toBe(true);
   });
 
-  it('Track A2: supports pkg_10 (₹399), pkg_30 (₹999), pkg_50 (₹1260), pkg_100 (₹1999) and free requirement creation when slot gate is disabled', async () => {
+  it('Track A2: supports pkg_10 (₹399), pkg_30 (₹999), pkg_50 (₹1249), pkg_100 (₹1999) and free requirement creation when slot gate is disabled', async () => {
     const pricing: any = {
       profilePackage10PriceRupees: SYSTEM_DEFAULTS.DEFAULT_PKG_10_PRICE,
       profilePackage30PriceRupees: SYSTEM_DEFAULTS.DEFAULT_PKG_30_PRICE,
@@ -92,7 +92,7 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
     };
     expect(BillingService.resolveProfilePackageSpec('pkg_10', pricing)).toEqual({ allowance: 10, basePrice: 399 });
     expect(BillingService.resolveProfilePackageSpec('pkg_30', pricing)).toEqual({ allowance: 30, basePrice: 999 });
-    expect(BillingService.resolveProfilePackageSpec('pkg_50', pricing)).toEqual({ allowance: 50, basePrice: 1260 });
+    expect(BillingService.resolveProfilePackageSpec('pkg_50', pricing)).toEqual({ allowance: 50, basePrice: 1249 });
     expect(BillingService.resolveProfilePackageSpec('pkg_100', pricing)).toEqual({ allowance: 100, basePrice: 1999 });
 
     const agencyId = new mongoose.Types.ObjectId().toString();
@@ -101,6 +101,7 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
     vi.spyOn(BillingService, 'getPricingSettings').mockResolvedValue(pricing);
     vi.spyOn(Client, 'findOne').mockResolvedValue({ _id: new mongoose.Types.ObjectId(), name: 'Client' } as any);
     vi.spyOn(Agency, 'findById').mockResolvedValue({ _id: agencyId, name: 'Agency', availableSlots: 0, save: vi.fn() } as any);
+    vi.spyOn(access,'admit').mockResolvedValue(true);
     vi.spyOn(JobRequirement, 'countDocuments').mockResolvedValue(0 as any);
     vi.spyOn(JobRequirement, 'create').mockResolvedValue({ _id: new mongoose.Types.ObjectId(), title: 'Java Engineer', status: 'active' } as any);
     vi.spyOn(JobRequirementSkill, 'create').mockResolvedValue({} as any);
@@ -117,6 +118,7 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
       });
 
     expect(res.status).toBe(201);
+    expect(MatchingEngine.runMatchingForRequirement).not.toHaveBeenCalled();
     expect(res.body.success).toBe(true);
   });
 
@@ -169,6 +171,7 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
     const token = signToken({ userId: new mongoose.Types.ObjectId().toString(), email: 'rec@agency.com', role: ROLES.AGENCY_ADMIN, agencyId });
 
     vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({ _id: reqId, agencyId, postingType: 'requirement', activePackageId: new mongoose.Types.ObjectId() } as any);
+    vi.spyOn(ProfilePackage,'exists').mockResolvedValue({_id:new mongoose.Types.ObjectId()});
     vi.spyOn(CandidateMatch, 'find').mockReturnValue({
       populate: () => ({
         sort: () => ({
@@ -218,8 +221,8 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.status).toBe(200);
-    expect(res.body.matches).toHaveLength(1);
-    expect(res.body.matches[0].candidateId).toBeUndefined(); // PII masked before reveal
+    expect(CandidateMatch.find).toHaveBeenCalledWith(expect.objectContaining({isRevealed:true}));
+    expect(res.body.matches).toEqual([]); // No locked evidence or stable identifiers
   });
 
   it('Track D: ScreeningCreditService enforces trial uniqueness, atomic reserve/release, and paidScreeningEnabled gate', async () => {

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { requireAuth, enforceAgencyIsolation, AuthenticatedRequest } from '../middleware/auth.js';
 import { upload } from '../middleware/upload.js';
 import { validateFileContent } from '../utils/fileValidation.js';
@@ -8,10 +9,12 @@ import { ScreeningCreditService } from '../services/screeningCreditService.js';
 import { ResumeParserService } from '../services/resumeParser.js';
 import { StorageServiceFactory } from '../services/storageService.js';
 import { JobRequirement } from '../models/JobRequirement.js';
-import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
-import { MatchingEngine } from '../services/matchingEngine.js';
+
+
 import { AuditLog } from '../models/AuditLog.js';
 import { BillingService } from '../services/billingService.js';
+import { financialTransaction } from '../services/financialTransaction.js';
+import { recordResult } from '../services/screeningResults.js';
 
 const router = Router();
 
@@ -50,6 +53,9 @@ router.post('/upload', upload.array('files', 20), async (req: AuthenticatedReque
   try {
     const agencyId = req.user!.agencyId!;
     const userId = req.user!.userId;
+    const job = req.body.requirementId ? await JobRequirement.findOne({_id:req.body.requirementId,agencyId,status:'active'}).lean() : null;
+    if (req.body.requirementId && !job) return res.status(404).json({success:false,message:'Requirement not found.'});
+    const scope = job ? {requirementId:String(job._id),requirementVersion:job.intelligenceVersion ?? 1} : undefined;
     const files = (req.files as Express.Multer.File[]) || [];
 
     if (files.length === 0) {
@@ -94,7 +100,7 @@ router.post('/upload', upload.array('files', 20), async (req: AuthenticatedReque
       const idempotencyKey = `privcv:${agencyId}:${fileHash}`;
       let reservation: any = null;
       try {
-        reservation = await ScreeningCreditService.reserveCredit(agencyId, idempotencyKey, 'private_cv', fileHash);
+        reservation = await ScreeningCreditService.reserveCredit(agencyId, idempotencyKey, 'private_cv', fileHash, scope);
       } catch (creditErr: any) {
         results.push({
           fileName: file.originalname,
@@ -143,7 +149,8 @@ router.post('/upload', upload.array('files', 20), async (req: AuthenticatedReque
             }))
           : [];
 
-        const doc = existing
+        const doc = await financialTransaction(async () => {
+        const saved = existing
           ? await PrivateAgencyCandidate.findOneAndUpdate(
               { _id: existing._id, agencyId },
               {
@@ -189,7 +196,13 @@ router.post('/upload', upload.array('files', 20), async (req: AuthenticatedReque
               extractionStatus: (parsed as any)?.extractionStatus || 'verified',
             });
 
-        await ScreeningCreditService.consumeReservation(idempotencyKey, doc!._id.toString());
+        if (!saved) throw new Error('Private resume could not be saved.');
+        await ScreeningCreditService.consumeReservation(idempotencyKey, saved._id.toString());
+        if (mongoose.connection.readyState === 1 || process.env.NODE_ENV !== 'test') {
+          await recordResult(idempotencyKey, saved._id.toString());
+        }
+        return saved;
+        });
         results.push({
           fileName: file.originalname,
           status: 'extracted',
@@ -225,68 +238,16 @@ router.get('/', async (req: AuthenticatedRequest, res, next) => {
       const rx = new RegExp(search.trim(), 'i');
       query.$or = [{ fullName: rx }, { currentTitle: rx }, { originalFileName: rx }];
     }
-    const candidates = await PrivateAgencyCandidate.find(query).sort({ createdAt: -1 }).limit(200).lean();
+    const candidates = await PrivateAgencyCandidate.find(query).select("-internalStoragePath -sourceFileHash -resumeIntelligence").sort({ createdAt: -1 }).limit(200).lean();
     res.json({ success: true, candidates });
   } catch (err) {
     next(err);
   }
 });
 
-// 5. Match Private Agency CVs Only Against a Requirement (Zero LLM, Zero Reveal Fees)
-router.post('/match/:requirementId', async (req: AuthenticatedRequest, res, next) => {
-  try {
-    const agencyId = req.user!.agencyId!;
-    const requirement = await JobRequirement.findOne({ _id: req.params.requirementId, agencyId }).lean();
-    if (!requirement) {
-      return res.status(404).json({ success: false, message: 'Requirement not found or access denied.' });
-    }
-
-    const reqSkills = await JobRequirementSkill.find({ requirementId: requirement._id }).lean();
-    const privatePool = await PrivateAgencyCandidate.find({
-      agencyId,
-      extractionStatus: { $in: ['verified', 'needs_review', 'degraded'] },
-    }).lean();
-
-    const evaluated = privatePool.map((cand: any) => {
-      const evalRes = MatchingEngine.evaluateCandidateInMemory(
-        requirement as any,
-        cand,
-        reqSkills as any,
-        cand.skills || []
-      );
-      return {
-        candidateId: cand._id,
-        fullName: cand.fullName,
-        email: cand.email,
-        phone: cand.phone,
-        currentTitle: cand.currentTitle,
-        totalExperienceYears: cand.totalExperienceYears,
-        currentCity: cand.currentCity,
-        originalFileName: cand.originalFileName,
-        recruiterStatus: cand.recruiterStatus,
-        overallScore: evalRes.overallScore,
-        scoreCategory: evalRes.scoreCategory,
-        mandatoryPassed: evalRes.mandatoryPassed,
-        skillMatches: evalRes.skillMatches,
-        matchingExplanation: evalRes.matchingExplanation,
-      };
-    });
-
-    evaluated.sort((a, b) => b.overallScore - a.overallScore);
-    res.json({
-      success: true,
-      totalEvaluated: evaluated.length,
-      distribution: {
-        tier80Plus: evaluated.filter((e) => e.scoreCategory === '80_plus').length,
-        tier70To79: evaluated.filter((e) => e.scoreCategory === '70_to_79').length,
-        tier50To69: evaluated.filter((e) => e.scoreCategory === '50_to_69').length,
-        tierBelow50: evaluated.filter((e) => e.scoreCategory === 'below_50').length,
-      },
-      matches: evaluated,
-    });
-  } catch (err) {
-    next(err);
-  }
+// Previously extracted records can only be rematched under approved commercial terms.
+router.post('/match/:requirementId', (_req, res) => {
+  res.status(403).json({success:false,code:'REMATCH_UNAVAILABLE',message:'Private rematching is currently unavailable.'});
 });
 
 // 6. Shortlist / Reject Private CV

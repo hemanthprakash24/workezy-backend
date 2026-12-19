@@ -19,6 +19,8 @@ import { requireAuth, AuthenticatedRequest, enforceAgencyIsolation, requireRole 
 import { BillingService } from '../services/billingService.js';
 import { generateToken } from '../utils/jwt.js';
 import { ROLES } from '../config/constants.js';
+import { Organization } from '../models/Organization.js';
+import { normalizeClaim, teamsEnabled } from '../services/organizationService.js';
 
 const router = Router();
 
@@ -48,7 +50,7 @@ router.post('/register', async (req, res, next) => {
         city,
         address,
         gstNumber,
-        verificationStatus: 'verified', // Verified on onboarding
+        verificationStatus: teamsEnabled() ? 'pending' : 'verified',
         availableSlots: 0, // Zero free-trial policy: no complimentary slots or credits
         totalSlotsPurchased: 0,
       }),
@@ -62,9 +64,13 @@ router.post('/register', async (req, res, next) => {
       passwordHash,
       role: ROLES.AGENCY_ADMIN,
       agencyId: agency._id,
-      isVerified: true,
+      isVerified: !teamsEnabled(),
     });
 
+    if (teamsEnabled()) {
+      await Organization.create({agencyId:agency._id,owner:user._id,normalizedName:normalizeClaim(agency.name),
+        businessKey:agency.gstNumber ? normalizeClaim(agency.gstNumber) : undefined});
+    }
     const token = generateToken({
       userId: user._id.toString(),
       email: user.email,
@@ -135,16 +141,17 @@ router.get('/dashboard-stats', requireAuth, enforceAgencyIsolation, async (req: 
     );
     const shortlistedCandidates = (matchShortlisted || 0) + (appShortlisted || 0) + (privateShortlisted || 0);
 
+    const finance = !req.organization || req.organization.permissions.includes('finance');
     res.json({
       success: true,
-      agency,
+      agency: finance ? agency : {name:agency.name,_id:agency._id},
       stats: {
         availableSlots: agency.availableSlots,
         totalSlotsPurchased: agency.totalSlotsPurchased,
         occupiedSlots,
         activeRequirements,
         totalClients,
-        walletBalanceRupees: agency.walletBalanceRupees,
+        walletBalanceRupees: finance ? agency.walletBalanceRupees : undefined,
         availableRevealCredits,
         activeRevealPackagesCount: (activePackages as any[]).length,
         availableScreeningCredits: screeningSummary.availableCredits,
@@ -157,7 +164,7 @@ router.get('/dashboard-stats', requireAuth, enforceAgencyIsolation, async (req: 
         paidScreeningEnabled: Boolean(pricing?.launchControls?.paidScreeningEnabled),
         recruitmentPaymentsEnabled: Boolean(pricing?.launchControls?.recruitmentPaymentsEnabled),
       },
-      recentTransactions: walletTxs,
+      recentTransactions: finance ? walletTxs : [],
     });
   } catch (err) {
     next(err);

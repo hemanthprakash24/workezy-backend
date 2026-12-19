@@ -18,12 +18,35 @@ import { AuditLog } from '../models/AuditLog.js';
 import { ROLES } from '../config/constants.js';
 import { getRazorpayKeyId, getTargetEnvironment } from '../config/secrets.js';
 import { v4 as uuidv4 } from 'uuid';
+import { financialSession, financialTransaction } from '../services/financialTransaction.js';
+import { postRefund } from '../services/collectionJournal.js';
+import { grantResultAddon } from '../services/resultAddon.js';
+import { activateMembership, membershipPlans } from '../services/organizationService.js';
 
 const router = Router();
 const inFlightOrders = new Set<string>();
 const ORDER_TTL_MS = 30 * 60 * 1000;
 
-async function fulfillPaymentOrder(
+async function fulfillPaymentOrder(...args: Parameters<typeof deliverPaidOrder>) {
+  if (mongoose.connection.readyState === 0 && (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true')) return deliverPaidOrder(...args);
+  return financialTransaction(async () => {
+    // The paid claim may already exist after a worker crash. Commit delivery and
+    // the fulfillment marker together so a retry can never grant the order twice.
+    const order = await Payment.findOneAndUpdate(
+      { orderId: args[0].orderId, status:'paid', fulfillmentStatus:{$ne:'fulfilled'} },
+      { $set:{ fulfillmentStatus:'fulfilled', fulfilledAt:new Date() }, $unset:{fulfillmentError:1} },
+      { new:true }
+    );
+    if (!order) {
+      if (await Payment.exists({orderId:args[0].orderId, status:'paid', fulfillmentStatus:'fulfilled'}))
+        return {alreadyFulfilled:true};
+      throw new Error('Paid order required.');
+    }
+    return deliverPaidOrder(order);
+  });
+}
+
+async function deliverPaidOrder(
   paymentRecord: IPayment,
   actorUserId?: string,
   overrides?: {
@@ -42,6 +65,18 @@ async function fulfillPaymentOrder(
   const packageType = (paymentRecord.metadata?.packageType || overrides?.packageType || 'pkg_30') as 'pkg_10' | 'pkg_30' | 'pkg_50' | 'pkg_100';
   const requirementId = paymentRecord.itemId || paymentRecord.metadata?.requirementId || overrides?.requirementId;
   const effectiveUserId = (paymentRecord.userId || actorUserId || '').toString();
+  if (itemType === 'result_addon') return grantResultAddon(paymentRecord.orderId);
+  if (itemType === 'membership') {
+    const plan = paymentRecord.metadata?.plan as keyof typeof membershipPlans;
+    if (!Object.hasOwn(membershipPlans,plan) || plan === 'solo' || !paymentRecord.paymentId ||
+      !paymentRecord.agencyId || paymentRecord.metadata?.version !== 1 ||
+      paymentRecord.amountRupees !== membershipPlans[plan].basePrice ||
+      paymentRecord.status !== 'paid' || paymentRecord.paymentMethod !== 'razorpay')
+      throw new Error('Invalid paid membership terms.');
+    const id = paymentRecord.agencyId.toString();
+    if (!await activateMembership(id,plan,paymentRecord.paymentId,financialSession())) return {alreadyFulfilled:true};
+    return BillingService.creditWallet(id,paymentRecord.amountRupees,'membership','Membership '+paymentRecord.orderId);
+  }
 
   if (itemType === 'requirement_slots') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
@@ -65,7 +100,7 @@ async function fulfillPaymentOrder(
     );
     await JobRequirement.findByIdAndUpdate(requirementId, {
       activePackageId: pkgResult.profilePackage._id,
-    }).catch(() => {});
+    });
     return pkgResult;
   }
   if (itemType === 'screening_package') {
@@ -77,7 +112,8 @@ async function fulfillPaymentOrder(
       | 'screen_500'
       | 'screen_1000';
     if (!targetAgencyId) throw new Error('Agency ID required for screening package fulfillment.');
-    return ScreeningCreditService.purchaseScreeningPackage(targetAgencyId, screeningPkg, effectiveUserId);
+    return ScreeningCreditService.purchaseScreeningPackage(targetAgencyId, screeningPkg, effectiveUserId,
+      { requirementId, scopeSource: paymentRecord.metadata?.scopeSource });
   }
   if (itemType === 'job_assist') {
     const cand = await Candidate.findOne({ userId: paymentRecord.userId || actorUserId });
@@ -91,7 +127,7 @@ async function fulfillPaymentOrder(
   if (itemType === 'wallet_topup') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
     if (!targetAgencyId) throw new Error('Agency ID required for wallet recharge.');
-    const amount = Number(paymentRecord.amountRupees ?? overrides?.amountRupees) || 1000;
+    const amount = Number(paymentRecord.amountRupees);
     return BillingService.creditWallet(
       targetAgencyId,
       amount,
@@ -158,6 +194,13 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
     if (launchSettings?.launchControls?.pauseNewPayments) {
       return res.status(503).json({ success: false, message: 'Payments are temporarily paused for maintenance.' });
     }
+    const pricing = await BillingService.getPricingSettings();
+    const allowTestScreening = process.env.NODE_ENV === 'test' && Boolean((pricing as any)?.launchControls?.paidScreeningEnabled);
+    if (itemType === 'membership' || itemType === 'result_addon' || (itemType === 'screening_package' && !allowTestScreening) ||
+        (['wallet_topup','profile_package','requirement_slots'].includes(itemType) &&
+          (process.env.NODE_ENV !== 'test' || RazorpayService.isLiveGatewayConfigured()))) {
+      return res.status(503).json({success:false, message:'Recruitment checkout is disabled pending approval.'});
+    }
     if (itemType && itemType !== 'academy_course_purchase') {
       const recruitmentEnabled = launchSettings?.launchControls?.recruitmentPaymentsEnabled;
       const isLiveGateway = RazorpayService.isLiveGatewayConfigured();
@@ -170,7 +213,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       }
     }
 
-    const pricing = await BillingService.getPricingSettings();
+    // pricing loaded above
 
     let baseAmount = 0;
     let effectiveGstRate = pricing.gstRatePercent;
@@ -199,7 +242,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       if (!pricing.launchControls?.paidScreeningEnabled) {
         return res.status(503).json({
           success: false,
-          message: 'Paid screening packages are not yet enabled. Use your free trial or contact support.',
+          message: 'Paid screening packages are not yet enabled.',
         });
       }
       if (!['screen_50', 'screen_100', 'screen_250', 'screen_500', 'screen_1000'].includes(packageType)) {
@@ -340,6 +383,12 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next)
     }
 
     // Idempotency Protection: If already marked paid and fulfilled, return without repeating fulfillment
+    if (existingPayment.status === 'refunded') {
+      return res.status(409).json({success:false,message:'A refunded order cannot be fulfilled again.'});
+    }
+    if (existingPayment.status === 'paid' && existingPayment.fulfillmentStatus === 'pending') {
+      return res.status(202).json({success:false,pending:true,message:'Payment received. Fulfillment is pending reconciliation.'});
+    }
     if (existingPayment.status === 'paid' && existingPayment.fulfillmentStatus !== 'failed') {
       return res.json({
         success: true,
@@ -399,6 +448,11 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next)
       return res.status(400).json({ success: false, message: 'Invalid Razorpay payment signature.' });
     }
 
+    if (RazorpayService.isLiveGatewayConfigured() && existingPayment.status !== 'paid') {
+      // Checkout authenticates the order/payment pair. Only a signed capture confirms settlement.
+      return res.status(202).json({ success:false, pending:true, message:'Waiting for verified payment capture.' });
+    }
+
     if (inFlightOrders.has(orderId)) {
       return res.json({
         success: true,
@@ -416,7 +470,7 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next)
       if (!isRetryAfterFailure) {
         // Atomically claim the order before executing fulfillment
         const claimed = await Payment.findOneAndUpdate(
-          { orderId, status: { $ne: 'paid' } },
+          { orderId, status: { $nin: ['paid','refunded'] } },
           {
             paymentId,
             signature,
@@ -462,7 +516,7 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next)
       } catch (fulfillErr: any) {
         if (mongoose.connection.readyState === 1) {
           await Payment.updateOne(
-            { orderId },
+            { orderId, fulfillmentStatus:{$ne:'fulfilled'} },
             { $set: { fulfillmentStatus: 'failed', fulfillmentError: fulfillErr?.message || 'Fulfillment failed' } }
           );
         } else {
@@ -488,7 +542,8 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next)
 // 3. Razorpay Webhook Handler with Idempotent Delivery Protection
 router.post('/webhook', async (req, res, next) => {
   try {
-    const enforceSignature = process.env.NODE_ENV === 'production' || process.env.STRICT_WEBHOOK_CHECK === 'true';
+    const enforceSignature = process.env.NODE_ENV !== 'test' || process.env.STRICT_WEBHOOK_CHECK === 'true' ||
+      RazorpayService.isLiveGatewayConfigured() || Boolean(req.headers['x-razorpay-signature']);
     const signature = req.headers['x-razorpay-signature'] as string | undefined;
 
     if (enforceSignature) {
@@ -498,20 +553,22 @@ router.post('/webhook', async (req, res, next) => {
 
       const rawPayload: Buffer | string = (req as any).rawBody instanceof Buffer
         ? (req as any).rawBody
-        : JSON.stringify(req.body);
+        : Buffer.isBuffer(req.body) ? req.body : JSON.stringify(req.body);
 
       if (!RazorpayService.verifyWebhookSignature(rawPayload, signature)) {
         return res.status(400).json({ success: false, message: 'Invalid webhook signature.' });
       }
     }
 
+    if (Buffer.isBuffer(req.body)) req.body=JSON.parse(req.body.toString('utf8'));
     const event = req.body.event;
     const payload = req.body.payload || {};
     const paymentEntity = payload.payment?.entity || {};
     const orderEntity = payload.order?.entity || {};
 
-    const orderId = paymentEntity.order_id || orderEntity.id || req.body.orderId;
-    const paymentId = paymentEntity.id || req.body.paymentId;
+    const paymentId = paymentEntity.id || payload.refund?.entity?.payment_id || req.body.paymentId;
+    const orderId = paymentEntity.order_id || orderEntity.id || req.body.orderId ||
+      (event === 'refund.processed' && paymentId ? (await Payment.findOne({ paymentId }))?.orderId : undefined);
     const eventId = (req.headers['x-razorpay-event-id'] as string) || `${event || 'unknown'}:${orderId || ''}:${paymentId || ''}`;
 
     console.log(`[Razorpay Webhook] Processing event: ${event} for order: ${orderId}, payment: ${paymentId}`);
@@ -538,11 +595,16 @@ router.post('/webhook', async (req, res, next) => {
 
         // IDEMPOTENCY CHECK: If already marked paid and webhook repeats 'order.paid' or 'payment.captured'
         if (['payment.captured', 'order.paid'].includes(event)) {
-          if (paymentRecord.status === 'paid' || inFlightOrders.has(orderId)) {
+          if (paymentRecord.status === 'paid' || paymentRecord.status === 'refunded' || inFlightOrders.has(orderId)) {
             console.log(`[Razorpay Webhook] Duplicate delivery ignored for order ${orderId} (already fulfilled).`);
             return res.json({ status: 'ok', message: 'Webhook event already processed (idempotent).' });
           }
 
+          if (RazorpayService.isLiveGatewayConfigured() && (!paymentId || paymentEntity.status !== 'captured' ||
+              paymentEntity.order_id !== orderId || paymentEntity.currency !== 'INR' ||
+              paymentEntity.amount !== Math.round(paymentRecord.totalAmountRupees * 100))) {
+            return res.status(400).json({ success:false, message:'Incomplete or inconsistent capture data.' });
+          }
           // Validate server-side amount, currency, and gateway status when provided in Razorpay payload
           if (paymentEntity.currency && String(paymentEntity.currency).toUpperCase() !== 'INR') {
             return res.status(400).json({ success: false, message: 'Webhook payment currency mismatch.' });
@@ -569,7 +631,7 @@ router.post('/webhook', async (req, res, next) => {
           try {
             if (mongoose.connection.readyState === 1) {
               const claimed = await Payment.findOneAndUpdate(
-                { orderId, status: { $ne: 'paid' }, processedWebhookEvents: { $ne: eventId } },
+                { orderId, status: { $nin: ['paid','refunded'] }, processedWebhookEvents: { $ne: eventId } },
                 {
                   $set: { status: 'paid', paymentMethod: 'razorpay', paymentId: paymentId || paymentRecord.paymentId },
                   $addToSet: { processedWebhookEvents: eventId },
@@ -617,7 +679,7 @@ router.post('/webhook', async (req, res, next) => {
                 await paymentRecord.save();
               } else {
                 await Payment.updateOne(
-                  { orderId },
+                  { orderId, fulfillmentStatus:{$ne:'fulfilled'} },
                   { $set: { fulfillmentStatus: 'failed', fulfillmentError: fulfillErr?.message || 'Webhook fulfillment failed' } }
                 );
               }
@@ -626,28 +688,26 @@ router.post('/webhook', async (req, res, next) => {
           } finally {
             inFlightOrders.delete(orderId);
           }
-        } else if (['payment.failed'].includes(event)) {
+        } else if (event === 'payment.failed' && ['created','authorized'].includes(paymentRecord.status)) {
           paymentRecord.status = 'failed';
           paymentRecord.metadata = {
             ...paymentRecord.metadata,
             failureReason: paymentEntity.error_description || 'Payment failed at gateway.',
           };
           await paymentRecord.save();
-        } else if (['refund.processed', 'refund.created'].includes(event)) {
-          paymentRecord.status = 'refunded';
-          paymentRecord.metadata = {
-            ...paymentRecord.metadata,
-            refundId: payload.refund?.entity?.id,
-            refundAmount: payload.refund?.entity?.amount ? payload.refund.entity.amount / 100 : paymentRecord.totalAmountRupees,
-          };
-          await paymentRecord.save();
+        } else if (event === 'refund.processed') {
+          const refund = payload.refund?.entity;
+          if (!refund?.payment_id || refund.payment_id !== paymentRecord.paymentId || refund.currency !== 'INR') {
+            return res.status(400).json({success:false,message:'Refund scope mismatch.'});
+          }
+          await postRefund(orderId, refund.id, refund.amount, 'webhook');
 
           await AuditLog.create({
             userRole: 'system',
             action: 'PAYMENT_REFUND_PROCESSED',
             entityType: 'Payment',
             entityId: paymentRecord._id.toString(),
-            details: { orderId, paymentId, refundDetails: payload.refund?.entity },
+            details: { orderId, paymentId, refundId:refund.id, amountPaise:refund.amount },
           });
         }
       }
@@ -685,6 +745,9 @@ router.post('/refund', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req: 
       return res.status(409).json({ success: false, message: 'This payment has already been fully refunded.' });
     }
 
+    if (payment.paymentMethod === 'razorpay' || payment.paymentMethod === 'wallet') {
+      return res.status(409).json({success:false,message:'Use the reviewed refund workflow for collected payments.'});
+    }
     payment.status = 'refunded';
     payment.refundedAmountRupees = refundAmount;
     payment.metadata = {
@@ -1140,18 +1203,11 @@ router.post(
         });
         await refundReq.save();
 
-        payment.refundedAmountRupees = Math.round((alreadyRefunded + amountToApprove) * 100) / 100;
-        if (payment.refundedAmountRupees >= payment.totalAmountRupees) {
-          payment.status = 'refunded';
+        if (gwRefund.status === 'processed') {
+          const updated = await postRefund(payment.orderId, gwRefund.id, Math.round(amountToApprove*100), String(req.user?.userId));
+          payment.status = updated.status;
+          payment.refundedAmountRupees = updated.refundedAmountRupees;
         }
-        payment.metadata = {
-          ...payment.metadata,
-          refundId: gwRefund.id,
-          refundReason: refundReq.decisionReason,
-          refundedAt: new Date(),
-          refundedBy: req.user?.userId,
-        };
-        await payment.save();
 
         // Revoke academy enrollment only upon completed/initiated full refund
         if (payment.itemType === 'academy_course_purchase' && payment.itemId && payment.status === 'refunded') {

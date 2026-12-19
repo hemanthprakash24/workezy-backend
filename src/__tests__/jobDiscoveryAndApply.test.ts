@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
@@ -28,7 +29,7 @@ describe('P0: Public Job Discovery & Candidate Direct Application Suite', () => 
 
   beforeAll(async () => {
     try {
-      await mongoose.connect('mongodb://127.0.0.1:27017/workessy_test', {
+      await mongoose.connect(isolatedDatabase('workessy_test'), {
         serverSelectionTimeoutMS: 2000,
       });
     } catch {

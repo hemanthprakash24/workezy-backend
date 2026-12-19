@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -17,7 +18,7 @@ import { MATCH_RULES } from '../config/constants.js';
 let mongod: MongoMemoryServer;
 
 beforeAll(async () => {
-  await mongoose.connect('mongodb://127.0.0.1:27017/workessy_test');
+  await mongoose.connect(isolatedDatabase('workessy_test'));
 });
 
 afterAll(async () => {

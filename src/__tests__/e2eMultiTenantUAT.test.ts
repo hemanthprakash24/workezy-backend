@@ -138,18 +138,27 @@ describe('Multi-Tenant End-to-End User Acceptance Test (UAT) Suite', () => {
       expect(response.body.requirements[0].title).toBe('Frontend Lead');
     });
 
-    it('prevents creating a requirement when slot gate is enabled and agency has zero available slots', async () => {
+    it('allows free requirement creation even when slot count is zero (requireSlotForRequirement=false)', async () => {
       const { BillingService } = await import('../services/billingService.js');
       vi.spyOn(BillingService, 'getPricingSettings').mockResolvedValue({
         defaultSlotValidityDays: 30,
-        launchControls: { requireSlotForRequirement: true },
+        launchControls: { requireSlotForRequirement: false },
       } as any);
       vi.spyOn(Client, 'findOne').mockResolvedValue({ _id: new mongoose.Types.ObjectId() } as any);
       vi.spyOn(Agency, 'findById').mockResolvedValue({
         _id: new mongoose.Types.ObjectId(agencyA_Id),
         availableSlots: 0,
       } as any);
-      vi.spyOn(RequirementSlot, 'findOne').mockResolvedValue(null); // No available slots!
+      const { JobRequirementSkill } = await import('../models/JobRequirementSkill.js');
+      const { AuditLog } = await import('../models/AuditLog.js');
+      vi.spyOn(JobRequirementSkill, 'create').mockResolvedValue({} as any);
+      vi.spyOn(AuditLog, 'create').mockResolvedValue({} as any);
+      vi.spyOn(JobRequirement, 'create').mockResolvedValue({
+        _id: new mongoose.Types.ObjectId(),
+        agencyId: agencyA_Id,
+        title: 'Cloud DevOps Architect',
+        status: 'active',
+      } as any);
 
       const response = await request(app)
         .post('/api/requirements')
@@ -163,9 +172,8 @@ describe('Multi-Tenant End-to-End User Acceptance Test (UAT) Suite', () => {
           skills: [{ skillName: 'AWS', matchRule: 'mandatory_current_project' }],
         });
 
-      expect(response.status).toBe(402);
-      expect(response.body.success).toBe(false);
-      expect(response.body.message).toContain('No available requirement slots');
+      expect(response.status).toBe(201);
+      expect(response.body.success).toBe(true);
     });
   });
 
@@ -174,9 +182,12 @@ describe('Multi-Tenant End-to-End User Acceptance Test (UAT) Suite', () => {
     it('reveals a candidate profile and decrements package reveal allowance from 30 to 29', async () => {
       const reqId = new mongoose.Types.ObjectId().toString();
 
+      const { ProfilePackage } = await import('../models/ProfilePackage.js');
+      vi.spyOn(ProfilePackage, 'exists').mockResolvedValue({ _id: new mongoose.Types.ObjectId() } as any);
       vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({
         _id: new mongoose.Types.ObjectId(reqId),
         agencyId: new mongoose.Types.ObjectId(agencyA_Id),
+        status: 'active',
       } as any);
 
       vi.spyOn(BillingService, 'revealCandidateProfiles').mockResolvedValue({
@@ -188,11 +199,19 @@ describe('Multi-Tenant End-to-End User Acceptance Test (UAT) Suite', () => {
         revealedCandidateIds: [candidateProfileId],
       } as any);
 
+      const { CandidateMatch } = await import('../models/CandidateMatch.js');
+      vi.spyOn(CandidateMatch, 'find').mockReturnValue({
+        sort: () => ({
+          populate: async () => [{ _id: new mongoose.Types.ObjectId(), candidateId: { _id: candidateProfileId } }],
+        }),
+      } as any);
+
       const response = await request(app)
         .post(`/api/requirements/${reqId}/reveal-profiles`)
         .set('Authorization', `Bearer ${tokenAgencyA}`)
         .send({
-          candidateIds: [candidateProfileId],
+          scoreCategory: '80_plus',
+          count: 1,
         });
 
       expect(response.status).toBe(200);

@@ -13,6 +13,7 @@ import { sanitizeNoSqlInput } from './middleware/sanitizeInput.js';
 import authRoutes from './routes/auth.routes.js';
 import candidateRoutes from './routes/candidate.routes.js';
 import agencyRoutes from './routes/agency.routes.js';
+import organizationRoutes from './routes/organization.routes.js';
 import requirementsRoutes from './routes/requirements.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
@@ -30,7 +31,8 @@ const hadUpstashEnvBeforeDotenv = Boolean(process.env.UPSTASH_REDIS_REST_URL || 
 const hadB2EnvBeforeDotenv = Boolean(process.env.B2_KEY_ID || process.env.B2_APPLICATION_KEY);
 const hadMongoEnvBeforeDotenv = Boolean(process.env.MONGODB_URI || process.env.MONGODB_DB_NAME);
 const hadRazorpayEnvBeforeDotenv = Boolean(process.env.RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_SECRET);
-dotenv.config();
+// Test fixtures must never inherit production providers from the developer's .env.
+if (process.env.VITEST !== 'true') dotenv.config();
 if (process.env.NODE_ENV === 'test' && process.env.RUN_LIVE_UPSTASH_TESTS !== 'true' && !hadUpstashEnvBeforeDotenv) {
   delete process.env.UPSTASH_REDIS_REST_URL;
   delete process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -168,6 +170,7 @@ app.get('/api/health', async (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/candidates', candidateRoutes);
 app.use('/api/agency', agencyRoutes);
+app.use('/api/organization', organizationRoutes);
 app.use('/api/agency/private-cvs', privateCvRoutes);
 app.use('/api/requirements', requirementsRoutes);
 app.use('/api/jobs', requirementsRoutes);

@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
@@ -50,7 +51,7 @@ describe('Workessy Pilot Completion — Forensic Verification Suite', () => {
 
   beforeAll(async () => {
     if (mongoose.connection.readyState === 0) {
-      const uri = process.env.MONGODB_URI || 'mongodb://localhost:27017/workessy_test';
+      const uri = isolatedDatabase('workessy_test');
       await mongoose.connect(uri);
     }
   });

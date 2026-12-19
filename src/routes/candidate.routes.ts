@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
+import { runWithOptionalTransaction } from '../utils/mongoTransaction.js';
 import fs from 'fs';
 import path from 'path';
 import { requireAuth, requireRole, AuthenticatedRequest, canRevealCandidateDetails } from '../middleware/auth.js';
@@ -8,6 +9,7 @@ import { upload } from '../middleware/upload.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateResumeFile } from '../models/CandidateResumeFile.js';
+import {CandidateExtraction,reserveExtraction,settleExtraction} from '../services/candidateAllowance.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import { CandidateMatch } from '../models/CandidateMatch.js';
 import { JobApplication } from '../models/JobApplication.js';
@@ -65,7 +67,7 @@ router.put('/review-history',requireAuth,requireRole(ROLES.CANDIDATE),async(req:
     const total=Number.isSafeInteger(months)&&months>=0&&months<=1200;
     if(typeof asOf!=='string'||(!total&&!pair&&!dates?.interval) || ((start||end)&&!dates?.interval) ||
        (dates?.interval && dates.interval[0]<1900*12))return res.status(400).json({message:'Check your dates, title or experience.'});
-    const saved=await mongoose.connection.transaction(async session=>{
+    const saved=await runWithOptionalTransaction(async session=>{
       const c=await Candidate.findOne({userId:req.user?.userId},'+resumeIntelligence',{session});
       const p=c?.resumeIntelligence;
       if(!c||!p||p.asOf!==asOf)return false;
@@ -159,6 +161,8 @@ router.post(
   },
   async (req: AuthenticatedRequest, res, next) => {
     const attempt = res.locals.resumeAttempt as Attempt;
+    let reservation:string|undefined;
+    let queuedPath:string|undefined;
     try {
       if (!req.file || !req.file.buffer) {
         await settleAttempt(attempt,'invalidFile');
@@ -221,6 +225,8 @@ router.post(
 
       // 3. Parse Resume Intelligence (or enqueue durable async job when requested)
       const fileHash = computeSha256(req.file.buffer);
+      if(mongoose.connection.readyState===1 || process.env.NODE_ENV!=='test')
+        reservation=await reserveExtraction(String(req.user!.userId),fileHash);
       const isAsyncRequested =
         req.query.async === 'true' || req.headers['x-async-processing'] === 'true';
 
@@ -232,6 +238,7 @@ router.post(
           validation.detectedMime || req.file.mimetype,
           'resumes'
         );
+        queuedPath=storageResult.storagePath;
         const job = await ExtractionQueueService.enqueueJob({
           ownerId: candidate._id.toString(),
           tenantScope: `candidate:${candidate._id.toString()}`,
@@ -242,8 +249,12 @@ router.post(
           storagePath: storageResult.storagePath,
           originalFileName: req.file.originalname,
           mimeType: validation.detectedMime || req.file.mimetype,
-          payload: { rawTextLength: rawText.length },
+          payload: { rawTextLength: rawText.length, reservation },
         });
+        if(job.storagePath===queuedPath){
+          queuedPath=undefined;
+          reservation=undefined;
+        }
         await settleAttempt(attempt, 'accepted');
         return res.status(202).json({
           success: true,
@@ -302,7 +313,7 @@ router.post(
       // 5. Persist candidate profile with durable storage metadata in MongoDB
       try {
         const file = req.file;
-        await mongoose.connection.transaction(async session => {
+        await runWithOptionalTransaction(async session => {
           await ResumeParserService.persistCandidateProfile(
             candidate._id.toString(),
             extractedProfile,
@@ -331,6 +342,7 @@ router.post(
             { upsert: true, new: true, session }
           );
           await invalidateMatches(candidate._id, session);
+          if(reservation) await settleExtraction(reservation,true,session);
           await settleAttempt(attempt,'accepted',session);
         }, {writeConcern:{w:'majority'}});
       } catch (dbErr: any) {
@@ -375,8 +387,14 @@ router.post(
       }
       if (!(err as any)?.hasErrorLabel?.('UnknownTransactionCommitResult')) {
         await settleAttempt(attempt,attempt.failure).catch(()=>console.error('[ResumeQuality] Failed attempt pending recovery'));
+      } else {
+        reservation=undefined;
+        queuedPath=undefined;
       }
       next(err);
+    } finally {
+      if(reservation) await settleExtraction(reservation,false).catch(()=>console.warn('Reservation pending cleanup'));
+      if(queuedPath) await StorageServiceFactory.getStorageService().deleteFile(queuedPath).catch(()=>console.warn('Queued upload pending cleanup'));
     }
   }
 );
@@ -429,7 +447,7 @@ router.put('/review-employment', requireAuth, requireRole(ROLES.CANDIDATE), asyn
     return res.status(400).json({ success: false, message: 'Choose one of the source options.' });
   }
   try {
-    const updated = await mongoose.connection.transaction(async session => {
+    const updated = await runWithOptionalTransaction(async session => {
       const candidate = await Candidate.findOne({ userId: req.user?.userId }, '+resumeIntelligence', { session });
       const profile = candidate?.resumeIntelligence;
       if (!candidate || !profile || profile.asOf !== asOf) return false;
@@ -566,7 +584,7 @@ router.put('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
         p.candidateExperience={months:Math.round(candidate.totalExperienceYears*12),confirmedAt:new Date().toISOString()};
         p.review=p.review?.filter(q=>q.field!=='experience')||[];
       }
-      await mongoose.connection.transaction(async session=>{
+      await runWithOptionalTransaction(async session=>{
         await refreshDerived(candidate,session);
         await candidate.save({session});
         await recordCorrection(session,candidate.parserVersion,'experience');
@@ -596,6 +614,7 @@ router.delete('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req:
 
       // 2a. Delete candidate intelligence entities
       await CandidateResumeFile.deleteOne({candidateId},opts);
+      if(mongoose.connection.readyState===1) await CandidateExtraction.deleteMany({owner:String(req.user!.userId)},opts);
       await (hasSession
         ? CandidateSkill.deleteMany({ candidateId }, opts)
         : CandidateSkill.deleteMany({ candidateId }));
@@ -830,7 +849,7 @@ router.post('/confirm-profile', requireAuth, requireRole(ROLES.CANDIDATE), async
       projectsCount: projects.length,
     });
 
-    await mongoose.connection.transaction(async session => {
+    await runWithOptionalTransaction(async session => {
       await candidate.save({session});
       if(revision)await recordCorrection(session,candidate.parserVersion,'confirmation');
       await CandidateSkill.updateMany(
@@ -963,7 +982,7 @@ router.post('/skills', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Au
       responsibilityEvidence: responsibilityEvidence || [],
       candidateConfirmed: true,
     });
-    await mongoose.connection.transaction(async session=>{
+    await runWithOptionalTransaction(async session=>{
       const owner=await Candidate.findById(candidate._id,'+resumeIntelligence',{session});
       if(!owner)throw Error('Missing skill owner');
       await skill.save({session});
@@ -1016,7 +1035,7 @@ router.delete('/skills/:skillId', requireAuth, requireRole(ROLES.CANDIDATE), asy
     const candidate = await Candidate.findOne({ userId: req.user?.userId });
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
-    await mongoose.connection.transaction(async session=>{
+    await runWithOptionalTransaction(async session=>{
       const owner=await Candidate.findById(candidate._id,'+resumeIntelligence',{session});
       if(!owner)throw Error('Missing skill owner');
       const removed=await CandidateSkill.findOneAndDelete({ _id: req.params.skillId, candidateId: candidate._id },{session});

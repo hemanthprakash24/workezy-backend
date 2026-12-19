@@ -9,6 +9,7 @@ import { Subscription } from '../models/Subscription.js';
 import { JobApplication } from '../models/JobApplication.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { SystemSettings } from '../models/SystemSettings.js';
+import { attributeFirstSale, Commission } from '../services/collectionJournal.js';
 import { Payment } from '../models/Payment.js';
 import { JobAssistService } from '../services/jobAssistService.js';
 import { BillingService } from '../services/billingService.js';
@@ -25,6 +26,22 @@ const router = Router();
 import { readQuality } from '../services/resumeQuality.js';
 router.use(requireAuth);
 router.use(requireRole(ROLES.SUPER_ADMIN));
+
+router.post('/commissions', async (req:AuthenticatedRequest,res,next) => {
+  try {
+    const {orderId,freelancerId,rateBps}=req.body;
+    if (typeof orderId!=='string'||typeof freelancerId!=='string'||!/^[0-9a-f]{24}$/i.test(freelancerId))
+      return res.status(400).json({success:false,message:'Order and freelancer required.'});
+    const commission=await attributeFirstSale(orderId,freelancerId,String(req.user?.userId),rateBps);
+    return res.status(201).json({success:true,commission});
+  } catch(error){next(error);}
+});
+
+router.get('/commissions', async (_req,res,next)=>{
+  try {
+    res.json({success:true,payoutsEnabled:false,commissions:await Commission.find().sort({createdAt:-1}).limit(100).lean()});
+  } catch(error){next(error);}
+});
 
 // 1. Central Executive Metrics
 router.get('/overview-metrics', async (req: AuthenticatedRequest, res, next) => {
@@ -226,6 +243,9 @@ router.get('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
 router.put('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
   try {
     const { reason, ...updates } = req.body || {};
+    if (updates.recruitmentPaymentsEnabled || updates.paidScreeningEnabled || updates.requireSlotForRequirement) {
+      return res.status(409).json({success:false, message:'New recruitment payments and slot requirements are disabled.'});
+    }
     let settings = await SystemSettings.findOne();
     if (!settings) settings = await SystemSettings.create({});
 
@@ -239,9 +259,9 @@ router.put('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
       pauseJobAssistProcessing: updates.pauseJobAssistProcessing ?? current.pauseJobAssistProcessing ?? false,
       pauseNewPayments: updates.pauseNewPayments ?? current.pauseNewPayments ?? false,
       academyPurchasesEnabled: updates.academyPurchasesEnabled ?? current.academyPurchasesEnabled ?? true,
-      recruitmentPaymentsEnabled: updates.recruitmentPaymentsEnabled ?? current.recruitmentPaymentsEnabled ?? false,
-      paidScreeningEnabled: updates.paidScreeningEnabled ?? current.paidScreeningEnabled ?? false,
-      requireSlotForRequirement: updates.requireSlotForRequirement ?? current.requireSlotForRequirement ?? false,
+      recruitmentPaymentsEnabled: false,
+      paidScreeningEnabled: false,
+      requireSlotForRequirement: false,
       freeRequirementsPerDayLimit: Math.min(500, Math.max(1, Number(updates.freeRequirementsPerDayLimit ?? current.freeRequirementsPerDayLimit ?? 25))),
       freeJdsPerDayLimit: Math.min(500, Math.max(1, Number(updates.freeJdsPerDayLimit ?? current.freeJdsPerDayLimit ?? 30))),
       liveRefundsEnabled: updates.liveRefundsEnabled ?? current.liveRefundsEnabled ?? false,
@@ -396,13 +416,29 @@ router.put('/pricing-settings', async (req: AuthenticatedRequest, res, next) => 
       settings = new SystemSettings();
     }
 
+    BillingService.applyCommercialPolicy(settings);
     if (requirementSlotPriceRupees !== undefined) settings.requirementSlotPriceRupees = requirementSlotPriceRupees;
     if (profilePackage10PriceRupees !== undefined) settings.profilePackage10PriceRupees = profilePackage10PriceRupees;
     if (profilePackage30PriceRupees !== undefined) settings.profilePackage30PriceRupees = profilePackage30PriceRupees;
     if (profilePackage50PriceRupees !== undefined) settings.profilePackage50PriceRupees = profilePackage50PriceRupees;
     if (profilePackage100PriceRupees !== undefined) settings.profilePackage100PriceRupees = profilePackage100PriceRupees;
-    if (screeningTrialCredits !== undefined) settings.screeningTrialCredits = screeningTrialCredits;
-    if (externalAppFreeAllowance !== undefined) settings.externalAppFreeAllowance = externalAppFreeAllowance;
+    if ([screeningTrialCredits, externalAppFreeAllowance].some(value => value !== undefined && value !== 0)) {
+      return res.status(400).json({ success:false, message:'Complimentary premium allowances must remain zero.' });
+    }
+    const { screeningResultLimits, additionalResultPrices } = req.body;
+    const valid = (a: unknown, length: number) => Array.isArray(a) && a.length === length &&
+      a.every((n: number) => Number.isSafeInteger(n) && n > 0);
+    if ((screeningResultLimits !== undefined && (!valid(screeningResultLimits, 5) ||
+        screeningResultLimits.some((n: number, i: number) => n > [50,100,250,500,1000][i]))) ||
+        (additionalResultPrices !== undefined && !valid(additionalResultPrices, 4)) ||
+        Object.entries(req.body).some(([k,v]) => /PriceRupees$/.test(k) && (!Number.isSafeInteger(v) || Number(v) <= 0))) {
+      return res.status(400).json({success:false, message:'Invalid commercial terms.'});
+    }
+    settings.screeningTrialCredits = 0;
+    settings.externalAppFreeAllowance = 0;
+    settings.raasCatalogVersion = (settings.raasCatalogVersion ?? 2) + 1;
+    if (screeningResultLimits) settings.screeningResultLimits = screeningResultLimits;
+    if (additionalResultPrices) settings.additionalResultPrices = additionalResultPrices;
     if (screeningPackage50PriceRupees !== undefined) settings.screeningPackage50PriceRupees = screeningPackage50PriceRupees;
     if (screeningPackage100PriceRupees !== undefined) settings.screeningPackage100PriceRupees = screeningPackage100PriceRupees;
     if (screeningPackage250PriceRupees !== undefined) settings.screeningPackage250PriceRupees = screeningPackage250PriceRupees;

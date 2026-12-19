@@ -23,6 +23,8 @@ export interface IExtractionJob extends Document {
   contentHash: string;
   jobType: ExtractionJobType;
   priority: number;
+  queueSlot?:number;
+  tenantSlot?:string;
   status: ExtractionJobStatus;
   attempts: number;
   maxAttempts: number;
@@ -53,6 +55,8 @@ const ExtractionJobSchema = new Schema<IExtractionJob>(
     contentHash: { type: String, required: true, index: true },
     jobType: { type: String, enum: ['resume_extract', 'jd_extract'], required: true, index: true },
     priority: { type: Number, default: 2, index: true },
+    queueSlot:{type:Number,unique:true,sparse:true},
+    tenantSlot:{type:String,unique:true,sparse:true},
     status: {
       type: String,
       enum: [

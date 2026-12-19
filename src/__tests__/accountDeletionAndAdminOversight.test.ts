@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { CandidateResumeFile } from '../models/CandidateResumeFile.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import request from 'supertest';
@@ -37,7 +38,7 @@ describe('P1: Candidate Right to be Forgotten & Super Admin Management Endpoints
 
   beforeAll(async () => {
     try {
-      await mongoose.connect('mongodb://127.0.0.1:27017/workessy_test', {
+      await mongoose.connect(isolatedDatabase('workessy_test'), {
         serverSelectionTimeoutMS: 2000,
       });
     } catch {

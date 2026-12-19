@@ -275,8 +275,12 @@ describe('Public Launch Readiness, Scalability & Security Acceptance Suite', () 
     miniApp.use(express.json());
     miniApp.use('/api/admin', adminRoutes);
 
-    const candToken = generateToken({ userId: new mongoose.Types.ObjectId().toString(), email: 'c@test.com', role: ROLES.CANDIDATE });
-    const adminToken = generateToken({ userId: new mongoose.Types.ObjectId().toString(), email: 'a@test.com', role: ROLES.SUPER_ADMIN });
+    const [candidate,admin] = await User.insertMany([
+      {fullName:'Candidate',email:'c@test.com',role:ROLES.CANDIDATE},
+      {fullName:'Admin',email:'a@test.com',role:ROLES.SUPER_ADMIN}
+    ]);
+    const candToken = generateToken({ userId: String(candidate._id), email: candidate.email, role: ROLES.CANDIDATE });
+    const adminToken = generateToken({ userId: String(admin._id), email: admin.email, role: ROLES.SUPER_ADMIN });
 
     const forbidden = await request(miniApp).get('/api/admin/launch-controls').set('Authorization', `Bearer ${candToken}`);
     expect(forbidden.status).toBe(403);
@@ -342,3 +346,4 @@ describe('Public Launch Readiness, Scalability & Security Acceptance Suite', () 
     expect(JDIntelligenceService.classifyExtractedPhrase('Document Management')).toBe('skill_or_tool');
   });
 });
+import { User } from '../models/User.js';

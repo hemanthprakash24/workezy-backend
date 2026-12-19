@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import mongoose from 'mongoose';
 import { SkillKnowledgeService } from '../services/skillKnowledgeService.js';
@@ -21,7 +22,7 @@ describe('Universal JD Intelligence, OR/AND Skill Evaluation & Client Confidenti
   beforeAll(async () => {
     // Ensure database connection
     if (mongoose.connection.readyState === 0) {
-      const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/workessy';
+      const uri = isolatedDatabase('workessy');
       await mongoose.connect(uri);
     }
 

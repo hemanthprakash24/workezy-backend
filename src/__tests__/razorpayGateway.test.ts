@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import crypto from 'crypto';
@@ -47,7 +48,7 @@ describe('Razorpay Gateway & MongoDB Payment Index Comprehensive Suite', () => {
 
   describe('1. MongoDB Payment Unique Sparse Index Migration & Constraints', () => {
     it('enforces unique sparse paymentId index while allowing multiple missing paymentIds and rejecting concurrent duplicates', async () => {
-      const conn = await mongoose.createConnection('mongodb://127.0.0.1:27017/workessy_index_test').asPromise();
+      const conn = await mongoose.createConnection(isolatedDatabase('workessy_index_test')).asPromise();
       const db = conn.db!;
       const col = db.collection('payments');
       try {
@@ -122,7 +123,7 @@ describe('Razorpay Gateway & MongoDB Payment Index Comprehensive Suite', () => {
     });
 
     it('blocks migration on duplicate, explicit null, or empty-string paymentIds without deleting financial records', async () => {
-      const conn = await mongoose.createConnection('mongodb://127.0.0.1:27017/workessy_conflict_test').asPromise();
+      const conn = await mongoose.createConnection(isolatedDatabase('workessy_conflict_test')).asPromise();
       const db = conn.db!;
       const col = db.collection('payments');
       try {
@@ -343,6 +344,7 @@ describe('Razorpay Gateway & MongoDB Payment Index Comprehensive Suite', () => {
 
       vi.spyOn(Payment, 'findOne').mockResolvedValue(payDoc);
       vi.spyOn(Payment, 'findOneAndUpdate').mockResolvedValue(payDoc);
+      vi.spyOn(JobRequirement, 'findByIdAndUpdate').mockResolvedValue({ _id: reqId } as any);
       const pkgSpy = vi
         .spyOn(BillingService, 'purchaseProfilePackage')
         .mockRejectedValueOnce(new Error('Transient DB timeout'))

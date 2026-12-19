@@ -8,6 +8,9 @@ export interface ISystemSettings extends Document {
   profilePackage30PriceRupees: number;
   profilePackage50PriceRupees: number;
   profilePackage100PriceRupees: number;
+  raasCatalogVersion?: number;
+  screeningResultLimits?: number[];
+  additionalResultPrices?: number[];
   screeningTrialCredits: number;
   externalAppFreeAllowance: number;
   screeningPackage50PriceRupees: number;
@@ -73,6 +76,9 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
       type: Number,
       default: SYSTEM_DEFAULTS.DEFAULT_PKG_100_PRICE,
     },
+    raasCatalogVersion: Number,
+    screeningResultLimits: { type: [Number], default: [15, 15, 25, 40, 75] },
+    additionalResultPrices: { type: [Number], default: [149, 249, 349, 499] },
     screeningTrialCredits: {
       type: Number,
       default: 0,

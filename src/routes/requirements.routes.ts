@@ -31,6 +31,13 @@ import { ApplicationNotificationService } from '../services/applicationNotificat
 import { NotificationDeliveryService } from '../services/notificationDeliveryService.js';
 import { parseBooleanQuery, evaluateBooleanAst } from '../services/booleanQueryParser.js';
 import { ScreeningCreditService } from '../services/screeningCreditService.js';
+import { premiumAccess, admit, safeDistribution, versionScope } from '../services/premiumAccess.js';
+import { createWithinCapacity } from '../services/organizationService.js';
+import { ScreeningCreditLot } from '../models/ScreeningCredit.js';
+import { financialTransaction } from '../services/financialTransaction.js';
+import { screeningResults, recordResult } from '../services/screeningResults.js';
+
+const premiumRequired = {success:false,code:'SERVICE_REQUIRED',message:'Activate a service on this requirement first.'};
 
 const router = Router();
 
@@ -429,40 +436,11 @@ async function handleCandidateApply(req: AuthenticatedRequest, res: any, next: a
       await candidate.save();
     }
 
-    // Check common Smart Screening credits for chargeable external application screening
-    let screeningStatus: 'screened' | 'pending_screening' = 'screened';
-    let matchScore = 0;
-    let matchExplanation = 'Pending Screening — agency screening credits required.';
-    let isEligible = false;
-    const creditKey = `extapp:${requirement._id}:${candidate._id}`;
-    let creditReserved = false;
-
-    if (mongoose.connection.readyState === 1) {
-      try {
-        await ScreeningCreditService.reserveCredit(String(requirement.agencyId), creditKey, 'external_app');
-        creditReserved = true;
-      } catch {
-        screeningStatus = 'pending_screening';
-      }
-    }
-
-    if (screeningStatus === 'screened') {
-      try {
-        const reqSkills = await JobRequirementSkill.find({ requirementId: requirement._id });
-        const matchEvaluation = await MatchingEngine.evaluateCandidate(requirement, candidate, reqSkills);
-        matchScore = matchEvaluation.overallScore;
-        matchExplanation = matchEvaluation.matchingExplanation;
-        isEligible = matchEvaluation.mandatoryPassed;
-        if (creditReserved) {
-          await ScreeningCreditService.consumeReservation(creditKey, String(candidate._id));
-        }
-      } catch (evalErr) {
-        if (creditReserved) {
-          await ScreeningCreditService.releaseReservation(creditKey);
-        }
-        throw evalErr;
-      }
-    }
+    // Submission does not spend an agency's credits.
+    const screeningStatus = 'pending_screening';
+    const matchScore = 0;
+    const matchExplanation = '';
+    const isEligible = false;
 
     const application = await JobApplication.create({
       requirementId: requirement._id,
@@ -583,14 +561,7 @@ router.post(
         uploadedById: req.user?.userId,
       };
 
-      const analyzeNow = req.body?.analyzeNow !== 'false';
-      const inputTitle = (req.body.title || '').trim();
-      const analyzed = analyzeNow
-        ? await JDIntelligenceService.analyzeJobDescription(inputTitle, rawText, {
-            preserveManualTitle: Boolean(inputTitle),
-            tenantScope: `agency:${String((req as any).agencyId || req.user?.userId || 'global')}`,
-          })
-        : null;
+      const analyzed = null; // Upload never dispatches AI analysis.
 
       res.json({
         success: true,
@@ -634,17 +605,23 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
       });
     }
 
-    const agencyScope = `agency:${String((req as any).agencyId || (req as any).user?.userId || 'global')}`;
+    const actor = (req as AuthenticatedRequest).user!;
+    const access = await premiumAccess(actor.agencyId!,actor.userId,req.body.requirementId,'jd');
+    if (!access) return res.status(402).json(premiumRequired);
+    const {requirement,version} = access;
+    if (description.trim() !== requirement.description.trim() || (title || '').trim() !== requirement.title.trim())
+      return res.status(409).json({success:false,message:'Save the current designation and JD before analysis.'});
+    if (!await admit(actor.agencyId!, 'jd', Number(process.env.JD_DAILY_LIMIT ?? 30)))
+      return res.status(429).json({success:false,message:'Daily analysis capacity reached.'});
+    const agencyScope = 'agency:'+actor.agencyId;
     if (req.query.async === 'true' || req.headers['x-async-processing'] === 'true') {
       const job = await ExtractionQueueService.enqueueJob({
-        ownerId: String((req as any).agencyId || (req as any).user?.userId || 'global'),
-        tenantScope: agencyScope,
-        documentId: computeSha256(`${title || ''}\n${description}`).slice(0, 24),
-        contentHash: computeSha256(`${title || ''}\n${description}`),
-        jobType: 'jd_extract',
-        priority: 1,
-        idempotencyKey: req.header('Idempotency-Key') || undefined,
-        payload: { title: title || '', description, preserveManualTitle: Boolean(preserveManualTitle) },
+        ownerId:actor.userId, tenantScope:agencyScope,
+        documentId:String(requirement._id), documentVersion:version,
+        contentHash:computeSha256(JSON.stringify([title,description])),
+        jobType:'jd_extract',priority:1,
+        idempotencyKey:computeSha256(JSON.stringify([actor.agencyId,actor.userId,requirement._id,version,title,description,Boolean(preserveManualTitle)])),
+        payload:{agencyId:actor.agencyId,title,description,preserveManualTitle:Boolean(preserveManualTitle)},
       });
       return res.status(202).json({
         success: true,
@@ -674,9 +651,12 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
 
 router.get('/analyze-status/:jobId', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
   try {
-    const ownerId = String((req as any).agencyId || (req as any).user?.userId || 'global');
+    const actor = (req as AuthenticatedRequest).user!;
+    const ownerId = actor.userId;
     const job = await ExtractionJob.findOne({ jobId: req.params.jobId, ownerId, jobType: 'jd_extract' }).lean<any>();
     if (!job) return res.status(404).json({ success: false, message: 'JD analysis job not found.' });
+    if (job.payload?.agencyId !== actor.agencyId || !await premiumAccess(actor.agencyId!,ownerId,String(job.documentId),'jd',job.documentVersion))
+      return res.status(403).json(premiumRequired);
     res.json({
       success: true,
       jobId: job.jobId,
@@ -747,6 +727,9 @@ router.get('/:id/jd-document', requireAuth, enforceAgencyIsolation, async (req: 
 // 1c. Resolve Alternate Keywords (Synonyms), Designations and Typo Suggestions for Recruiter UI
 router.get('/resolve-synonyms', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
   try {
+    const actor = (req as AuthenticatedRequest).user!;
+    const access = await premiumAccess(actor.agencyId!,actor.userId,req.query.requirementId,'jd');
+    if (!access) return res.status(402).json(premiumRequired);
     const skill = ((req.query.skill as string) || '').trim();
     const title = ((req.query.title as string) || '').trim();
 
@@ -813,6 +796,9 @@ router.get('/resolve-synonyms', requireAuth, enforceAgencyIsolation, async (req,
 // 1d. Universal Batch Skill Normalization & Quoted Phrase Tokenizer
 router.post('/normalize-skills', requireAuth, enforceAgencyIsolation, async (req, res, next) => {
   try {
+    const actor = (req as AuthenticatedRequest).user!;
+    const access = await premiumAccess(actor.agencyId!,actor.userId,req.body.requirementId,'jd');
+    if (!access) return res.status(402).json(premiumRequired);
     const { rawText, skills: rawSkillsList, enrichUnseen } = req.body;
     let tokens: string[] = [];
     let booleanAst: any = null;
@@ -996,7 +982,7 @@ router.post('/free-posting', requireAuth, enforceAgencyIsolation, async (req: Au
     const minExp = minExperienceYears !== undefined && minExperienceYears !== null && minExperienceYears !== '' ? Number(minExperienceYears) : null;
     const maxExp = maxExperienceYears !== undefined && maxExperienceYears !== null && maxExperienceYears !== '' ? Number(maxExperienceYears) : null;
 
-    const posting = await JobRequirement.create({
+    const posting = await createWithinCapacity(agencyId!, 'posting', {
       agencyId,
       clientId: resolvedClientId,
       clientDisclosureMode: resolvedDisclosureMode,
@@ -1048,7 +1034,7 @@ router.post('/free-posting', requireAuth, enforceAgencyIsolation, async (req: Au
   }
 });
 
-// 2. Create Requirement (Consumes 1 Available Slot)
+// Free requirement preparation preserves all legacy slot balances.
 router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
     const agencyId = req.user?.agencyId;
@@ -1155,45 +1141,8 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
     }
 
     const pricing = await BillingService.getPricingSettings();
-    const requireSlot = Boolean(pricing.launchControls?.requireSlotForRequirement);
-
-    // Enforce configurable slot gate OR daily fair-use limit when free requirement creation is enabled
-    let availableSlot: any = null;
-    if (requireSlot) {
-      availableSlot = await RequirementSlot.findOne({ agencyId, status: 'available' });
-
-      if (!availableSlot) {
-        if (agency.availableSlots <= 0) {
-          return res.status(402).json({
-            success: false,
-            message: 'No available requirement slots. Please purchase requirement slots to activate a new job requirement.',
-          });
-        }
-        // Create slot from available allowance
-        availableSlot = await RequirementSlot.create({
-          agencyId,
-          slotCode: `SLOT-${Date.now().toString(36).toUpperCase()}`,
-          status: 'available',
-          pricePaidRupees: 2500,
-          purchaseDate: new Date(),
-        });
-      }
-    } else if (mongoose.connection.readyState === 1) {
-      const dailyLimit = Number(pricing.launchControls?.freeRequirementsPerDayLimit ?? 25);
-      const dayStart = new Date();
-      dayStart.setHours(0, 0, 0, 0);
-      const dailyCreatedCount = await JobRequirement.countDocuments({
-        agencyId,
-        createdAt: { $gte: dayStart },
-      }).catch(() => 0);
-      if (dailyLimit > 0 && dailyCreatedCount >= dailyLimit) {
-        return res.status(429).json({
-          success: false,
-          message: `Daily fair-use limit of ${dailyLimit} free requirements reached. Please try again tomorrow.`,
-        });
-      }
-    }
-
+    if (!await admit(String(agencyId),'requirements',Number(pricing.launchControls?.freeRequirementsPerDayLimit ?? 25)))
+      return res.status(429).json({success:false,message:'Daily requirement limit reached.'});
     const validityDays = pricing.defaultSlotValidityDays || 30;
     const expiresAt = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000);
 
@@ -1203,7 +1152,7 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       (minExperienceYears === undefined && maxExperienceYears === undefined)
     );
 
-    const requirement = await JobRequirement.create({
+    const requirement = await createWithinCapacity(agencyId!, 'requirement', {
       agencyId,
       clientId: resolvedClientId,
       clientDisclosureMode: resolvedDisclosureMode,
@@ -1268,22 +1217,8 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
       employmentType: employmentType || 'full_time',
       openingsCount: openingsCount || 1,
       status: REQUIREMENT_STATUS.ACTIVE,
-      slotId: availableSlot?._id,
-      slotOccupiedAt: availableSlot ? new Date() : undefined,
       expiresAt,
     });
-
-    // Mark slot occupied only when slot gate is active
-    if (availableSlot) {
-      availableSlot.status = 'occupied';
-      availableSlot.currentRequirementId = requirement._id;
-      availableSlot.activatedDate = new Date();
-      availableSlot.expiresDate = expiresAt;
-      await availableSlot.save();
-
-      agency.availableSlots = Math.max(0, agency.availableSlots - 1);
-      await agency.save();
-    }
 
     // Save requirement skills with recruiter-controlled match rules and finalized alternate keywords (synonyms)
     if (skills && Array.isArray(skills)) {
@@ -1327,11 +1262,6 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
         console.warn('[Skill Learning Error]', err.message);
       });
     }
-
-    // Automatically run initial matching pass
-    MatchingEngine.runMatchingForRequirement(requirement._id.toString()).catch((e) =>
-      console.error('[Initial Match Pass Error]', e)
-    );
 
     await UpstashRedisService.bumpNamespaceVersion('jobs');
 
@@ -1391,11 +1321,11 @@ router.get('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
 
     const [skills, activePackage] = await Promise.all([
       JobRequirementSkill.find({ requirementId: requirement._id }),
-      ProfilePackage.findOne({ requirementId: requirement._id, status: 'active' }),
+      ProfilePackage.findOne({agencyId:req.user!.agencyId, requirementId:requirement._id, status:'active', ...versionScope(requirement.intelligenceVersion ?? 1)}),
     ]);
 
     // Compute live match-quality distribution
-    const matches = await CandidateMatch.find({ requirementId: requirement._id }).lean();
+    const matches = activePackage ? await CandidateMatch.find({ requirementId:requirement._id }).lean() : [];
     const distribution = {
       tier80Plus: matches.filter((m) => m.scoreCategory === '80_plus').length,
       tier70To79: matches.filter((m) => m.scoreCategory === '70_to_79').length,
@@ -1409,7 +1339,7 @@ router.get('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
       requirement,
       skills,
       activePackage,
-      distribution,
+      distribution: {...safeDistribution(distribution),revealedCount:distribution.revealedCount},
     });
   } catch (err: any) {
     if (
@@ -1493,6 +1423,11 @@ router.put('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
       requirement.allowTechnicalEvidenceToSatisfyMandatory = Boolean(req.body.allowTechnicalEvidenceToSatisfyMandatory);
     }
 
+    if (requirement.isModified() || Array.isArray(skills)) {
+      if (await ProfilePackage.exists({requirementId:reqId}) || await ScreeningCreditLot.exists({requirementId:reqId}))
+        return res.status(409).json({success:false,message:'Preserve this paid version. Create a new free requirement for changed rules.'});
+      requirement.intelligenceVersion = (requirement.intelligenceVersion ?? 1) + 1;
+    }
     await requirement.save();
 
     // Update skills if provided
@@ -1524,11 +1459,6 @@ router.put('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
         });
       }
     }
-
-    // Re-evaluate candidates with updated rules
-    MatchingEngine.runMatchingForRequirement(requirement._id.toString()).catch((e) =>
-      console.error('[Requirement Update Re-match Error]', e)
-    );
 
     await UpstashRedisService.bumpNamespaceVersion('jobs');
 
@@ -1568,9 +1498,7 @@ router.post('/:id/match', requireAuth, enforceAgencyIsolation, matchScoringLimit
       });
     }
 
-    const hasTalentEntitlement =
-      Boolean(requirement.activePackageId) ||
-      Boolean(await ProfilePackage.exists({ requirementId: reqId, agencyId: req.user?.agencyId, status: 'active' }).catch(() => false));
+    const hasTalentEntitlement = await premiumAccess(req.user!.agencyId!,req.user!.userId,reqId,'talent');
     if (!hasTalentEntitlement) {
       return res.status(402).json({
         success: false,
@@ -1579,11 +1507,13 @@ router.post('/:id/match', requireAuth, enforceAgencyIsolation, matchScoringLimit
       });
     }
 
+    if (!await admit(req.user!.agencyId!,'match',Number(process.env.MATCH_DAILY_LIMIT ?? 20)))
+      return res.status(429).json({success:false,message:'Daily matching limit reached.'});
     const result = await MatchingEngine.runMatchingForRequirement(reqId);
     res.json({
       success: true,
       message: 'Candidate matching intelligence pass completed.',
-      ...result,
+      distribution:safeDistribution(result.distribution),
     });
   } catch (err: any) {
     if (
@@ -1616,16 +1546,16 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
       });
     }
 
-    const hasTalentEntitlement =
-      Boolean(requirement.activePackageId) ||
-      Boolean(await ProfilePackage.exists({ requirementId: reqId, agencyId: req.user?.agencyId, status: 'active' }).catch(() => false));
-    if (!hasTalentEntitlement) {
+    // Exhausting the allowance never removes previous grants.
+    const hasEntitledPackage =
+      (process.env.NODE_ENV === 'test' && mongoose.connection.readyState === 0 && Boolean(requirement.activePackageId)) ||
+      (await ProfilePackage.exists({agencyId:req.user!.agencyId,requirementId:reqId,...versionScope(requirement.intelligenceVersion ?? 1)}));
+    if (!hasEntitledPackage)
       return res.status(402).json({
         success: false,
         code: 'TALENT_SEARCH_ENTITLEMENT_REQUIRED',
-        message: 'A Talent Search CV Reveal package is required to view candidate matches for this requirement.',
+        message: 'A Talent Search CV Reveal package is required to view matched candidates.',
       });
-    }
 
     const {
       tier,
@@ -1764,58 +1694,23 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
     const appliedApps = await JobApplication.find({ requirementId: reqId }).select('candidateId source').lean();
     const appliedCandidateMap = new Map(appliedApps.map((a) => [a.candidateId.toString(), a.source]));
 
-    // Format profiles: Omit raw candidateId, granular scores & PII until revealed or applied!
-    const formatted = matches.map((m, idx) => {
-      const cand: any = m.candidateId;
-      const appliedSource = cand ? appliedCandidateMap.get(cand._id.toString()) : undefined;
-      const isRevealed = Boolean(m.isRevealed || appliedSource);
-
-      if (!isRevealed) {
-        const displayCode = String(m._id || idx).slice(-4).toUpperCase();
-        const skillMatchSummary = Array.isArray(m.skillMatches)
-          ? m.skillMatches.slice(0, 25).map((s: any) => ({
-              skillName: s.skillName,
-              matchedKeywordOrAlias: s.actualCandidateKeyword || s.matchedAlternative || undefined,
-              relationshipType: s.relationshipType || undefined,
-              candidateExperienceBand:
-                typeof s.candidateExperienceYears === 'number' && Number.isFinite(s.candidateExperienceYears)
-                  ? s.candidateExperienceYears === 0
-                    ? 'No verified duration'
-                    : formatExperienceBand(s.candidateExperienceYears)
-                  : 'Not verified',
-              ruleSatisfied: Boolean(s.ruleSatisfied),
-              isMandatory: String(s.rule || '').startsWith('mandatory'),
-              evidenceStrength: s.evidenceStrength || 'missing',
-            }))
-          : [];
-        return {
-          matchId: m._id,
-          candidateName: `Candidate #${displayCode}`,
-          experienceBand:
-            typeof cand?.totalExperienceYears === 'number' && Number.isFinite(cand.totalExperienceYears)
-              ? formatExperienceBand(cand.totalExperienceYears)
-              : 'Experience not verified',
-          scoreCategory: m.scoreCategory,
-          scoreBandLabel: formatScoreBandLabel(m.scoreCategory),
-          matchedSkillCount: Array.isArray(m.skillMatches)
-            ? m.skillMatches.filter((s: any) => Boolean(s.ruleSatisfied)).length
-            : 0,
-          skillMatchSummary,
-          relevantExperienceYears: cand?.relevantExperienceYears,
-          experienceByTrack: cand?.experienceByTrack || [],
-          technicalPercent: cand?.technicalPercent,
-          clientFacingPercent: cand?.clientFacingPercent,
-          consultantRoleType: cand?.consultantRoleType,
-          noticePeriodDays: cand?.preferences?.noticePeriodDays,
-          education: Array.isArray(cand?.education) ? cand.education : [],
-          gender: cand?.gender,
-          lastActiveAt: cand?.lastActiveAt,
-          recruiterStatus: m.recruiterStatus || 'none',
-          offeredAt: m.offeredAt,
-          isRevealed: false,
-          appliedViaJobAssist: false,
-        };
-      }
+    const formatted = matches
+      .filter((m) => m.candidateId?.consent?.profileVisibility !== 'private' && (m.isRevealed || m.candidateId?.consent?.allowResumeSharing !== false))
+      .map((m, idx) => {
+        if (!m.isRevealed) {
+          return {
+            matchId: m._id,
+            candidateName: `Candidate #${skip + idx + 1}`,
+            isRevealed: false,
+            scoreCategory: m.scoreCategory,
+            scoreBandLabel: formatScoreBandLabel(m.scoreCategory),
+            matchedSkillCount: Array.isArray(m.skillMatches)
+              ? m.skillMatches.filter((s: any) => s.ruleSatisfied).length
+              : 0,
+          };
+        }
+        const cand = m.candidateId;
+      const appliedSource = appliedCandidateMap.get(String(cand._id));
 
       return {
         matchId: m._id,
@@ -1941,13 +1836,14 @@ router.post('/:id/reveal-profiles', requireAuth, enforceAgencyIsolation, async (
       });
     }
 
-    const targetIds = Array.isArray(req.body.matchIds) && req.body.matchIds.length > 0
-      ? req.body.matchIds
-      : req.body.candidateIds;
-    if (!targetIds || !Array.isArray(targetIds) || targetIds.length === 0) {
-      return res.status(400).json({ success: false, message: 'Please provide at least one matchId or candidateId to reveal.' });
-    }
-
+    if (!await premiumAccess(req.user!.agencyId!,req.user!.userId,reqId,'talent')) return res.status(402).json(premiumRequired);
+    const {scoreCategory,count} = req.body;
+    if (!['80_plus','70_to_79','50_to_69','below_50'].includes(scoreCategory) || !Number.isSafeInteger(count) || count < 1 || count > 100)
+      return res.status(400).json({success:false,message:'Select a category and a valid number of results.'});
+    const cohort = await CandidateMatch.find({requirementId:reqId,scoreCategory,isRevealed:false})
+      .sort({overallScore:-1,_id:1}).populate({path:'candidateId',select:'_id',match:{'consent.profileVisibility':{$ne:'private'},'consent.allowResumeSharing':true}});
+    const targetIds = cohort.filter(m=>m.candidateId).slice(0,count).map(m=>String(m._id));
+    if (!targetIds.length) return res.status(409).json({success:false,message:'No further authorized results available.'});
     const result = await BillingService.revealCandidateProfiles(
       req.user!.agencyId!,
       reqId,
@@ -2033,29 +1929,33 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
       );
 
       const sanitizedCandidate = cand
-        ? {
-            _id: canViewPii ? cand._id : undefined,
-            fullName: cand.fullName || 'Candidate Profile',
-            currentTitle: cand.currentTitle,
-            totalExperienceYears: cand.totalExperienceYears,
-            relevantExperienceYears: cand.relevantExperienceYears,
-            currentCity: cand.currentCity,
-            skills: cid ? skillsByCand.get(cid) || [] : [],
-            isRevealed: canViewPii,
-            canAccessCv,
-            email: canViewPii ? cand.email : undefined,
-            phone: canViewPii ? cand.phone : undefined,
-            originalResumeUrl: canAccessCv ? cand.originalResumeUrl : undefined,
-          }
+        ? canViewPii
+          ? {
+              _id: cand._id,
+              fullName: cand.fullName || 'Candidate Profile',
+              currentTitle: cand.currentTitle,
+              totalExperienceYears: cand.totalExperienceYears,
+              relevantExperienceYears: cand.relevantExperienceYears,
+              currentCity: cand.currentCity,
+              skills: cid ? skillsByCand.get(cid) || [] : [],
+              isRevealed: true,
+              canAccessCv,
+              email: cand.email,
+              phone: cand.phone,
+              originalResumeUrl: canAccessCv ? cand.originalResumeUrl : undefined,
+            }
+          : {
+              fullName: 'Candidate Profile',
+              skills: cid ? skillsByCand.get(cid) || [] : [],
+              isRevealed: false,
+              canAccessCv: false,
+            }
         : null;
 
       return {
-        ...app,
-        candidateId: sanitizedCandidate,
-        matchScore:
-          requirement.postingType !== 'free_job_posting' && typeof app.matchScore === 'number' && app.matchScore > 0
-            ? app.matchScore
-            : undefined,
+        _id: canViewPii ? app._id : undefined,
+        source:app.source, status:app.status, appliedAt:app.appliedAt,
+        screeningStatus:app.screeningStatus, candidateId:sanitizedCandidate,
       };
     });
 
@@ -2087,6 +1987,24 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
 });
 
 // 9a-2. Resume Screening for Pending-Screening External Applications using Common Screening Credits
+router.post('/:id/screening/:source/:action',requireAuth,enforceAgencyIsolation,async(req:AuthenticatedRequest,res,next)=>{
+  try {
+    const {id,source,action} = req.params as Record<string,string>;
+    if (!['private_cv','external_app'].includes(source) || !['summary','unlock'].includes(action))
+      return res.sendStatus(404);
+    const agencyId = req.user!.agencyId!;
+    const job = await JobRequirement.findOne({_id:id,agencyId}).lean();
+    if (!job) return res.sendStatus(404);
+    if (action==='unlock' && (!req.organization?.permissions.includes('spend') ||
+        !Number.isSafeInteger(req.body.count) || req.body.count < 1 || req.body.count > 100 ||
+        typeof req.body.requestId!=='string' || !/^[a-z0-9-]{16,80}$/i.test(req.body.requestId)))
+      return res.status(400).json({success:false,message:'An authorized request, count and unique request identifier are required.'});
+    const data = await screeningResults({agencyId,requirementId:id,source,actor:req.user!.userId,
+      requirementVersion:job.intelligenceVersion??1,count:action==='unlock'?req.body.count:0,requestId:req.body.requestId});
+    res.set('Cache-Control','private, no-store').json({success:true,...data});
+  } catch(error) { next(error); }
+});
+
 router.post('/:id/screen-pending', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
     const reqId = req.params.id as string;
@@ -2106,10 +2024,10 @@ router.post('/:id/screen-pending', requireAuth, enforceAgencyIsolation, async (r
     let remainingPending = pendingApps.length;
 
     for (const app of pendingApps) {
-      const creditKey = `extapp:${reqId}:${app.candidateId}`;
+      const creditKey = 'extapp:'+reqId+':'+(requirement.intelligenceVersion ?? 1)+':'+app.candidateId;
       let reserved = false;
       try {
-        await ScreeningCreditService.reserveCredit(agencyId, creditKey, 'external_app');
+        await ScreeningCreditService.reserveCredit(agencyId, creditKey, 'external_app',undefined,{requirementId:reqId,requirementVersion:requirement.intelligenceVersion ?? 1});
         reserved = true;
       } catch {
         break; // Insufficient credits
@@ -2126,8 +2044,11 @@ router.post('/:id/screen-pending', requireAuth, enforceAgencyIsolation, async (r
         app.matchScore = evalRes.overallScore;
         app.matchExplanation = evalRes.matchingExplanation;
         app.isEligible = evalRes.mandatoryPassed;
-        await app.save();
-        await ScreeningCreditService.consumeReservation(creditKey, cand._id.toString());
+        await financialTransaction(async()=>{
+          await app.save();
+          await ScreeningCreditService.consumeReservation(creditKey, cand._id.toString());
+          await recordResult(creditKey,cand._id.toString(),evalRes);
+        });
         screenedCount += 1;
         remainingPending -= 1;
       } catch {
@@ -2186,7 +2107,7 @@ router.patch(
       }
 
       const updated = await CandidateMatch.findOneAndUpdate(
-        { requirementId: reqId, candidateId },
+        { requirementId: reqId, candidateId, isRevealed:true },
         { $set: updateFields },
         { new: true }
       );

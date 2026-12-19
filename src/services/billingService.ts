@@ -1,3 +1,4 @@
+import { financialTransaction } from './financialTransaction.js';
 import mongoose from 'mongoose';
 import crypto from 'crypto';
 import { Agency } from '../models/Agency.js';
@@ -15,9 +16,27 @@ import { SYSTEM_DEFAULTS } from '../config/constants.js';
 import { UpstashRedisService } from './upstashRedisService.js';
 import { v4 as uuidv4 } from 'uuid';
 
-const PRICING_CACHE_KEY = 'config:system_settings';
+const PRICING_CACHE_KEY = 'config:system_settings:v2';
 
 export class BillingService {
+  static applyCommercialPolicy(settings: ISystemSettings) {
+    settings.screeningTrialCredits = 0;
+    settings.externalAppFreeAllowance = 0;
+    settings.launchControls = {
+      ...settings.launchControls, recruitmentPaymentsEnabled: false,
+      paidScreeningEnabled: false, requireSlotForRequirement: false,
+    } as ISystemSettings['launchControls'];
+    if (!settings.raasCatalogVersion) {
+      const legacy = [1260,299,499,999,1799,2999];
+      const keys = ['profilePackage50PriceRupees', ...[50,100,250,500,1000].map(n => 'screeningPackage'+n+'PriceRupees')];
+      const prices = [1249,499,799,1499,2499,3999];
+      keys.forEach((key, i) => {
+        if ((settings as any)[key] === legacy[i]) (settings as any)[key] = prices[i];
+      });
+      settings.raasCatalogVersion = 2;
+    }
+    return settings;
+  }
   static async invalidatePricingCache(): Promise<void> {
     await UpstashRedisService.del(PRICING_CACHE_KEY);
   }
@@ -31,7 +50,7 @@ export class BillingService {
     if (cached && typeof cached.requirementSlotPriceRupees === 'number') {
       cached.screeningTrialCredits = 0;
       cached.externalAppFreeAllowance = 0;
-      return cached;
+      return this.applyCommercialPolicy(cached);
     }
 
     let settings = await SystemSettings.findOne();
@@ -60,6 +79,7 @@ export class BillingService {
     settings.screeningTrialCredits = 0;
     settings.externalAppFreeAllowance = 0;
 
+    this.applyCommercialPolicy(settings);
     const ttlSec = Math.max(30, Number(process.env.CACHE_TTL_CONFIG_SEC) || 300);
     await UpstashRedisService.set(PRICING_CACHE_KEY, settings.toObject ? settings.toObject() : settings, ttlSec);
     return settings;
@@ -89,62 +109,64 @@ export class BillingService {
     userId: string,
     options?: { paymentMethod?: 'razorpay' | 'wallet' | 'admin_grant'; skipLedger?: boolean }
   ) {
-    const qty = Math.floor(Number(quantity));
-    if (!Number.isFinite(qty) || qty < 1 || qty > 100) {
-      throw new Error('Slot purchase quantity must be an integer between 1 and 100.');
-    }
+    return financialTransaction(async () => {
+      const qty = Math.floor(Number(quantity));
+      if (!Number.isFinite(qty) || qty < 1 || qty > 100) {
+        throw new Error('Slot purchase quantity must be an integer between 1 and 100.');
+      }
 
-    const agency = await Agency.findById(agencyId);
-    if (!agency) throw new Error('Agency not found.');
+      const agency = await Agency.findById(agencyId);
+      if (!agency) throw new Error('Agency not found.');
 
-    const pricing = await this.getPricingSettings();
-    const baseTotal = pricing.requirementSlotPriceRupees * qty;
-    const bill = this.calculateGST(baseTotal, pricing.gstRatePercent);
+      const pricing = await this.getPricingSettings();
+      const baseTotal = pricing.requirementSlotPriceRupees * qty;
+      const bill = this.calculateGST(baseTotal, pricing.gstRatePercent);
 
-    if (options?.paymentMethod === 'wallet') {
-      await this.debitWallet(agencyId, bill.totalAmountRupees, `Purchase of ${qty} requirement slot(s)`);
-    }
+      if (options?.paymentMethod === 'wallet') {
+        await this.debitWallet(agencyId, bill.totalAmountRupees, `Purchase of ${qty} requirement slot(s)`);
+      }
 
-    const createdSlots = [];
-    for (let i = 0; i < qty; i++) {
-      const slot = await RequirementSlot.create({
-        agencyId: agency._id,
-        slotCode: `SLOT-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`,
-        status: 'available',
-        pricePaidRupees: pricing.requirementSlotPriceRupees,
-        gstPaidRupees: Math.round((bill.gstAmountRupees / qty) * 100) / 100,
-        purchaseDate: new Date(),
-      });
-      createdSlots.push(slot);
-    }
+      const createdSlots = [];
+      for (let i = 0; i < qty; i++) {
+        const slot = await RequirementSlot.create({
+          agencyId: agency._id,
+          slotCode: `SLOT-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`,
+          status: 'available',
+          pricePaidRupees: pricing.requirementSlotPriceRupees,
+          gstPaidRupees: Math.round((bill.gstAmountRupees / qty) * 100) / 100,
+          purchaseDate: new Date(),
+        });
+        createdSlots.push(slot);
+      }
 
-    agency.availableSlots += qty;
-    agency.totalSlotsPurchased += qty;
-    await agency.save();
+      agency.availableSlots += qty;
+      agency.totalSlotsPurchased += qty;
+      await agency.save();
 
-    const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
-    if (!options?.skipLedger && options?.paymentMethod && options.paymentMethod !== 'razorpay') {
-      await Payment.create({
-        orderId: `ORD-SLOT-${uuidv4().slice(0, 8)}`,
-        userId,
-        agencyId: agency._id,
-        itemType: 'requirement_slots',
-        amountRupees: bill.basePriceRupees,
-        gstAmountRupees: bill.gstAmountRupees,
-        totalAmountRupees: bill.totalAmountRupees,
-        status: 'paid',
-        paymentMethod: options.paymentMethod,
+      const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+      if (!options?.skipLedger && options?.paymentMethod && options.paymentMethod !== 'razorpay') {
+        await Payment.create({
+          orderId: `ORD-SLOT-${uuidv4().slice(0, 8)}`,
+          userId,
+          agencyId: agency._id,
+          itemType: 'requirement_slots',
+          amountRupees: bill.basePriceRupees,
+          gstAmountRupees: bill.gstAmountRupees,
+          totalAmountRupees: bill.totalAmountRupees,
+          status: 'paid',
+          paymentMethod: options.paymentMethod,
+          invoiceNumber,
+          metadata: { quantity: qty, slotsCount: createdSlots.length },
+        });
+      }
+
+      return {
+        slots: createdSlots,
+        bill,
+        totalAvailableSlots: agency.availableSlots,
         invoiceNumber,
-        metadata: { quantity: qty, slotsCount: createdSlots.length },
-      });
-    }
-
-    return {
-      slots: createdSlots,
-      bill,
-      totalAvailableSlots: agency.availableSlots,
-      invoiceNumber,
-    };
+      };
+    });
   }
 
   static resolveProfilePackageSpec(
@@ -169,7 +191,7 @@ export class BillingService {
         basePrice: Number(pricing.profilePackage100PriceRupees ?? SYSTEM_DEFAULTS.DEFAULT_PKG_100_PRICE),
       },
     };
-    const spec = map[packageType];
+    const spec = Object.hasOwn(map, packageType) ? map[packageType] : null;
     if (!spec) {
       throw new Error('Invalid packageType. Must be pkg_10, pkg_30, pkg_50, or pkg_100.');
     }
@@ -187,53 +209,58 @@ export class BillingService {
     userId: string,
     options?: { paymentMethod?: 'razorpay' | 'wallet' | 'admin_grant'; skipLedger?: boolean }
   ) {
-    const pricing = await this.getPricingSettings();
-    const { allowance: profileAllowance, basePrice } = this.resolveProfilePackageSpec(packageType, pricing);
+    return financialTransaction(async () => {
+      const pricing = await this.getPricingSettings();
+      const { allowance: profileAllowance, basePrice } = this.resolveProfilePackageSpec(packageType, pricing);
 
-    const agency = await Agency.findById(agencyId);
-    if (!agency) throw new Error('Agency not found.');
+      const agency = await Agency.findById(agencyId);
+      if (!agency) throw new Error('Agency not found.');
 
-    const bill = this.calculateGST(basePrice, pricing.gstRatePercent);
+      const bill = this.calculateGST(basePrice, pricing.gstRatePercent);
 
-    if (options?.paymentMethod === 'wallet') {
-      await this.debitWallet(agencyId, bill.totalAmountRupees, `Purchase of ${packageType} profile package`);
-    }
+      if (options?.paymentMethod === 'wallet') {
+        await this.debitWallet(agencyId, bill.totalAmountRupees, `Purchase of ${packageType} profile package`);
+      }
 
-    const profilePackage = await ProfilePackage.create({
-      agencyId: agency._id,
-      requirementId: new mongoose.Types.ObjectId(requirementId),
-      packageType,
-      profileAllowance,
-      profilesRevealedCount: 0,
-      pricePaidRupees: bill.basePriceRupees,
-      gstAmountRupees: bill.gstAmountRupees,
-      status: 'active',
-      purchasedByUserId: new mongoose.Types.ObjectId(userId),
-    });
-
-    const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
-    if (!options?.skipLedger && options?.paymentMethod && options.paymentMethod !== 'razorpay') {
-      await Payment.create({
-        orderId: `ORD-PKG-${uuidv4().slice(0, 8)}`,
-        userId,
+      const requirement = await JobRequirement.findOne({ _id: requirementId, agencyId });
+      if (!requirement) throw new Error('Requirement not found or access denied.');
+      const profilePackage = await ProfilePackage.create({
+        requirementVersion: requirement.intelligenceVersion ?? 1,
         agencyId: agency._id,
-        itemType: 'profile_package',
-        itemId: profilePackage._id.toString(),
-        amountRupees: bill.basePriceRupees,
+        requirementId: new mongoose.Types.ObjectId(requirementId),
+        packageType,
+        profileAllowance,
+        profilesRevealedCount: 0,
+        pricePaidRupees: bill.basePriceRupees,
         gstAmountRupees: bill.gstAmountRupees,
-        totalAmountRupees: bill.totalAmountRupees,
-        status: 'paid',
-        paymentMethod: options.paymentMethod,
-        invoiceNumber,
-        metadata: { packageType, profileAllowance },
+        status: 'active',
+        purchasedByUserId: new mongoose.Types.ObjectId(userId),
       });
-    }
 
-    return {
-      profilePackage,
-      bill,
-      invoiceNumber,
-    };
+      const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+      if (!options?.skipLedger && options?.paymentMethod && options.paymentMethod !== 'razorpay') {
+        await Payment.create({
+          orderId: `ORD-PKG-${uuidv4().slice(0, 8)}`,
+          userId,
+          agencyId: agency._id,
+          itemType: 'profile_package',
+          itemId: profilePackage._id.toString(),
+          amountRupees: bill.basePriceRupees,
+          gstAmountRupees: bill.gstAmountRupees,
+          totalAmountRupees: bill.totalAmountRupees,
+          status: 'paid',
+          paymentMethod: options.paymentMethod,
+          invoiceNumber,
+          metadata: { packageType, profileAllowance },
+        });
+      }
+
+      return {
+        profilePackage,
+        bill,
+        invoiceNumber,
+      };
+    });
   }
 
   private static packageRevealLocks = new Map<string, Promise<void>>();
@@ -266,204 +293,211 @@ export class BillingService {
     rawIds: string[],
     recruiterUserId: string
   ) {
-    const uniqueInputIds = Array.from(
-      new Set((Array.isArray(rawIds) ? rawIds : []).map((id) => String(id).trim()).filter(Boolean))
-    );
-    if (uniqueInputIds.length === 0) {
-      throw new Error('Please provide at least one valid candidate or match ID to reveal.');
-    }
+    return financialTransaction(async () => {
+      const uniqueInputIds = Array.from(
+        new Set((Array.isArray(rawIds) ? rawIds : []).map((id) => String(id).trim()).filter(Boolean))
+      );
+      if (uniqueInputIds.length === 0) {
+        throw new Error('Please provide at least one valid candidate or match ID to reveal.');
+      }
 
-    if (uniqueInputIds.some((id) => !mongoose.isValidObjectId(id))) {
-      throw new Error('One or more matchIds are invalid or do not belong to this requirement.');
-    }
+      if (uniqueInputIds.some((id) => !mongoose.isValidObjectId(id))) {
+        throw new Error('One or more matchIds are invalid or do not belong to this requirement.');
+      }
 
-    // 1. Find active package for requirement
-    const activePackage = await ProfilePackage.findOne({
-      agencyId,
-      requirementId,
-      status: 'active',
-    });
-
-    if (!activePackage) {
-      throw new Error('No active profile package found for this requirement. Please purchase a profile package first.');
-    }
-
-    return this.withPackageLock(activePackage._id.toString(), async () => {
-      // Re-fetch or read latest package state inside lock
-      const freshPackage = (await ProfilePackage.findOne({
-        _id: activePackage._id,
+      // 1. Find active package for requirement
+      const hasLiveDbClient = mongoose.connection.readyState === 1 && Boolean((mongoose.connection as any).client);
+      const job = hasLiveDbClient
+        ? await JobRequirement.findOne({ _id: requirementId, agencyId })
+        : null;
+      const activePackage = await ProfilePackage.findOne({
+        $or: [{ requirementVersion: job?.intelligenceVersion ?? 1 }, { requirementVersion: { $exists: false } }],
         agencyId,
         requirementId,
-      })) || activePackage;
+        status: 'active',
+      });
 
-      const remainingQuota = freshPackage.profileAllowance - freshPackage.profilesRevealedCount;
-      if ((freshPackage.status && freshPackage.status !== 'active') || remainingQuota <= 0) {
-        throw new Error('Profile package quota exhausted. Please upgrade or purchase a new package.');
+      if (!activePackage) {
+        throw new Error('No active profile package found for this requirement. Please purchase a profile package first.');
       }
 
-      // Strictly resolve opaque matchIds (or authorized candidateIds) scoped to requirementId & agencyId
-      let candidateIds = uniqueInputIds;
-      if (mongoose.connection.readyState === 1) {
-        const ownsRequirement = await JobRequirement.exists({ _id: requirementId, agencyId });
-        if (!ownsRequirement) {
-          throw new Error('Requirement not found or access denied.');
+      return this.withPackageLock(activePackage._id.toString(), async () => {
+        // Re-fetch or read latest package state inside lock
+        const freshPackage = (await ProfilePackage.findOne({
+          _id: activePackage._id,
+          agencyId,
+          requirementId,
+        })) || activePackage;
+
+        const remainingQuota = freshPackage.profileAllowance - freshPackage.profilesRevealedCount;
+        if ((freshPackage.status && freshPackage.status !== 'active') || remainingQuota <= 0) {
+          throw new Error('Profile package quota exhausted. Please upgrade or purchase a new package.');
         }
 
-        const [matchedByMatchId, matchedByCandidateId, appliedByCandidateId] = await Promise.all([
-          CandidateMatch.find({ _id: { $in: uniqueInputIds }, requirementId }).select('_id candidateId').lean(),
-          CandidateMatch.find({ candidateId: { $in: uniqueInputIds }, requirementId }).select('_id candidateId').lean(),
-          JobApplication.find({ candidateId: { $in: uniqueInputIds }, requirementId }).select('candidateId').lean(),
-        ]);
-
-        const resolvedMap = new Map<string, string>();
-        for (const m of matchedByMatchId) {
-          resolvedMap.set(m._id.toString(), m.candidateId.toString());
-        }
-        for (const m of matchedByCandidateId) {
-          resolvedMap.set(m.candidateId.toString(), m.candidateId.toString());
-        }
-        for (const a of appliedByCandidateId) {
-          resolvedMap.set(a.candidateId.toString(), a.candidateId.toString());
-        }
-
-        const unauthorizedId = uniqueInputIds.find((id) => !resolvedMap.has(id));
-        if (unauthorizedId) {
-          throw new Error('One or more matchIds are invalid or do not belong to this requirement.');
-        }
-
-        candidateIds = Array.from(new Set(uniqueInputIds.map((id) => resolvedMap.get(id)!)));
-      }
-
-      // 2. Identify candidates already revealed under this requirement (prevent duplicate reveal charges)
-      const existingReveals = await ProfileReveal.find({
-        requirementId,
-        candidateId: { $in: candidateIds },
-      }).lean();
-
-      const alreadyRevealedIds = new Set(existingReveals.map((r) => r.candidateId.toString()));
-
-      // 3. Identify candidates who already applied to this opening through Job Assist
-      const jobAssistApplications = await JobApplication.find({
-        requirementId,
-        candidateId: { $in: candidateIds },
-      }).lean();
-
-      const jobAssistAppliedIds = new Set(jobAssistApplications.map((a) => a.candidateId.toString()));
-
-      const candidatesNeedingQuotaReveal = candidateIds.filter(
-        (cid) => !alreadyRevealedIds.has(cid) && !jobAssistAppliedIds.has(cid)
-      );
-      const freeToAccessCandidates = candidateIds.filter(
-        (cid) => alreadyRevealedIds.has(cid) || jobAssistAppliedIds.has(cid)
-      );
-
-      for (const freeCandId of freeToAccessCandidates) {
-        if (jobAssistAppliedIds.has(freeCandId) && !alreadyRevealedIds.has(freeCandId)) {
-          await CandidateMatch.updateOne(
-            { requirementId, candidateId: freeCandId },
-            {
-              $set: {
-                isRevealed: true,
-                revealedAt: new Date(),
-                revealedByRecruiterId: mongoose.isValidObjectId(recruiterUserId)
-                  ? new mongoose.Types.ObjectId(recruiterUserId)
-                  : undefined,
-              },
-            }
-          );
-        }
-      }
-
-      if (candidatesNeedingQuotaReveal.length === 0) {
-        return {
-          newlyRevealedCount: 0,
-          alreadyRevealedCount: freeToAccessCandidates.length,
-          jobAssistFreeCount: jobAssistAppliedIds.size,
-          remainingPackageAllowance: remainingQuota,
-          message: 'All selected profiles are accessible at no package charge (either previously revealed or candidate applied through Job Assist).',
-        };
-      }
-
-      const newlyRevealed = [];
-      for (const candId of candidatesNeedingQuotaReveal) {
-        // Atomic quota reservation BEFORE creating ProfileReveal
-        let reserved = false;
+        // Strictly resolve opaque matchIds (or authorized candidateIds) scoped to requirementId & agencyId
+        let candidateIds = uniqueInputIds;
         if (mongoose.connection.readyState === 1) {
-          const updatedPkg = await ProfilePackage.findOneAndUpdate(
-            {
-              _id: freshPackage._id,
+          const ownsRequirement = await JobRequirement.exists({ _id: requirementId, agencyId });
+          if (!ownsRequirement) {
+            throw new Error('Requirement not found or access denied.');
+          }
+
+          const matchedByMatchId = await CandidateMatch.find({ _id: { $in: uniqueInputIds }, requirementId }).select('_id candidateId').lean();
+          const matchedByCandidateId = await CandidateMatch.find({ candidateId: { $in: uniqueInputIds }, requirementId }).select('_id candidateId').lean();
+          const appliedByCandidateId = await JobApplication.find({ candidateId: { $in: uniqueInputIds }, requirementId }).select('candidateId').lean();
+
+          const resolvedMap = new Map<string, string>();
+          for (const m of matchedByMatchId) {
+            resolvedMap.set(m._id.toString(), m.candidateId.toString());
+          }
+          for (const m of matchedByCandidateId) {
+            resolvedMap.set(m.candidateId.toString(), m.candidateId.toString());
+          }
+          for (const a of appliedByCandidateId) {
+            resolvedMap.set(a.candidateId.toString(), a.candidateId.toString());
+          }
+
+          const unauthorizedId = uniqueInputIds.find((id) => !resolvedMap.has(id));
+          if (unauthorizedId) {
+            throw new Error('One or more matchIds are invalid or do not belong to this requirement.');
+          }
+
+          candidateIds = Array.from(new Set(uniqueInputIds.map((id) => resolvedMap.get(id)!)));
+        }
+
+        // 2. Identify candidates already revealed under this requirement (prevent duplicate reveal charges)
+        const existingReveals = await ProfileReveal.find({
+          requirementId,
+          candidateId: { $in: candidateIds },
+        }).lean();
+
+        const alreadyRevealedIds = new Set(existingReveals.map((r) => r.candidateId.toString()));
+
+        // 3. Identify candidates who already applied to this opening through Job Assist
+        const jobAssistApplications = await JobApplication.find({
+          requirementId,
+          candidateId: { $in: candidateIds },
+        }).lean();
+
+        const jobAssistAppliedIds = new Set(jobAssistApplications
+          .filter(a => a.source === 'job_assist_auto')
+          .map(a => a.candidateId.toString()));
+
+        const candidatesNeedingQuotaReveal = candidateIds.filter(
+          (cid) => !alreadyRevealedIds.has(cid) && !jobAssistAppliedIds.has(cid)
+        );
+        const freeToAccessCandidates = candidateIds.filter(
+          (cid) => alreadyRevealedIds.has(cid) || jobAssistAppliedIds.has(cid)
+        );
+
+        for (const freeCandId of freeToAccessCandidates) {
+          if (jobAssistAppliedIds.has(freeCandId) && !alreadyRevealedIds.has(freeCandId)) {
+            await CandidateMatch.updateOne(
+              { requirementId, candidateId: freeCandId },
+              {
+                $set: {
+                  isRevealed: true,
+                  revealedAt: new Date(),
+                  revealedByRecruiterId: mongoose.isValidObjectId(recruiterUserId)
+                    ? new mongoose.Types.ObjectId(recruiterUserId)
+                    : undefined,
+                },
+              }
+            );
+          }
+        }
+
+        if (candidatesNeedingQuotaReveal.length === 0) {
+          return {
+            newlyRevealedCount: 0,
+            alreadyRevealedCount: freeToAccessCandidates.length,
+            jobAssistFreeCount: jobAssistAppliedIds.size,
+            remainingPackageAllowance: remainingQuota,
+            message: 'All selected profiles are accessible at no package charge (either previously revealed or candidate applied through Job Assist).',
+          };
+        }
+
+        const newlyRevealed = [];
+        for (const candId of candidatesNeedingQuotaReveal) {
+          // Atomic quota reservation BEFORE creating ProfileReveal
+          let reserved = false;
+          if (mongoose.connection.readyState === 1) {
+            const updatedPkg = await ProfilePackage.findOneAndUpdate(
+              {
+                _id: freshPackage._id,
+                agencyId,
+                requirementId,
+                status: 'active',
+                $expr: { $lt: ['$profilesRevealedCount', '$profileAllowance'] },
+              },
+              { $inc: { profilesRevealedCount: 1 } },
+              { new: true }
+            );
+            if (!updatedPkg) break;
+            freshPackage.profilesRevealedCount = updatedPkg.profilesRevealedCount;
+            reserved = true;
+          } else {
+            if (freshPackage.profilesRevealedCount >= freshPackage.profileAllowance) break;
+            freshPackage.profilesRevealedCount += 1;
+            reserved = true;
+          }
+
+          try {
+            const match = await CandidateMatch.findOne({ requirementId, candidateId: candId });
+
+            const reveal = await ProfileReveal.create({
               agencyId,
               requirementId,
-              status: 'active',
-              $expr: { $lt: ['$profilesRevealedCount', '$profileAllowance'] },
-            },
-            { $inc: { profilesRevealedCount: 1 } },
-            { new: true }
-          );
-          if (!updatedPkg) break;
-          freshPackage.profilesRevealedCount = updatedPkg.profilesRevealedCount;
-          reserved = true;
-        } else {
-          if (freshPackage.profilesRevealedCount >= freshPackage.profileAllowance) break;
-          freshPackage.profilesRevealedCount += 1;
-          reserved = true;
-        }
+              candidateId: candId,
+              packageId: freshPackage._id,
+              revealedByRecruiterId: recruiterUserId,
+              revealedAt: new Date(),
+              matchScore: match ? match.overallScore : 0,
+            });
 
-        try {
-          const match = await CandidateMatch.findOne({ requirementId, candidateId: candId });
-
-          const reveal = await ProfileReveal.create({
-            agencyId,
-            requirementId,
-            candidateId: candId,
-            packageId: freshPackage._id,
-            revealedByRecruiterId: recruiterUserId,
-            revealedAt: new Date(),
-            matchScore: match ? match.overallScore : 0,
-          });
-
-          if (match) {
-            match.isRevealed = true;
-            match.revealedAt = new Date();
-            match.revealedByRecruiterId = mongoose.isValidObjectId(recruiterUserId)
-              ? new mongoose.Types.ObjectId(recruiterUserId)
-              : undefined;
-            match.packageId = freshPackage._id;
-            await match.save();
-          }
-
-          newlyRevealed.push(reveal);
-        } catch (revealErr) {
-          // Compensation: release reserved quota slot if ProfileReveal creation fails
-          if (reserved) {
-            if (mongoose.connection.readyState === 1) {
-              await ProfilePackage.updateOne(
-                { _id: freshPackage._id, profilesRevealedCount: { $gt: 0 } },
-                { $inc: { profilesRevealedCount: -1 } }
-              );
+            if (match) {
+              match.isRevealed = true;
+              match.revealedAt = new Date();
+              match.revealedByRecruiterId = mongoose.isValidObjectId(recruiterUserId)
+                ? new mongoose.Types.ObjectId(recruiterUserId)
+                : undefined;
+              match.packageId = freshPackage._id;
+              await match.save();
             }
-            freshPackage.profilesRevealedCount = Math.max(0, freshPackage.profilesRevealedCount - 1);
-          }
-          // If duplicate key (already revealed concurrently), continue without failing batch
-          if ((revealErr as any)?.code !== 11000) {
-            throw revealErr;
+
+            newlyRevealed.push(reveal);
+          } catch (revealErr) {
+            // Compensation: release reserved quota slot if ProfileReveal creation fails
+            if (reserved) {
+              if (mongoose.connection.readyState === 1) {
+                await ProfilePackage.updateOne(
+                  { _id: freshPackage._id, profilesRevealedCount: { $gt: 0 } },
+                  { $inc: { profilesRevealedCount: -1 } }
+                );
+              }
+              freshPackage.profilesRevealedCount = Math.max(0, freshPackage.profilesRevealedCount - 1);
+            }
+            // If duplicate key (already revealed concurrently), continue without failing batch
+            if ((revealErr as any)?.code !== 11000) {
+              throw revealErr;
+            }
           }
         }
-      }
 
-      if (freshPackage.profilesRevealedCount >= freshPackage.profileAllowance) {
-        freshPackage.status = 'exhausted';
-      }
-      await freshPackage.save();
+        if (freshPackage.profilesRevealedCount >= freshPackage.profileAllowance) {
+          freshPackage.status = 'exhausted';
+        }
+        await freshPackage.save();
 
-      return {
-        newlyRevealedCount: newlyRevealed.length,
-        alreadyRevealedCount: freeToAccessCandidates.length,
-        jobAssistFreeCount: jobAssistAppliedIds.size,
-        remainingPackageAllowance: Math.max(0, freshPackage.profileAllowance - freshPackage.profilesRevealedCount),
-        totalRevealedUnderPackage: freshPackage.profilesRevealedCount,
-        packageAllowance: freshPackage.profileAllowance,
-      };
+        return {
+          newlyRevealedCount: newlyRevealed.length,
+          alreadyRevealedCount: freeToAccessCandidates.length,
+          jobAssistFreeCount: jobAssistAppliedIds.size,
+          remainingPackageAllowance: Math.max(0, freshPackage.profileAllowance - freshPackage.profilesRevealedCount),
+          totalRevealedUnderPackage: freshPackage.profilesRevealedCount,
+          packageAllowance: freshPackage.profileAllowance,
+        };
+      });
     });
   }
 
@@ -471,157 +505,166 @@ export class BillingService {
    * Rupee-based Wallet: Credit funds with 60-day expiry lot tracking.
    */
   static async creditWallet(agencyId: string, amountRupees: number, source: string, description: string) {
-    const agency = await Agency.findById(agencyId);
-    if (!agency) throw new Error('Agency not found.');
+    if (!Number.isFinite(amountRupees) || amountRupees <= 0) throw new Error('Credit amount must be positive.');
+    return financialTransaction(async () => {
+      const agency = await Agency.findById(agencyId);
+      if (!agency) throw new Error('Agency not found.');
 
-    const pricing = await this.getPricingSettings();
-    const expiryDate = new Date();
-    expiryDate.setDate(expiryDate.getDate() + (pricing.walletExpiryDays || 60));
+      const pricing = await this.getPricingSettings();
+      const expiryDate = new Date();
+      expiryDate.setUTCDate(expiryDate.getUTCDate() + (source === 'membership' ? 60 : pricing.walletExpiryDays || 60));
 
-    const lotId = `LOT-${Date.now().toString(36).toUpperCase()}-${uuidv4().slice(0, 4)}`;
+      const lotId = `LOT-${Date.now().toString(36).toUpperCase()}-${uuidv4().slice(0, 4)}`;
 
-    const newBalance = agency.walletBalanceRupees + amountRupees;
-    agency.walletBalanceRupees = newBalance;
-    await agency.save();
+      const newBalance = agency.walletBalanceRupees + amountRupees;
+      agency.walletBalanceRupees = newBalance;
+      await agency.save();
 
-    const tx = await WalletTransaction.create({
-      agencyId: agency._id,
-      lotId,
-      type: 'credit',
-      amountRupees,
-      remainingAmountRupees: amountRupees, // Entire credit lot is initially unspent
-      balanceAfterRupees: newBalance,
-      source,
-      description,
-      expiryDate,
-      isExpired: false,
+      const tx = await WalletTransaction.create({
+        agencyId: agency._id,
+        lotId,
+        type: 'credit',
+        amountRupees,
+        remainingAmountRupees: amountRupees, // Entire credit lot is initially unspent
+        balanceAfterRupees: newBalance,
+        source,
+        description,
+        expiryDate,
+        isExpired: false,
+      });
+
+      return { transaction: tx, newBalance };
     });
-
-    return { transaction: tx, newBalance };
   }
 
   /**
    * Rupee-based Wallet: Atomically debit funds with FIFO deduction from active credit lots.
    */
   static async debitWallet(agencyId: string, amountRupees: number, description: string) {
-    if (!Number.isFinite(amountRupees) || amountRupees <= 0) {
-      throw new Error('Debit amount must be positive.');
-    }
-
-    let updatedAgency: any = null;
-    if (mongoose.connection.readyState === 1) {
-      updatedAgency = await Agency.findOneAndUpdate(
-        { _id: agencyId, walletBalanceRupees: { $gte: amountRupees } },
-        { $inc: { walletBalanceRupees: -amountRupees } },
-        { new: true }
-      );
-      if (!updatedAgency) {
-        const exists = await Agency.findById(agencyId).select('walletBalanceRupees').lean();
-        if (!exists) throw new Error('Agency not found.');
-        throw new Error(`Insufficient wallet balance. Available: ₹${exists.walletBalanceRupees}, Required: ₹${amountRupees}`);
+    return financialTransaction(async () => {
+      if (!Number.isFinite(amountRupees) || amountRupees <= 0) {
+        throw new Error('Debit amount must be positive.');
       }
-    } else {
-      const agency = await Agency.findById(agencyId);
-      if (!agency) throw new Error('Agency not found.');
-      if (agency.walletBalanceRupees < amountRupees) {
-        throw new Error(`Insufficient wallet balance. Available: ₹${agency.walletBalanceRupees}, Required: ₹${amountRupees}`);
+
+      let updatedAgency: any = null;
+      if (mongoose.connection.readyState === 1) {
+        updatedAgency = await Agency.findOneAndUpdate(
+          { _id: agencyId, walletBalanceRupees: { $gte: amountRupees } },
+          { $inc: { walletBalanceRupees: -amountRupees } },
+          { new: true }
+        );
+        if (!updatedAgency) {
+          const exists = await Agency.findById(agencyId).select('walletBalanceRupees').lean();
+          if (!exists) throw new Error('Agency not found.');
+          throw new Error(`Insufficient wallet balance. Available: ₹${exists.walletBalanceRupees}, Required: ₹${amountRupees}`);
+        }
+      } else {
+        const agency = await Agency.findById(agencyId);
+        if (!agency) throw new Error('Agency not found.');
+        if (agency.walletBalanceRupees < amountRupees) {
+          throw new Error(`Insufficient wallet balance. Available: ₹${agency.walletBalanceRupees}, Required: ₹${amountRupees}`);
+        }
+        agency.walletBalanceRupees -= amountRupees;
+        await agency.save();
+        updatedAgency = agency;
       }
-      agency.walletBalanceRupees -= amountRupees;
-      await agency.save();
-      updatedAgency = agency;
-    }
 
-    // 1. Deduct from active credit lots using FIFO (First-In-First-Out)
-    const activeLots = await WalletTransaction.find({
-      agencyId,
-      type: 'credit',
-      isExpired: false,
-      remainingAmountRupees: { $gt: 0 },
-    }).sort({ createdAt: 1 });
+      // 1. Deduct from active credit lots using FIFO (First-In-First-Out)
+      const activeLots = await WalletTransaction.find({
+        agencyId,
+        type: 'credit',
+        isExpired: false,
+        remainingAmountRupees: { $gt: 0 },
+        $or: [{expiryDate:null}, {expiryDate:{$gt:new Date()}}],
+      }).sort({ createdAt: 1, _id: 1 });
 
-    let amountToDeduct = amountRupees;
-    for (const lot of activeLots) {
-      if (amountToDeduct <= 0) break;
+      let amountToDeduct = amountRupees;
+      for (const lot of activeLots) {
+        if (amountToDeduct <= 0) break;
 
-      const deduction = Math.min(lot.remainingAmountRupees, amountToDeduct);
-      lot.remainingAmountRupees -= deduction;
-      amountToDeduct -= deduction;
-      await lot.save();
-    }
+        const deduction = Math.min(lot.remainingAmountRupees, amountToDeduct);
+        lot.remainingAmountRupees -= deduction;
+        amountToDeduct -= deduction;
+        await lot.save();
+      }
 
-    const newBalance = updatedAgency.walletBalanceRupees;
+      if (amountToDeduct > 0.00001) throw new Error('Insufficient unexpired wallet credits.');
+      const newBalance = updatedAgency.walletBalanceRupees;
 
-    // 2. Record debit ledger transaction
-    const tx = await WalletTransaction.create({
-      agencyId: updatedAgency._id,
-      lotId: `DEBIT-${Date.now().toString(36).toUpperCase()}`,
-      type: 'debit',
-      amountRupees,
-      remainingAmountRupees: 0,
-      balanceAfterRupees: newBalance,
-      source: 'wallet_debit',
-      description,
-      isExpired: false,
+      // 2. Record debit ledger transaction
+      const tx = await WalletTransaction.create({
+        agencyId: updatedAgency._id,
+        lotId: `DEBIT-${Date.now().toString(36).toUpperCase()}`,
+        type: 'debit',
+        amountRupees,
+        remainingAmountRupees: 0,
+        balanceAfterRupees: newBalance,
+        source: 'wallet_debit',
+        description,
+        isExpired: false,
+      });
+
+      return { transaction: tx, newBalance };
     });
-
-    return { transaction: tx, newBalance };
   }
 
   /**
    * Expire wallet credit lots past 60 days strictly using remaining unspent balance.
    */
   static async expireOverdueCreditLots(agencyId?: string) {
-    const now = new Date();
-    const query: any = {
-      type: 'credit',
-      isExpired: false,
-      expiryDate: { $lte: now },
-    };
-    if (agencyId) query.agencyId = agencyId;
+    return financialTransaction(async () => {
+      const now = new Date();
+      const query: any = {
+        type: 'credit',
+        isExpired: false,
+        expiryDate: { $lte: now },
+      };
+      if (agencyId) query.agencyId = agencyId;
 
-    const expiredLots = await WalletTransaction.find(query);
-    let totalDeducted = 0;
+      const expiredLots = await WalletTransaction.find(query);
+      let totalDeducted = 0;
 
-    for (const lot of expiredLots) {
-      lot.isExpired = true;
-      const unspentLotAmount = lot.remainingAmountRupees;
-      lot.remainingAmountRupees = 0;
-      await lot.save();
+      for (const lot of expiredLots) {
+        lot.isExpired = true;
+        const unspentLotAmount = lot.remainingAmountRupees;
+        lot.remainingAmountRupees = 0;
+        await lot.save();
 
-      // Only deduct the unspent portion of this lot from agency balance
-      if (unspentLotAmount > 0) {
-        const agency = await Agency.findById(lot.agencyId);
-        if (agency && agency.walletBalanceRupees > 0) {
-          const deductAmount = Math.min(agency.walletBalanceRupees, unspentLotAmount);
-          agency.walletBalanceRupees -= deductAmount;
-          totalDeducted += deductAmount;
-          await agency.save();
+        // Only deduct the unspent portion of this lot from agency balance
+        if (unspentLotAmount > 0) {
+          const agency = await Agency.findById(lot.agencyId);
+          if (agency && agency.walletBalanceRupees > 0) {
+            const deductAmount = Math.min(agency.walletBalanceRupees, unspentLotAmount);
+            agency.walletBalanceRupees -= deductAmount;
+            totalDeducted += deductAmount;
+            await agency.save();
 
-          await WalletTransaction.create({
-            agencyId: agency._id,
-            lotId: `EXPIRED-${lot.lotId}`,
-            type: 'debit',
-            amountRupees: deductAmount,
-            remainingAmountRupees: 0,
-            balanceAfterRupees: agency.walletBalanceRupees,
-            source: 'credit_expiry',
-            description: `Automatic expiration of unspent credit lot ${lot.lotId} after 60-day validity.`,
-            isExpired: true,
-          });
+            await WalletTransaction.create({
+              agencyId: agency._id,
+              lotId: `EXPIRED-${lot.lotId}`,
+              type: 'debit',
+              amountRupees: deductAmount,
+              remainingAmountRupees: 0,
+              balanceAfterRupees: agency.walletBalanceRupees,
+              source: 'credit_expiry',
+              description: `Automatic expiration of unspent credit lot ${lot.lotId} after 60-day validity.`,
+              isExpired: true,
+            });
 
-          // Notification to agency
-          await Notification.create({
-            userId: agency._id,
-            userRole: 'agency_admin',
-            title: 'Wallet Credit Expired',
-            message: `Credit lot ${lot.lotId} of ₹${deductAmount} has expired after 60 days.`,
-            type: 'warning',
-          });
+            // Notification to agency
+            await Notification.create({
+              userId: agency._id,
+              userRole: 'agency_admin',
+              title: 'Wallet Credit Expired',
+              message: `Credit lot ${lot.lotId} of ₹${deductAmount} has expired after 60 days.`,
+              type: 'warning',
+            });
+          }
         }
       }
-    }
 
-    return { expiredLotsCount: expiredLots.length, totalDeductedRupees: totalDeducted };
+      return { expiredLotsCount: expiredLots.length, totalDeductedRupees: totalDeducted };
+    });
   }
 
   /**

@@ -15,6 +15,7 @@ export interface IAgency extends Document {
   availableSlots: number;
   totalSlotsPurchased: number;
   walletBalanceRupees: number;
+  admissionRevision?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -78,6 +79,7 @@ const AgencySchema = new Schema<IAgency>(
       type: Number,
       default: 0,
     },
+    admissionRevision: Number,
     walletBalanceRupees: {
       type: Number,
       default: 0,

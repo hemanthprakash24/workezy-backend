@@ -171,8 +171,11 @@ describe('Phase 6 & 27: Isolated Large-Scale Synthetic Load Benchmark', () => {
 
     const pdfBuf = Buffer.from('%PDF-1.4\nSynthetic Candidate\n%%EOF');
     const t0 = Date.now();
-    const reqs = Array.from({ length: 200 }, (_, i) => {
-      const uid = new mongoose.Types.ObjectId().toString();
+    const fixtures=await User.insertMany(Array.from({length:200},(_,i)=>({
+      fullName:'Synthetic User',email:`http${i}@test.com`,role:ROLES.CANDIDATE
+    })));
+    const reqs = fixtures.map((user, i) => {
+      const uid = String(user._id);
       const tok = generateToken({ userId: uid, email: `http${i}@test.com`, role: ROLES.CANDIDATE });
       return request(miniApp)
         .post('/api/candidates/upload-resume?async=true')
@@ -190,3 +193,4 @@ describe('Phase 6 & 27: Isolated Large-Scale Synthetic Load Benchmark', () => {
     expect(ok202).toBe(200);
   }, 60000);
 });
+import { User } from '../models/User.js';

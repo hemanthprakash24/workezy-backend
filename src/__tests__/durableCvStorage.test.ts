@@ -6,6 +6,7 @@ import app from '../index.js';
 import { generateToken } from '../utils/jwt.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateMatch } from '../models/CandidateMatch.js';
+import { CandidateExtraction } from '../services/candidateAllowance.js';
 import { JobApplication } from '../models/JobApplication.js';
 import { StorageServiceFactory, IStorageService, UploadedFileResult } from '../services/storageService.js';
 import { ResumeParserService } from '../services/resumeParser.js';
@@ -81,9 +82,12 @@ describe('P0-1: Durable CV Storage & Retrieval Validation Suite', () => {
     }
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.restoreAllMocks();
     StorageServiceFactory.reset();
+    if (mongoose.connection.readyState === 1) {
+      await CandidateExtraction.deleteMany({});
+    }
 
     vi.spyOn(ResumeParserService, 'parseResumeIntelligence').mockResolvedValue({
       fullName: 'Hemanth P',

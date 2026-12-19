@@ -5,6 +5,7 @@ import { SystemSettings } from '../models/SystemSettings.js';
 import { ExtractionQueueService } from './extractionQueueService.js';
 import { ResumeParserService } from './resumeParser.js';
 import { JDIntelligenceService } from './jdIntelligence.js';
+import { premiumAccess } from './premiumAccess.js';
 import { StorageServiceFactory } from './storageService.js';
 import { Candidate } from '../models/Candidate.js';
 
@@ -159,6 +160,12 @@ export class ExtractionWorker {
     try {
       const title = String(job.payload?.title || '');
       const description = String(job.payload?.description || '');
+      const access = await premiumAccess(job.payload?.agencyId, job.ownerId, String(job.documentId), 'jd', job.documentVersion);
+      if (!access || title.trim() !== access.requirement.title.trim() || description.trim() !== access.requirement.description.trim()) {
+        await ExtractionQueueService.deferOrFailJob(job.jobId, job.fencingToken, 'ACCESS_EXPIRED',
+          'The paid requirement or recruiter authorization has changed.', { permanent:true });
+        return;
+      }
       if (!description.trim()) {
         await ExtractionQueueService.deferOrFailJob(job.jobId, job.fencingToken, 'MISSING_JD_TEXT', 'Empty JD text.', {
           permanent: true,

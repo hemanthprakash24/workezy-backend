@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IProfilePackage extends Document {
+  requirementVersion?: number;
   _id: mongoose.Types.ObjectId;
   agencyId: mongoose.Types.ObjectId;
   requirementId: mongoose.Types.ObjectId;
@@ -17,6 +18,7 @@ export interface IProfilePackage extends Document {
 
 const ProfilePackageSchema = new Schema<IProfilePackage>(
   {
+    requirementVersion: {type:Number, min:1, default:1},
     agencyId: {
       type: Schema.Types.ObjectId,
       ref: 'Agency',

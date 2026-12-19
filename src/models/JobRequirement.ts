@@ -2,6 +2,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 import { REQUIREMENT_STATUS, RequirementStatus } from '../config/constants.js';
 
 export interface IJobRequirement extends Document {
+  intelligenceVersion?: number;
   _id: mongoose.Types.ObjectId;
   agencyId: mongoose.Types.ObjectId;
   clientId?: mongoose.Types.ObjectId | null;
@@ -116,6 +117,7 @@ export interface IJobRequirement extends Document {
 
 const JobRequirementSchema = new Schema<IJobRequirement>(
   {
+    intelligenceVersion: {type:Number, min:1, default:1},
     agencyId: {
       type: Schema.Types.ObjectId,
       ref: 'Agency',

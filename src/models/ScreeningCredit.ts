@@ -13,6 +13,12 @@ export interface IScreeningCreditLot extends Document {
   _id: mongoose.Types.ObjectId;
   agencyId: mongoose.Types.ObjectId;
   source: ScreeningPackageType;
+  requirementId?: mongoose.Types.ObjectId;
+  requirementVersion?: number;
+  scopeSource?: 'private_cv' | 'external_app' | 'inbound_email';
+  resultAllowance?: number;
+  remainingResults?: number;
+  resultExpiresAt?: Date;
   totalCredits: number;
   remainingCredits: number;
   reservedCredits: number;
@@ -33,6 +39,12 @@ const ScreeningCreditLotSchema = new Schema<IScreeningCreditLot>(
       enum: ['trial_10', 'screen_50', 'screen_100', 'screen_250', 'screen_500', 'screen_1000', 'admin_grant'],
       required: true,
     },
+    requirementId: { type: Schema.Types.ObjectId, ref: 'JobRequirement' },
+    requirementVersion: Number,
+    scopeSource: { type: String, enum: ['private_cv', 'external_app', 'inbound_email'] },
+    resultAllowance: { type: Number, min: 0 },
+    remainingResults: { type: Number, min: 0 },
+    resultExpiresAt: Date,
     totalCredits: { type: Number, required: true, min: 1 },
     remainingCredits: { type: Number, required: true, min: 0 },
     reservedCredits: { type: Number, default: 0, min: 0 },

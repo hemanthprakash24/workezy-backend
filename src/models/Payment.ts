@@ -8,7 +8,7 @@ export interface IPayment extends Document {
   userId: mongoose.Types.ObjectId;
   agencyId?: mongoose.Types.ObjectId;
   candidateId?: mongoose.Types.ObjectId;
-  itemType: 'requirement_slots' | 'profile_package' | 'screening_package' | 'job_assist' | 'wallet_topup' | 'academy_course_purchase';
+  itemType: 'result_addon' | 'membership' | 'requirement_slots' | 'profile_package' | 'screening_package' | 'job_assist' | 'wallet_topup' | 'academy_course_purchase';
   itemId?: string;
   amountRupees: number;
   gstAmountRupees: number;
@@ -65,7 +65,7 @@ const PaymentSchema = new Schema<IPayment>(
     },
     itemType: {
       type: String,
-      enum: ['requirement_slots', 'profile_package', 'screening_package', 'job_assist', 'wallet_topup', 'academy_course_purchase'],
+      enum: ['result_addon','membership', 'requirement_slots', 'profile_package', 'screening_package', 'job_assist', 'wallet_topup', 'academy_course_purchase'],
       required: true,
       index: true,
     },

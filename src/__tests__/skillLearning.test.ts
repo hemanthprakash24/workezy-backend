@@ -1,3 +1,4 @@
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import mongoose from 'mongoose';
 import { SkillKnowledgeService } from '../services/skillKnowledgeService.js';
@@ -7,7 +8,7 @@ import { MatchingEngine } from '../services/matchingEngine.js';
 describe('Skill Knowledge Base & Self-Learning Engine', () => {
   beforeAll(async () => {
     try {
-      await mongoose.connect('mongodb://127.0.0.1:27017/workessy_test', {
+      await mongoose.connect(isolatedDatabase('workessy_test'), {
         serverSelectionTimeoutMS: 2000,
       });
     } catch {

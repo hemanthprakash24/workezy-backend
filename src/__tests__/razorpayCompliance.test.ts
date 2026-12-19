@@ -3,7 +3,7 @@ import express from 'express';
 import crypto from 'crypto';
 import request from 'supertest';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import paymentRoutes from '../routes/payment.routes.js';
 import supportRoutes from '../routes/support.routes.js';
 import academyRoutes from '../routes/academy.routes.js';
@@ -20,7 +20,6 @@ import { SystemSettings } from '../models/SystemSettings.js';
 import { AcademyCourse, AcademyEnrollment } from '../models/Academy.js';
 
 describe('Workezzy Razorpay Compliance, Support & Refund Workflow Suite', () => {
-  let mongod: MongoMemoryServer;
   const app = express();
   app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
   app.use(express.json());
@@ -36,8 +35,7 @@ describe('Workezzy Razorpay Compliance, Support & Refund Workflow Suite', () => 
   let agencyToken: string;
 
   beforeAll(async () => {
-    mongod = await MongoMemoryServer.create();
-    await mongoose.connect(mongod.getUri());
+    await mongoose.connect(isolatedDatabase('compliance'));
     await seedAcademyCatalog();
 
     const [learner, other, admin, agencyUser] = await Promise.all([
@@ -92,7 +90,6 @@ describe('Workezzy Razorpay Compliance, Support & Refund Workflow Suite', () => 
 
   afterAll(async () => {
     await mongoose.disconnect();
-    await mongod.stop();
   });
 
   beforeEach(async () => {

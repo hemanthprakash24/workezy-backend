@@ -16,14 +16,11 @@ import { BillingService } from '../services/billingService.js';
 import { RazorpayService } from '../services/razorpayService.js';
 import { StorageServiceFactory } from '../services/storageService.js';
 import { ResumeParserService } from '../services/resumeParser.js';
+import { generateToken } from '../utils/jwt.js';
 import { ROLES } from '../config/constants.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'workessy_dev_secret_key_change_in_prod';
-
 function signAgencyToken(agencyId: string, userId = new mongoose.Types.ObjectId().toString()) {
-  return jwt.sign({ userId, email: `rec-${agencyId.slice(-4)}@agency.com`, role: ROLES.AGENCY_ADMIN, agencyId }, JWT_SECRET, {
-    expiresIn: '1h',
-  });
+  return generateToken({ userId, email: `rec-${agencyId.slice(-4)}@agency.com`, role: ROLES.AGENCY_ADMIN, agencyId });
 }
 
 describe('Private CV Security, Screening Credits & Billing Acceptance Suite', () => {
@@ -38,7 +35,7 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     const foreignCvId = new mongoose.Types.ObjectId().toString();
 
     const findSpy = vi.spyOn(PrivateAgencyCandidate, 'find').mockReturnValue({
-      sort: () => ({ limit: () => ({ lean: async () => [] }) }),
+      select: () => ({ sort: () => ({ limit: () => ({ lean: async () => [] }) }) }),
     } as any);
     await request(app).get('/api/agency/private-cvs').set('Authorization', `Bearer ${tokenA}`).expect(200);
     expect(findSpy).toHaveBeenCalledWith(expect.objectContaining({ agencyId: agencyA }));
@@ -63,7 +60,7 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     const matchRes = await request(app)
       .post(`/api/agency/private-cvs/match/${new mongoose.Types.ObjectId().toString()}`)
       .set('Authorization', `Bearer ${tokenA}`);
-    expect(matchRes.status).toBe(404);
+    expect(matchRes.status).toBe(403);
     expect(agencyA).not.toBe(agencyB);
   });
 
@@ -89,8 +86,8 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     } as any);
 
     const res = await request(app).post(`/api/agency/private-cvs/match/${reqId}`).set('Authorization', `Bearer ${token}`);
-    expect(res.status).toBe(200);
-    expect(res.body.totalEvaluated).toBe(1);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('REMATCH_UNAVAILABLE');
     expect(candSpy).not.toHaveBeenCalled();
   });
 
@@ -269,7 +266,7 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
 
     expect(verifyRes.status).toBe(200);
     expect(verifyRes.body.success).toBe(true);
-    expect(allocSpy).toHaveBeenCalledWith(agencyId, 'screen_50', userId);
+    expect(allocSpy).toHaveBeenCalledWith(agencyId, 'screen_50', userId, expect.any(Object));
   });
 
   it('enforces Talent Search entitlement (402 when unpaid) and zero complimentary slots on agency registration', async () => {

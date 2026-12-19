@@ -639,7 +639,9 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) => {
     if (user.role === ROLES.CANDIDATE) {
       extra.candidate = await Candidate.findOne({ userId: user._id });
     } else if (user.agencyId) {
-      extra.agency = await Agency.findById(user.agencyId);
+      extra.agency = await Agency.findById(user.agencyId).select(
+        req.organization?.permissions.includes('finance') ? '' : 'name city verificationStatus'
+      );
     }
 
     res.json({

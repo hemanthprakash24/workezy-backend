@@ -1,6 +1,7 @@
+import { financialTransaction } from './financialTransaction.js';
 import mongoose from 'mongoose';
 import { ScreeningCreditLot, ScreeningCreditReservation, ScreeningPackageType } from '../models/ScreeningCredit.js';
-import { Agency } from '../models/Agency.js';
+import { JobRequirement } from '../models/JobRequirement.js';
 import { BillingService } from './billingService.js';
 import { SYSTEM_DEFAULTS } from '../config/constants.js';
 
@@ -21,7 +22,7 @@ export class ScreeningCreditService {
 
     for (const lot of lots) {
       if (lot.source === 'trial_10') trialClaimed = true;
-      totalPurchasedCredits += lot.totalCredits;
+      if (lot.source !== 'trial_10' && lot.source !== 'admin_grant') totalPurchasedCredits += lot.totalCredits;
       if (lot.status === 'active') {
         availableCredits += lot.remainingCredits;
         reservedCredits += lot.reservedCredits;
@@ -36,6 +37,7 @@ export class ScreeningCreditService {
       availableCredits,
       reservedCredits,
       totalPurchasedCredits,
+      historicalComplimentaryCredits: lots.filter(l => l.source === 'trial_10').reduce((n,l) => n + l.totalCredits, 0),
       trialClaimed,
       lots,
     };
@@ -53,7 +55,7 @@ export class ScreeningCreditService {
       screen_500: { credits: 500, basePrice: Number(pricing.screeningPackage500PriceRupees ?? SYSTEM_DEFAULTS.DEFAULT_SCREENING_500_PRICE) },
       screen_1000: { credits: 1000, basePrice: Number(pricing.screeningPackage1000PriceRupees ?? SYSTEM_DEFAULTS.DEFAULT_SCREENING_1000_PRICE) },
     };
-    const spec = map[packageType];
+    const spec = Object.hasOwn(map, packageType) ? map[packageType] : null;
     if (!spec) throw new Error('Invalid screening package type.');
     return spec;
   }
@@ -62,7 +64,7 @@ export class ScreeningCreditService {
     agencyId: string,
     packageType: Exclude<ScreeningPackageType, 'trial_10' | 'admin_grant'>,
     userId: string,
-    options?: { isAdminGrant?: boolean }
+    options?: { isAdminGrant?: boolean; requirementId?: string; scopeSource?: 'private_cv'|'external_app'|'inbound_email' }
   ) {
     const pricing = await BillingService.getPricingSettings();
     if (!options?.isAdminGrant && !pricing.launchControls?.paidScreeningEnabled) {
@@ -70,10 +72,19 @@ export class ScreeningCreditService {
     }
 
     const { credits, basePrice } = this.resolveScreeningPackageSpec(packageType, pricing);
+    const scopeSource = options?.scopeSource;
+    if (!options?.requirementId || !scopeSource) throw new Error('Requirement and source required for screening.');
+    const job = await JobRequirement.findOne({ _id: options.requirementId, agencyId });
+    if (!job) throw new Error('Requirement not found or access denied.');
+    const resultAllowance = (pricing.screeningResultLimits ?? [15,15,25,40,75])[[50,100,250,500,1000].indexOf(credits)];
+    if (!Number.isSafeInteger(resultAllowance) || resultAllowance <= 0 || resultAllowance > credits)
+      throw new Error('Invalid screening result allowance.');
     const bill = BillingService.calculateGST(basePrice, pricing.gstRatePercent);
 
     const lot = await ScreeningCreditLot.create({
       agencyId,
+      requirementId:job._id, requirementVersion:job.intelligenceVersion ?? 1, scopeSource,
+      resultAllowance, remainingResults: resultAllowance, resultExpiresAt: new Date(Date.now()+30*86400000),
       source: options?.isAdminGrant ? 'admin_grant' : packageType,
       totalCredits: credits,
       remainingCredits: credits,
@@ -95,93 +106,99 @@ export class ScreeningCreditService {
     agencyId: string,
     idempotencyKey: string,
     purpose: 'private_cv' | 'external_app' | 'inbound_email',
-    fileHash?: string
+    fileHash?: string,
+    scope?: { requirementId:string; requirementVersion:number }
   ) {
-    const existing = await ScreeningCreditReservation.findOne({ idempotencyKey });
-    if (existing) {
-      return existing;
-    }
+    return financialTransaction(async () => {
+      const existing = await ScreeningCreditReservation.findOne({ idempotencyKey });
+      if (existing && (String(existing.agencyId) !== agencyId || existing.purpose !== purpose || existing.fileHash !== fileHash))
+        throw new Error('Screening reservation scope mismatch.');
+      if (existing && existing.status !== 'released') throw new Error('Screening already reserved or consumed.');
 
-    const now = new Date();
-    const lot = await ScreeningCreditLot.findOneAndUpdate(
-      {
-        agencyId: new mongoose.Types.ObjectId(agencyId),
-        status: 'active',
-        remainingCredits: { $gte: 1 },
-        $or: [{ expiryDate: { $exists: false } }, { expiryDate: null }, { expiryDate: { $gt: now } }],
-      },
-      {
-        $inc: { remainingCredits: -1, reservedCredits: 1 },
-      },
-      { new: true, sort: { createdAt: 1 } }
-    );
+      const now = new Date();
+      const lot = await ScreeningCreditLot.findOneAndUpdate(
+        {
+          agencyId: new mongoose.Types.ObjectId(agencyId),
+          status: 'active',
+          remainingCredits: { $gte: 1 },
+          $and: [{ $or: [
+            {requirementId:{$exists:false}, scopeSource:{$exists:false}, resultAllowance:{$exists:false}},
+            ...(scope ? [{ requirementId:scope.requirementId, requirementVersion:scope.requirementVersion, scopeSource:purpose }] : [])
+          ] }],
+          $or: [{ expiryDate: { $exists: false } }, { expiryDate: null }, { expiryDate: { $gt: now } }],
+        },
+        {
+          $inc: { remainingCredits: -1, reservedCredits: 1 },
+        },
+        { new: true, sort: { createdAt: 1 } }
+      );
 
-    if (!lot) {
-      throw new Error('Insufficient screening credits. Please claim your free trial or add screening credits.');
-    }
-
-    try {
-      const reservation = await ScreeningCreditReservation.create({
-        agencyId,
-        lotId: lot._id,
-        idempotencyKey,
-        purpose,
-        fileHash,
-        credits: 1,
-        status: 'reserved',
-      });
-      return reservation;
-    } catch (err: any) {
-      // Compensate if duplicate key race occurred
-      await ScreeningCreditLot.findByIdAndUpdate(lot._id, {
-        $inc: { remainingCredits: 1, reservedCredits: -1 },
-      });
-      if (err?.code === 11000) {
-        const dup = await ScreeningCreditReservation.findOne({ idempotencyKey });
-        if (dup) return dup;
+      if (!lot) {
+        throw new Error('Insufficient screening credits. Please add eligible screening credits.');
       }
-      throw err;
-    }
+
+      if (existing) {
+        const reservation = await ScreeningCreditReservation.findOneAndUpdate(
+          { _id:existing._id, status:'released' },
+          { $set:{lotId:lot._id,status:'reserved'}, $unset:{settledAt:1} }, { new:true }
+        );
+        if (!reservation) throw new Error('Screening reservation conflict.');
+        return reservation;
+      }
+      return ScreeningCreditReservation.create({
+          agencyId,
+          lotId: lot._id,
+          idempotencyKey,
+          purpose,
+          fileHash,
+          credits: 1,
+          status: 'reserved',
+        });
+    });
   }
 
   /**
    * Finalizes a reserved credit only after successful, usable extraction.
    */
   static async consumeReservation(idempotencyKey: string, targetId?: string) {
-    const reservation = await ScreeningCreditReservation.findOneAndUpdate(
-      { idempotencyKey, status: 'reserved' },
-      { $set: { status: 'consumed', targetId, settledAt: new Date() } },
-      { new: true }
-    );
-    if (!reservation) return null;
+    return financialTransaction(async () => {
+      const reservation = await ScreeningCreditReservation.findOneAndUpdate(
+        { idempotencyKey, status: 'reserved' },
+        { $set: { status: 'consumed', targetId, settledAt: new Date() } },
+        { new: true }
+      );
+      if (!reservation) return null;
 
-    const updatedLot = await ScreeningCreditLot.findByIdAndUpdate(
-      reservation.lotId,
-      { $inc: { reservedCredits: -1 } },
-      { new: true }
-    );
-    if (updatedLot && updatedLot.remainingCredits <= 0 && updatedLot.reservedCredits <= 0) {
-      updatedLot.status = 'exhausted';
-      await updatedLot.save();
-    }
-    return reservation;
+      const updatedLot = await ScreeningCreditLot.findByIdAndUpdate(
+        reservation.lotId,
+        { $inc: { reservedCredits: -1 } },
+        { new: true }
+      );
+      if (updatedLot && updatedLot.remainingCredits <= 0 && updatedLot.reservedCredits <= 0) {
+        updatedLot.status = 'exhausted';
+        await updatedLot.save();
+      }
+      return reservation;
+    });
   }
 
   /**
    * Releases a reserved credit on failed or cancelled extraction.
    */
   static async releaseReservation(idempotencyKey: string) {
-    const reservation = await ScreeningCreditReservation.findOneAndUpdate(
-      { idempotencyKey, status: 'reserved' },
-      { $set: { status: 'released', settledAt: new Date() } },
-      { new: true }
-    );
-    if (!reservation) return null;
+    return financialTransaction(async () => {
+      const reservation = await ScreeningCreditReservation.findOneAndUpdate(
+        { idempotencyKey, status: 'reserved' },
+        { $set: { status: 'released', settledAt: new Date() } },
+        { new: true }
+      );
+      if (!reservation) return null;
 
-    await ScreeningCreditLot.findByIdAndUpdate(reservation.lotId, {
-      $inc: { remainingCredits: 1, reservedCredits: -1 },
-      $set: { status: 'active' },
+      await ScreeningCreditLot.findByIdAndUpdate(reservation.lotId, {
+        $inc: { remainingCredits: 1, reservedCredits: -1 },
+        $set: { status: 'active' },
+      });
+      return reservation;
     });
-    return reservation;
   }
 }
