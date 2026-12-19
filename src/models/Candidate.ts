@@ -15,6 +15,16 @@ export interface ICandidatePreferences {
   noticePeriodDays?: number;
   openToRemote: boolean;
   preferredEmploymentType: 'full_time' | 'contract' | 'any';
+  lastWorkingDate?: Date;
+  preferredDesignation?: string;
+  workModePreference?: 'remote' | 'hybrid' | 'office' | 'any' | 'unknown';
+  relocationWillingness?: 'yes' | 'no' | 'conditional' | 'unknown';
+  interviewAvailability?: string;
+  careerAspirations?: string;
+  availabilityStatus?: 'active' | 'passive' | 'unavailable' | 'unknown';
+  opportunityInterest?: 'high' | 'selective' | 'not_interested' | 'unknown';
+  intentUpdatedAt?: Date;
+  intentFieldTimestamps?: Record<string, Date>;
 }
 
 export interface IProfileSnapshot {
@@ -285,6 +295,35 @@ const CandidateSchema = new Schema<ICandidate>(
         type: String,
         enum: ['full_time', 'contract', 'any'],
         default: 'full_time',
+      },
+      lastWorkingDate: Date,
+      preferredDesignation: String,
+      workModePreference: {
+        type: String,
+        enum: ['remote', 'hybrid', 'office', 'any', 'unknown'],
+        default: 'unknown',
+      },
+      relocationWillingness: {
+        type: String,
+        enum: ['yes', 'no', 'conditional', 'unknown'],
+        default: 'unknown',
+      },
+      interviewAvailability: String,
+      careerAspirations: String,
+      availabilityStatus: {
+        type: String,
+        enum: ['active', 'passive', 'unavailable', 'unknown'],
+        default: 'unknown',
+      },
+      opportunityInterest: {
+        type: String,
+        enum: ['high', 'selective', 'not_interested', 'unknown'],
+        default: 'unknown',
+      },
+      intentUpdatedAt: Date,
+      intentFieldTimestamps: {
+        type: Schema.Types.Mixed,
+        default: {},
       },
     },
     hasActiveJobAssist: {

@@ -54,6 +54,17 @@ describe('Workessy Pilot Completion — Forensic Verification Suite', () => {
       const uri = isolatedDatabase('workessy_test');
       await mongoose.connect(uri);
     }
+    await Promise.all([
+      Candidate.createCollection().catch(() => {}),
+      CandidateSkill.createCollection().catch(() => {}),
+      CandidateProject.createCollection().catch(() => {}),
+      CandidateMatch.createCollection().catch(() => {}),
+      JobApplication.createCollection().catch(() => {}),
+      Subscription.createCollection().catch(() => {}),
+      Payment.createCollection().catch(() => {}),
+      AuditLog.createCollection().catch(() => {}),
+      User.createCollection().catch(() => {}),
+    ]);
   });
 
   // ==========================================================

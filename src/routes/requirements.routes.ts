@@ -36,6 +36,7 @@ import { createWithinCapacity } from '../services/organizationService.js';
 import { ScreeningCreditLot } from '../models/ScreeningCredit.js';
 import { financialTransaction } from '../services/financialTransaction.js';
 import { screeningResults, recordResult } from '../services/screeningResults.js';
+import { triggerShortlistConfirmation } from '../services/candidateConfirmationService.js';
 
 const premiumRequired = {success:false,code:'SERVICE_REQUIRED',message:'Activate a service on this requirement first.'};
 
@@ -2115,6 +2116,15 @@ router.patch(
         return res.status(404).json({ success: false, message: 'Candidate match not found.' });
       }
 
+      if (recruiterStatus === 'shortlisted' && mongoose.connection.readyState === 1 && (mongoose.connection as any).client) {
+        await triggerShortlistConfirmation({
+          candidateId: String(candidateId),
+          agencyId: String(req.user!.agencyId),
+          requirementId: String(reqId),
+          sourceType: 'talent_search',
+        }).catch(() => {});
+      }
+
       res.json({
         success: true,
         recruiterStatus: updated.recruiterStatus,
@@ -2231,6 +2241,15 @@ router.patch(
           timestamp: new Date(),
         },
       });
+
+      if (status === 'shortlisted' && mongoose.connection.readyState === 1 && (mongoose.connection as any).client) {
+        await triggerShortlistConfirmation({
+          candidateId: application.candidateId.toString(),
+          agencyId: String(req.user!.agencyId),
+          requirementId: String(reqId),
+          sourceType: 'job_application',
+        }).catch(() => {});
+      }
 
       res.json({
         success: true,

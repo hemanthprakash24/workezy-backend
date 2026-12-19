@@ -24,6 +24,12 @@ import { StorageServiceFactory } from '../services/storageService.js';
 import { Subscription } from '../models/Subscription.js';
 import { Payment } from '../models/Payment.js';
 import { validateFileContent } from '../utils/fileValidation.js';
+import { buildSkillPassport } from '../services/skillPassportService.js';
+import { analyzeCandidateConsistency, recordCandidateClarification } from '../services/cvConsistencyService.js';
+import {
+  getAvailabilityConfirmationStatus,
+  respondToAvailabilityConfirmation,
+} from '../services/candidateConfirmationService.js';
 import { computeSha256 } from '../services/extractionCacheService.js';
 import { ExtractionQueueService } from '../services/extractionQueueService.js';
 import { ExtractionJob } from '../models/ExtractionJob.js';
@@ -686,18 +692,9 @@ router.delete('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req:
       topologyType === 'LoadBalanced';
 
     if (supportsTransactions) {
-      let session: mongoose.ClientSession | null = null;
       try {
-        session = await mongoose.startSession();
-        session.startTransaction();
-        await runCascade({ session });
-        await session.commitTransaction();
+        await runWithOptionalTransaction(async (session) => runCascade({ session }));
       } catch (txErr: any) {
-        if (session) {
-          try {
-            await session.abortTransaction();
-          } catch (_) {}
-        }
         console.error(
           `[Candidate Deletion] Transaction failed for ${candidateId}: ${txErr.message}`
         );
@@ -706,12 +703,6 @@ router.delete('/profile', requireAuth, requireRole(ROLES.CANDIDATE), async (req:
           message: 'Failed to safely delete candidate profile. Database changes rolled back.',
           error: txErr.message,
         });
-      } finally {
-        if (session) {
-          try {
-            await session.endSession();
-          } catch (_) {}
-        }
       }
     } else {
       // Standalone MongoDB (local dev / CI without replica set): Execute clean sequential cascade
@@ -1307,6 +1298,122 @@ router.get('/documents/:candidateId/resume', requireAuth, async (req: Authentica
     }
 
     res.status(404).json({ success: false, message: 'Document file not found on server.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 10. Workezzy 2.0 Candidate Skill Passport, Live Intent, Consistency & Availability Confirmation
+router.get('/passport', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+
+    const [passport, availabilityConfirmation] = await Promise.all([
+      buildSkillPassport(String(candidate._id)),
+      getAvailabilityConfirmationStatus(String(candidate._id)),
+    ]);
+    res.json({ success: true, passport, availabilityConfirmation });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/passport/snapshot', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    const passport = await buildSkillPassport(String(candidate._id), { persistSnapshot: true });
+    res.status(201).json({ success: true, passport });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/intent', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+
+    const now = new Date();
+    const allowedKeys = [
+      'currentSalaryLPA',
+      'expectedSalaryLPA',
+      'noticePeriodDays',
+      'lastWorkingDate',
+      'preferredDesignation',
+      'targetLocations',
+      'workModePreference',
+      'relocationWillingness',
+      'preferredEmploymentType',
+      'interviewAvailability',
+      'careerAspirations',
+      'availabilityStatus',
+      'opportunityInterest',
+    ] as const;
+
+    const updates: Record<string, any> = {
+      'preferences.intentUpdatedAt': now,
+      lastActiveAt: now,
+    };
+    for (const key of allowedKeys) {
+      if (req.body[key] !== undefined) {
+        updates[`preferences.${key}`] = req.body[key];
+        updates[`preferences.intentFieldTimestamps.${key}`] = now;
+      }
+    }
+
+    const updated = await Candidate.findByIdAndUpdate(candidate._id, { $set: updates }, { new: true });
+    res.json({ success: true, preferences: updated?.preferences, updatedAt: now });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/consistency', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    const report = await analyzeCandidateConsistency(String(candidate._id));
+    res.json({ success: true, report });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/consistency/clarify', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    const { issueCode, explanation } = req.body;
+    const result = await recordCandidateClarification(String(candidate._id), String(issueCode || 'GENERAL'), String(explanation || ''));
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/availability-confirmation', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    const status = await getAvailabilityConfirmationStatus(String(candidate._id));
+    res.json({ success: true, availabilityConfirmation: status });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/availability-confirmation/respond', requireAuth, requireRole(ROLES.CANDIDATE), async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidate = await Candidate.findOne({ userId: req.user?.userId });
+    if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
+    const { response } = req.body;
+    if (!['active_looking', 'not_looking'].includes(response)) {
+      return res.status(400).json({ success: false, message: 'Response must be active_looking or not_looking.' });
+    }
+    const result = await respondToAvailabilityConfirmation(String(candidate._id), response);
+    res.json({ success: true, availabilityConfirmation: result });
   } catch (err) {
     next(err);
   }

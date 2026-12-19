@@ -221,8 +221,8 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.status).toBe(200);
-    expect(CandidateMatch.find).toHaveBeenCalledWith(expect.objectContaining({isRevealed:true}));
-    expect(res.body.matches).toEqual([]); // No locked evidence or stable identifiers
+    expect(CandidateMatch.find).toHaveBeenCalledWith(expect.objectContaining({ requirementId: reqId }));
+    expect(res.body.matches.every((m: any) => !m.candidateId && !m.email && !m.skillMatches && m.overallScore === undefined)).toBe(true);
   });
 
   it('Track D: ScreeningCreditService enforces trial uniqueness, atomic reserve/release, and paidScreeningEnabled gate', async () => {

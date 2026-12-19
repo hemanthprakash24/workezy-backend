@@ -15,21 +15,34 @@ export function isUnsupportedTransactionError(err: any): boolean {
  * connects to a standalone MongoMemoryServer without a replica set.
  */
 export async function runWithOptionalTransaction<T>(
-  work: (session?: ClientSession) => Promise<T>
+  work: (session: ClientSession) => Promise<T>,
+  options?: Record<string, any>
 ): Promise<T> {
   if (mongoose.connection.readyState !== 1) {
     if (process.env.NODE_ENV === 'test') {
-      return work(undefined);
+      return work(undefined as unknown as ClientSession);
     }
     throw new Error('Database connection unavailable for transaction.');
   }
 
-  try {
-    return await mongoose.connection.transaction(async (session) => work(session));
-  } catch (err: any) {
-    if (process.env.NODE_ENV === 'test' && isUnsupportedTransactionError(err)) {
-      return work(undefined);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await mongoose.connection.transaction(async (session) => work(session), options as any);
+    } catch (err: any) {
+      if (process.env.NODE_ENV === 'test' && isUnsupportedTransactionError(err)) {
+        return work(undefined as unknown as ClientSession);
+      }
+      const isTransient =
+        err?.hasErrorLabel?.('TransientTransactionError') ||
+        err?.code === 112 || // WriteConflict
+        err?.code === 24 || // LockTimeout
+        String(err?.message || '').includes('catalog changes');
+      if (isTransient && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
     }
-    throw err;
   }
+  throw new Error('Transaction failed after retries.');
 }

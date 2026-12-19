@@ -27,11 +27,11 @@ export async function financialTransaction<T>(work: () => Promise<T>): Promise<T
   }
 }
 
-export function financialSession() {
+export function financialSession(): mongoose.ClientSession {
   const session = active.getStore();
   if (session?.inTransaction()) return session;
   if ((process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') && (mongoose.connection.readyState === 0 || standaloneTestFallbackActive)) {
-    return undefined;
+    return undefined as unknown as mongoose.ClientSession;
   }
   throw new Error('Financial transaction required.');
 }
