@@ -75,11 +75,11 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
     },
     screeningTrialCredits: {
       type: Number,
-      default: SYSTEM_DEFAULTS.DEFAULT_SCREENING_TRIAL_CREDITS,
+      default: 0,
     },
     externalAppFreeAllowance: {
       type: Number,
-      default: SYSTEM_DEFAULTS.DEFAULT_EXTERNAL_APP_ALLOWANCE,
+      default: 0,
     },
     screeningPackage50PriceRupees: {
       type: Number,

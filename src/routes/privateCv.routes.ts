@@ -36,21 +36,13 @@ router.get('/credits', async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-// 2. Claim One-Time Free Trial (10 CVs)
-router.post('/credits/claim-trial', async (req: AuthenticatedRequest, res, next) => {
-  try {
-    const lot = await ScreeningCreditService.claimFreeTrial(req.user!.agencyId!, req.user!.userId);
-    res.status(201).json({
-      success: true,
-      message: `${lot.totalCredits} free trial screening credits added.`,
-      lot,
-    });
-  } catch (err: any) {
-    if (err?.message?.includes('already been claimed')) {
-      return res.status(409).json({ success: false, message: err.message });
-    }
-    next(err);
-  }
+// 2. Free Trial Disabled Under Zero Free-Trial Policy
+router.post('/credits/claim-trial', async (_req: AuthenticatedRequest, res) => {
+  return res.status(403).json({
+    success: false,
+    code: 'FREE_TRIAL_DISABLED',
+    message: 'Complimentary screening trials are disabled. Please purchase a Smart Screening package.',
+  });
 });
 
 // 3. Upload Individual or Multiple Private CVs (PDF/DOCX only; ZIP excluded from MVP)

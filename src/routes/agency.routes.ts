@@ -7,6 +7,14 @@ import { RequirementSlot } from '../models/RequirementSlot.js';
 import { WalletTransaction } from '../models/WalletTransaction.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { ProfilePackage } from '../models/ProfilePackage.js';
+import { JobApplication } from '../models/JobApplication.js';
+import { CandidateMatch } from '../models/CandidateMatch.js';
+import { PrivateAgencyCandidate } from '../models/PrivateAgencyCandidate.js';
+import { Payment } from '../models/Payment.js';
+import { RefundRequest } from '../models/RefundRequest.js';
+import { ScreeningCreditReservation } from '../models/ScreeningCredit.js';
+import { ScreeningCreditService } from '../services/screeningCreditService.js';
 import { requireAuth, AuthenticatedRequest, enforceAgencyIsolation, requireRole } from '../middleware/auth.js';
 import { BillingService } from '../services/billingService.js';
 import { generateToken } from '../utils/jwt.js';
@@ -41,8 +49,8 @@ router.post('/register', async (req, res, next) => {
         address,
         gstNumber,
         verificationStatus: 'verified', // Verified on onboarding
-        availableSlots: 1, // 1 Complimentary trial slot to test immediate requirement creation!
-        totalSlotsPurchased: 1,
+        availableSlots: 0, // Zero free-trial policy: no complimentary slots or credits
+        totalSlotsPurchased: 0,
       }),
       bcrypt.hash(password, 8),
     ]);
@@ -90,12 +98,42 @@ router.get('/dashboard-stats', requireAuth, enforceAgencyIsolation, async (req: 
     const agency = await Agency.findById(agencyId);
     if (!agency) return res.status(404).json({ success: false, message: 'Agency not found.' });
 
-    const [activeRequirements, totalClients, occupiedSlots, walletTxs] = await Promise.all([
+    const agencyReqIds = await JobRequirement.find({ agencyId }).distinct('_id').catch(() => []);
+    const [
+      activeRequirements,
+      totalClients,
+      occupiedSlots,
+      walletTxs,
+      activePackages,
+      screeningSummary,
+      applicationsReceived,
+      pendingScreeningApplications,
+      privateCvPoolCount,
+      matchShortlisted,
+      appShortlisted,
+      privateShortlisted,
+      pricing,
+    ] = await Promise.all([
       JobRequirement.countDocuments({ agencyId, status: 'active' }),
       Client.countDocuments({ agencyId }),
       RequirementSlot.countDocuments({ agencyId, status: 'occupied' }),
       WalletTransaction.find({ agencyId }).sort({ createdAt: -1 }).limit(5),
+      ProfilePackage.find({ agencyId, status: 'active' }).lean().catch(() => []),
+      ScreeningCreditService.getCreditSummary(String(agencyId)).catch(() => ({ availableCredits: 0, reservedCredits: 0, totalPurchasedCredits: 0, lots: [] })),
+      agencyReqIds.length > 0 ? JobApplication.countDocuments({ requirementId: { $in: agencyReqIds } }).catch(() => 0) : Promise.resolve(0),
+      agencyReqIds.length > 0 ? JobApplication.countDocuments({ requirementId: { $in: agencyReqIds }, screeningStatus: 'pending_screening' }).catch(() => 0) : Promise.resolve(0),
+      PrivateAgencyCandidate.countDocuments({ agencyId }).catch(() => 0),
+      agencyReqIds.length > 0 ? CandidateMatch.countDocuments({ requirementId: { $in: agencyReqIds }, recruiterStatus: 'shortlisted' }).catch(() => 0) : Promise.resolve(0),
+      agencyReqIds.length > 0 ? JobApplication.countDocuments({ requirementId: { $in: agencyReqIds }, status: 'shortlisted' }).catch(() => 0) : Promise.resolve(0),
+      PrivateAgencyCandidate.countDocuments({ agencyId, recruiterStatus: 'shortlisted' }).catch(() => 0),
+      BillingService.getPricingSettings().catch(() => null),
     ]);
+
+    const availableRevealCredits = (activePackages as any[]).reduce(
+      (sum, pkg) => sum + Math.max(0, (pkg.profileAllowance || 0) - (pkg.profilesRevealedCount || 0)),
+      0
+    );
+    const shortlistedCandidates = (matchShortlisted || 0) + (appShortlisted || 0) + (privateShortlisted || 0);
 
     res.json({
       success: true,
@@ -107,8 +145,93 @@ router.get('/dashboard-stats', requireAuth, enforceAgencyIsolation, async (req: 
         activeRequirements,
         totalClients,
         walletBalanceRupees: agency.walletBalanceRupees,
+        availableRevealCredits,
+        activeRevealPackagesCount: (activePackages as any[]).length,
+        availableScreeningCredits: screeningSummary.availableCredits,
+        reservedScreeningCredits: screeningSummary.reservedCredits,
+        applicationsReceived,
+        pendingScreeningApplications,
+        privateCvPoolCount,
+        shortlistedCandidates,
+        requireSlotForRequirement: Boolean(pricing?.launchControls?.requireSlotForRequirement),
+        paidScreeningEnabled: Boolean(pricing?.launchControls?.paidScreeningEnabled),
+        recruitmentPaymentsEnabled: Boolean(pricing?.launchControls?.recruitmentPaymentsEnabled),
       },
       recentTransactions: walletTxs,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 2B. Centralized Credits & Billing Summary
+router.get('/credits-summary', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const agencyId = req.user!.agencyId!;
+    const [
+      agency,
+      revealPackages,
+      screeningSummary,
+      screeningHistory,
+      walletTransactions,
+      purchasedSlots,
+      payments,
+      refundRequests,
+      pricing,
+    ] = await Promise.all([
+      Agency.findById(agencyId).lean(),
+      ProfilePackage.find({ agencyId }).populate('requirementId', 'title status').sort({ createdAt: -1 }).lean(),
+      ScreeningCreditService.getCreditSummary(agencyId),
+      ScreeningCreditReservation.find({ agencyId }).sort({ createdAt: -1 }).limit(50).lean(),
+      WalletTransaction.find({ agencyId }).sort({ createdAt: -1 }).limit(50).lean(),
+      RequirementSlot.find({ agencyId }).sort({ createdAt: -1 }).limit(50).lean(),
+      Payment.find({ agencyId }).sort({ createdAt: -1 }).limit(50).lean(),
+      RefundRequest.find({ agencyId }).sort({ createdAt: -1 }).limit(30).lean(),
+      BillingService.getPricingSettings(),
+    ]);
+
+    if (!agency) return res.status(404).json({ success: false, message: 'Agency not found.' });
+
+    const availableRevealCredits = (revealPackages as any[]).reduce(
+      (sum, pkg) => sum + (pkg.status === 'active' ? Math.max(0, (pkg.profileAllowance || 0) - (pkg.profilesRevealedCount || 0)) : 0),
+      0
+    );
+
+    res.json({
+      success: true,
+      availableRevealCredits,
+      revealPackages,
+      screeningSummary,
+      screeningHistory,
+      walletBalanceRupees: agency.walletBalanceRupees || 0,
+      walletTransactions,
+      availableSlots: agency.availableSlots || 0,
+      purchasedSlots,
+      payments,
+      refundRequests,
+      pricing: {
+        gstRatePercent: pricing.gstRatePercent,
+        walletExpiryDays: pricing.walletExpiryDays,
+        requirementSlotPriceRupees: pricing.requirementSlotPriceRupees,
+        revealPackages: [
+          { packageType: 'pkg_10', name: 'Starter', credits: 10, basePrice: pricing.profilePackage10PriceRupees },
+          { packageType: 'pkg_30', name: 'Growth', credits: 30, basePrice: pricing.profilePackage30PriceRupees },
+          { packageType: 'pkg_50', name: 'Professional', credits: 50, basePrice: pricing.profilePackage50PriceRupees },
+          { packageType: 'pkg_100', name: 'Agency', credits: 100, basePrice: pricing.profilePackage100PriceRupees },
+        ],
+        screeningPackages: [
+          { packageType: 'screen_50', name: 'Starter', credits: 50, basePrice: pricing.screeningPackage50PriceRupees },
+          { packageType: 'screen_100', name: 'Growth', credits: 100, basePrice: pricing.screeningPackage100PriceRupees },
+          { packageType: 'screen_250', name: 'Professional', credits: 250, basePrice: pricing.screeningPackage250PriceRupees },
+          { packageType: 'screen_500', name: 'Business', credits: 500, basePrice: pricing.screeningPackage500PriceRupees },
+          { packageType: 'screen_1000', name: 'Agency', credits: 1000, basePrice: pricing.screeningPackage1000PriceRupees },
+        ],
+        launchControls: {
+          requireSlotForRequirement: Boolean(pricing.launchControls?.requireSlotForRequirement),
+          paidScreeningEnabled: Boolean(pricing.launchControls?.paidScreeningEnabled),
+          recruitmentPaymentsEnabled: Boolean(pricing.launchControls?.recruitmentPaymentsEnabled),
+        },
+      },
     });
   } catch (err) {
     next(err);

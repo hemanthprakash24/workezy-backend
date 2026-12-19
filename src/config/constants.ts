@@ -4,8 +4,8 @@ export const SYSTEM_DEFAULTS = {
   DEFAULT_PKG_30_PRICE: 999, // ₹999 for up to 30 profiles
   DEFAULT_PKG_50_PRICE: 1260, // ₹1,260 for up to 50 profiles
   DEFAULT_PKG_100_PRICE: 1999, // ₹1,999 for up to 100 profiles
-  DEFAULT_SCREENING_TRIAL_CREDITS: 10, // One-time free trial screening credits
-  DEFAULT_EXTERNAL_APP_ALLOWANCE: 50, // Free external application CV extraction allowance per agency
+  DEFAULT_SCREENING_TRIAL_CREDITS: 0, // Zero free-trial commercial policy
+  DEFAULT_EXTERNAL_APP_ALLOWANCE: 0, // Zero complimentary external extraction allowance
   DEFAULT_SCREENING_50_PRICE: 299,
   DEFAULT_SCREENING_100_PRICE: 499,
   DEFAULT_SCREENING_250_PRICE: 999,

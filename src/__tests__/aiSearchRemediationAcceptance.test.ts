@@ -40,6 +40,7 @@ describe('Workezzy AI Search Intelligence — Master Remediation & Regression Su
         agencyId: agencyAId,
         title: 'RPA Developer',
         postingType: 'requirement',
+        activePackageId: new mongoose.Types.ObjectId(),
       } as any);
 
       vi.spyOn(CandidateMatch, 'countDocuments').mockResolvedValue(2 as any);

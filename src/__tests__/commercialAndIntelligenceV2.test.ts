@@ -168,7 +168,7 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
     const reqId = new mongoose.Types.ObjectId().toString();
     const token = signToken({ userId: new mongoose.Types.ObjectId().toString(), email: 'rec@agency.com', role: ROLES.AGENCY_ADMIN, agencyId });
 
-    vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({ _id: reqId, agencyId, postingType: 'requirement' } as any);
+    vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({ _id: reqId, agencyId, postingType: 'requirement', activePackageId: new mongoose.Types.ObjectId() } as any);
     vi.spyOn(CandidateMatch, 'find').mockReturnValue({
       populate: () => ({
         sort: () => ({
@@ -226,8 +226,7 @@ describe('Workezzy Commercial & Intelligence V2 Acceptance Suite', () => {
     const agencyId = new mongoose.Types.ObjectId().toString();
     const userId = new mongoose.Types.ObjectId().toString();
 
-    vi.spyOn(ScreeningCreditLot, 'exists').mockResolvedValueOnce({ _id: 'existing' } as any);
-    await expect(ScreeningCreditService.claimFreeTrial(agencyId, userId)).rejects.toThrow('already been claimed');
+    await expect(ScreeningCreditService.claimFreeTrial(agencyId, userId)).rejects.toThrow('disabled');
 
     vi.spyOn(BillingService, 'getPricingSettings').mockResolvedValue({
       launchControls: { paidScreeningEnabled: false },

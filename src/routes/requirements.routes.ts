@@ -30,6 +30,7 @@ import { UpstashRedisService, UpstashRateLimitStore } from '../services/upstashR
 import { ApplicationNotificationService } from '../services/applicationNotificationService.js';
 import { NotificationDeliveryService } from '../services/notificationDeliveryService.js';
 import { parseBooleanQuery, evaluateBooleanAst } from '../services/booleanQueryParser.js';
+import { ScreeningCreditService } from '../services/screeningCreditService.js';
 
 const router = Router();
 
@@ -428,34 +429,39 @@ async function handleCandidateApply(req: AuthenticatedRequest, res: any, next: a
       await candidate.save();
     }
 
-    // Check introductory external application screening allowance (50 free extractions per verified agency)
+    // Check common Smart Screening credits for chargeable external application screening
     let screeningStatus: 'screened' | 'pending_screening' = 'screened';
     let matchScore = 0;
-    let matchExplanation = 'Pending screening (introductory external screening allowance reached).';
+    let matchExplanation = 'Pending Screening — agency screening credits required.';
     let isEligible = false;
+    const creditKey = `extapp:${requirement._id}:${candidate._id}`;
+    let creditReserved = false;
 
     if (mongoose.connection.readyState === 1) {
-      const settings = await BillingService.getPricingSettings().catch(() => null);
-      const freeExtAllowance = Number(settings?.externalAppFreeAllowance ?? 50);
-      const agencyReqIds = await JobRequirement.find({ agencyId: requirement.agencyId }).distinct('_id').catch(() => [requirement._id]);
-      const screenedExtCount = await JobApplication.countDocuments({
-        requirementId: { $in: agencyReqIds },
-        source: 'candidate_manual',
-        screeningStatus: 'screened',
-      }).catch(() => 0);
-
-      if (freeExtAllowance > 0 && screenedExtCount >= freeExtAllowance && !settings?.launchControls?.paidScreeningEnabled) {
+      try {
+        await ScreeningCreditService.reserveCredit(String(requirement.agencyId), creditKey, 'external_app');
+        creditReserved = true;
+      } catch {
         screeningStatus = 'pending_screening';
       }
     }
 
     if (screeningStatus === 'screened') {
-      // Deterministic match score evaluation (zero LLM calls)
-      const reqSkills = await JobRequirementSkill.find({ requirementId: requirement._id });
-      const matchEvaluation = await MatchingEngine.evaluateCandidate(requirement, candidate, reqSkills);
-      matchScore = matchEvaluation.overallScore;
-      matchExplanation = matchEvaluation.matchingExplanation;
-      isEligible = matchEvaluation.mandatoryPassed;
+      try {
+        const reqSkills = await JobRequirementSkill.find({ requirementId: requirement._id });
+        const matchEvaluation = await MatchingEngine.evaluateCandidate(requirement, candidate, reqSkills);
+        matchScore = matchEvaluation.overallScore;
+        matchExplanation = matchEvaluation.matchingExplanation;
+        isEligible = matchEvaluation.mandatoryPassed;
+        if (creditReserved) {
+          await ScreeningCreditService.consumeReservation(creditKey, String(candidate._id));
+        }
+      } catch (evalErr) {
+        if (creditReserved) {
+          await ScreeningCreditService.releaseReservation(creditKey);
+        }
+        throw evalErr;
+      }
     }
 
     const application = await JobApplication.create({
@@ -1562,6 +1568,17 @@ router.post('/:id/match', requireAuth, enforceAgencyIsolation, matchScoringLimit
       });
     }
 
+    const hasTalentEntitlement =
+      Boolean(requirement.activePackageId) ||
+      Boolean(await ProfilePackage.exists({ requirementId: reqId, agencyId: req.user?.agencyId, status: 'active' }).catch(() => false));
+    if (!hasTalentEntitlement) {
+      return res.status(402).json({
+        success: false,
+        code: 'TALENT_SEARCH_ENTITLEMENT_REQUIRED',
+        message: 'A Talent Search CV Reveal package is required to search Workezzy candidates for this requirement.',
+      });
+    }
+
     const result = await MatchingEngine.runMatchingForRequirement(reqId);
     res.json({
       success: true,
@@ -1596,6 +1613,17 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
       return res.status(400).json({
         success: false,
         message: 'Free job postings do not run AI profile or keyword matching search.',
+      });
+    }
+
+    const hasTalentEntitlement =
+      Boolean(requirement.activePackageId) ||
+      Boolean(await ProfilePackage.exists({ requirementId: reqId, agencyId: req.user?.agencyId, status: 'active' }).catch(() => false));
+    if (!hasTalentEntitlement) {
+      return res.status(402).json({
+        success: false,
+        code: 'TALENT_SEARCH_ENTITLEMENT_REQUIRED',
+        message: 'A Talent Search CV Reveal package is required to view candidate matches for this requirement.',
       });
     }
 
@@ -2054,6 +2082,69 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
     ) {
       return res.status(400).json({ success: false, message: err.message });
     }
+    next(err);
+  }
+});
+
+// 9a-2. Resume Screening for Pending-Screening External Applications using Common Screening Credits
+router.post('/:id/screen-pending', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const reqId = req.params.id as string;
+    const agencyId = req.user!.agencyId!;
+    const requirement = await JobRequirement.findOne({ _id: reqId, agencyId });
+    if (!requirement) {
+      return res.status(404).json({ success: false, message: 'Requirement not found or access denied.' });
+    }
+
+    const pendingApps = await JobApplication.find({ requirementId: reqId, screeningStatus: 'pending_screening' });
+    if (pendingApps.length === 0) {
+      return res.json({ success: true, screenedCount: 0, remainingPending: 0, message: 'No pending applications to screen.' });
+    }
+
+    const reqSkills = await JobRequirementSkill.find({ requirementId: reqId });
+    let screenedCount = 0;
+    let remainingPending = pendingApps.length;
+
+    for (const app of pendingApps) {
+      const creditKey = `extapp:${reqId}:${app.candidateId}`;
+      let reserved = false;
+      try {
+        await ScreeningCreditService.reserveCredit(agencyId, creditKey, 'external_app');
+        reserved = true;
+      } catch {
+        break; // Insufficient credits
+      }
+
+      try {
+        const cand = await Candidate.findById(app.candidateId);
+        if (!cand) {
+          await ScreeningCreditService.releaseReservation(creditKey);
+          continue;
+        }
+        const evalRes = await MatchingEngine.evaluateCandidate(requirement, cand, reqSkills);
+        app.screeningStatus = 'screened';
+        app.matchScore = evalRes.overallScore;
+        app.matchExplanation = evalRes.matchingExplanation;
+        app.isEligible = evalRes.mandatoryPassed;
+        await app.save();
+        await ScreeningCreditService.consumeReservation(creditKey, cand._id.toString());
+        screenedCount += 1;
+        remainingPending -= 1;
+      } catch {
+        if (reserved) await ScreeningCreditService.releaseReservation(creditKey);
+      }
+    }
+
+    res.json({
+      success: true,
+      screenedCount,
+      remainingPending,
+      message:
+        screenedCount > 0
+          ? `Screened ${screenedCount} pending application(s).`
+          : 'Insufficient screening credits to process pending applications.',
+    });
+  } catch (err) {
     next(err);
   }
 });

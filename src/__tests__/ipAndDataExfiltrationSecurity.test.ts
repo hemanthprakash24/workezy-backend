@@ -84,7 +84,7 @@ describe('IP Protection, Payment Hardening & Data Exfiltration Security Suite', 
 
     it('rejects unverified direct package purchase without wallet/Razorpay payment (402)', async () => {
       const reqId = new mongoose.Types.ObjectId().toString();
-      vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({ _id: reqId, agencyId: agencyAId } as any);
+      vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({ _id: reqId, agencyId: agencyAId, activePackageId: new mongoose.Types.ObjectId() } as any);
       const pkgSpy = vi.spyOn(BillingService, 'purchaseProfilePackage');
 
       const res = await request(app)
@@ -255,7 +255,7 @@ describe('IP Protection, Payment Hardening & Data Exfiltration Security Suite', 
       const hiddenCandId = new mongoose.Types.ObjectId();
       const revealedCandId = new mongoose.Types.ObjectId();
 
-      vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({ _id: reqId, agencyId: agencyAId } as any);
+      vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({ _id: reqId, agencyId: agencyAId, activePackageId: new mongoose.Types.ObjectId() } as any);
       vi.spyOn(CandidateMatch, 'countDocuments').mockResolvedValue(50);
 
       const limitSpy = vi.fn().mockResolvedValue([

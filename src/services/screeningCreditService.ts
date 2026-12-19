@@ -41,37 +41,8 @@ export class ScreeningCreditService {
     };
   }
 
-  static async claimFreeTrial(agencyId: string, userId: string) {
-    const existing = await ScreeningCreditLot.exists({ agencyId, source: 'trial_10' });
-    if (existing) {
-      throw new Error('Free trial screening credits have already been claimed by this agency.');
-    }
-
-    // Anti-abuse: prevent same owner user from claiming trial across multiple agencies
-    const userTrialExists = await ScreeningCreditLot.exists({ purchasedByUserId: userId, source: 'trial_10' });
-    if (userTrialExists) {
-      throw new Error('Free trial screening credits have already been claimed for this account.');
-    }
-
-    const agency = await Agency.findById(agencyId).lean();
-    if (!agency) throw new Error('Agency not found.');
-
-    const pricing = await BillingService.getPricingSettings();
-    const trialCount = Math.max(1, Number(pricing.screeningTrialCredits ?? SYSTEM_DEFAULTS.DEFAULT_SCREENING_TRIAL_CREDITS));
-
-    const lot = await ScreeningCreditLot.create({
-      agencyId,
-      source: 'trial_10',
-      totalCredits: trialCount,
-      remainingCredits: trialCount,
-      reservedCredits: 0,
-      pricePaidRupees: 0,
-      gstAmountRupees: 0,
-      status: 'active',
-      purchasedByUserId: userId,
-    });
-
-    return lot;
+  static async claimFreeTrial(_agencyId: string, _userId: string) {
+    throw new Error('Complimentary free-trial screening credits are disabled under current commercial policy.');
   }
 
   static resolveScreeningPackageSpec(packageType: string, pricing: any): { credits: number; basePrice: number } {

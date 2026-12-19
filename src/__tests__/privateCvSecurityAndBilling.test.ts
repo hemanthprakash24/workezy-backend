@@ -179,11 +179,10 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     expect(deleteFileMock).toHaveBeenCalledWith(`private-cvs/${agencyId}/cv.pdf`);
     expect(auditSpy).toHaveBeenCalled();
 
-    // Trial abuse across agencies for same owner user
-    vi.spyOn(ScreeningCreditLot, 'exists')
-      .mockResolvedValueOnce(null) // agency check
-      .mockResolvedValueOnce({ _id: 'used-by-user' } as any); // user check
-    await expect(ScreeningCreditService.claimFreeTrial(agencyId, userId)).rejects.toThrow('already been claimed');
+    await expect(ScreeningCreditService.claimFreeTrial(agencyId, userId)).rejects.toThrow('disabled');
+    const trialRes = await request(app).post('/api/agency/private-cvs/credits/claim-trial').set('Authorization', `Bearer ${token}`);
+    expect(trialRes.status).toBe(403);
+    expect(trialRes.body.code).toBe('FREE_TRIAL_DISABLED');
   });
 
   it('completes screening_package Razorpay order, GST, verification, and credit allocation when paidScreeningEnabled=true', async () => {
@@ -271,5 +270,23 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     expect(verifyRes.status).toBe(200);
     expect(verifyRes.body.success).toBe(true);
     expect(allocSpy).toHaveBeenCalledWith(agencyId, 'screen_50', userId);
+  });
+
+  it('enforces Talent Search entitlement (402 when unpaid) and zero complimentary slots on agency registration', async () => {
+    const agencyId = new mongoose.Types.ObjectId().toString();
+    const reqId = new mongoose.Types.ObjectId().toString();
+    const token = signAgencyToken(agencyId);
+
+    vi.spyOn(JobRequirement, 'findOne').mockResolvedValue({ _id: reqId, agencyId, postingType: 'requirement' } as any);
+    const { ProfilePackage } = await import('../models/ProfilePackage.js');
+    vi.spyOn(ProfilePackage, 'exists').mockResolvedValue(null);
+
+    const matchPost = await request(app).post(`/api/requirements/${reqId}/match`).set('Authorization', `Bearer ${token}`);
+    expect(matchPost.status).toBe(402);
+    expect(matchPost.body.code).toBe('TALENT_SEARCH_ENTITLEMENT_REQUIRED');
+
+    const matchGet = await request(app).get(`/api/requirements/${reqId}/matches`).set('Authorization', `Bearer ${token}`);
+    expect(matchGet.status).toBe(402);
+    expect(matchGet.body.code).toBe('TALENT_SEARCH_ENTITLEMENT_REQUIRED');
   });
 });
