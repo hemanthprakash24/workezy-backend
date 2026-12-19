@@ -31,7 +31,7 @@ import { ApplicationNotificationService } from '../services/applicationNotificat
 import { NotificationDeliveryService } from '../services/notificationDeliveryService.js';
 import { parseBooleanQuery, evaluateBooleanAst } from '../services/booleanQueryParser.js';
 import { ScreeningCreditService } from '../services/screeningCreditService.js';
-import { premiumAccess, admit, safeDistribution, versionScope } from '../services/premiumAccess.js';
+import { premiumAccess, admit, safeDistribution, safeDistributionWithSuppression, versionScope } from '../services/premiumAccess.js';
 import { createWithinCapacity } from '../services/organizationService.js';
 import { ScreeningCreditLot } from '../models/ScreeningCredit.js';
 import { financialTransaction } from '../services/financialTransaction.js';
@@ -1511,10 +1511,12 @@ router.post('/:id/match', requireAuth, enforceAgencyIsolation, matchScoringLimit
     if (!await admit(req.user!.agencyId!,'match',Number(process.env.MATCH_DAILY_LIMIT ?? 20)))
       return res.status(429).json({success:false,message:'Daily matching limit reached.'});
     const result = await MatchingEngine.runMatchingForRequirement(reqId);
+    const distSummary = safeDistributionWithSuppression(result.distribution);
     res.json({
       success: true,
       message: 'Candidate matching intelligence pass completed.',
-      distribution:safeDistribution(result.distribution),
+      distribution: distSummary.counts,
+      suppressedCategories: distSummary.suppressedCategories,
     });
   } catch (err: any) {
     if (

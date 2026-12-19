@@ -55,3 +55,11 @@ export function safeDistribution(distribution:Record<string,number>) {
   // No totals or complementary bins from which a small group could be recovered.
   return Object.fromEntries(Object.entries(distribution).map(([key,value])=>[key,value>=5?value:0]));
 }
+
+export function safeDistributionWithSuppression(distribution: Record<string, number>) {
+  const counts = safeDistribution(distribution);
+  const suppressedCategories = Object.entries(distribution)
+    .filter(([, value]) => value > 0 && value < 5)
+    .map(([key]) => key);
+  return { counts, suppressedCategories };
+}

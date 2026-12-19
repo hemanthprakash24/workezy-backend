@@ -24,7 +24,7 @@ describe('Scoped results on isolated replica',()=>{
   },30000);
   afterAll(async()=>{await mongoose.disconnect()});
   it('withholds locked associations, caps concurrent requests and excludes other scopes',async()=>{
-    expect(await screeningResults(query)).toEqual({qualifying:40,remaining:15,results:[]});
+    expect(await screeningResults(query)).toEqual({qualifying:40,suppressed:false,remaining:15,results:[]});
     const first={...query,count:10,requestId:String(id())};
     const second={...first,requestId:String(id())};
     await Promise.all([screeningResults(first),screeningResults(second)]);

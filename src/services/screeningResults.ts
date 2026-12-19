@@ -101,7 +101,11 @@ export async function screeningResults(input:Request) {
         for (const lot of lots) if (lot.isModified('remainingResults')) await lot.save();
       }
     }
-    return {qualifying:unique.size>=5?unique.size:null,remaining:lots.reduce((n,l)=>n+(l.remainingResults??0),0),
-      results:[...unique.entries()].filter(([id])=>granted.has(id)).map(([,e])=>e.result)};
+    return {
+      qualifying: unique.size >= 5 ? unique.size : null,
+      suppressed: unique.size > 0 && unique.size < 5,
+      remaining: lots.reduce((n, l) => n + (l.remainingResults ?? 0), 0),
+      results: [...unique.entries()].filter(([id]) => granted.has(id)).map(([, e]) => e.result),
+    };
   });
 }
