@@ -28,6 +28,10 @@ import {
   reviewClientDnaRule,
   getAgencyRevenueSummary,
   recordAgencyCollection,
+  getOwnerCommandCentre,
+  upsertRevenueTarget,
+  createOrFinalizeAgencyInvoice,
+  markAgencyInvoiceSent,
 } from '../services/hiringAndRevenueIntelligenceService.js';
 
 const router = Router();
@@ -130,6 +134,22 @@ router.put('/admin/statuses/:code', requireAuth, requireRole(ROLES.SUPER_ADMIN),
 
 // --- Agency / Organization Scoped Routes ---
 router.use(requireAuth, enforceAgencyIsolation);
+
+// 0. Consolidated Owner & Role-Aware Business Command Centre
+router.get('/command-centre', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const perms = req.organization?.permissions || (req.user?.role === ROLES.AGENCY_ADMIN ? ['recruit', 'assign', 'manage', 'finance', 'spend', 'transfer'] : ['recruit']);
+    const data = await getOwnerCommandCentre(
+      req.user!.agencyId!,
+      req.user!.userId,
+      perms,
+      req.query as any
+    );
+    res.json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // 1. Mailer Intelligence
 router.get('/mailer/forwarding/:requirementId', async (req: AuthenticatedRequest, res) => {
@@ -425,7 +445,19 @@ router.post('/revenue/agreements', async (req: AuthenticatedRequest, res, next) 
     if (!hasOrgPermission(req, 'finance') && !hasOrgPermission(req, 'manage')) {
       return res.status(403).json({ success: false, message: 'Finance or management permission required.' });
     }
-    const { clientId, requirementId, feeType, percentageRate, fixedAmountRupees, billingMilestone, replacementDays } = req.body;
+    const {
+      clientId,
+      requirementId,
+      feeType,
+      percentageRate,
+      fixedAmountRupees,
+      billingMilestone,
+      replacementDays,
+      paymentTermsDays,
+      gstApplicable,
+      validFrom,
+      validUntil,
+    } = req.body;
     const created = await FeeAgreement.create({
       agencyId: req.user!.agencyId!,
       clientId,
@@ -435,6 +467,11 @@ router.post('/revenue/agreements', async (req: AuthenticatedRequest, res, next) 
       fixedAmountRupees,
       billingMilestone: billingMilestone || 'onboarded',
       replacementDays: Number(replacementDays ?? 90),
+      paymentTermsDays: Number(paymentTermsDays ?? 30),
+      gstApplicable: gstApplicable !== false,
+      validFrom: validFrom ? new Date(validFrom) : undefined,
+      validUntil: validUntil ? new Date(validUntil) : undefined,
+      version: 1,
       isActive: true,
     });
     res.status(201).json({ success: true, agreement: created });
@@ -457,6 +494,82 @@ router.post('/revenue/collections', async (req: AuthenticatedRequest, res, next)
       recordedBy: req.user!.userId,
     });
     res.json({ success: true, invoice: inv });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/revenue/targets', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!hasOrgPermission(req, 'finance') && !hasOrgPermission(req, 'manage')) {
+      return res.status(403).json({ success: false, message: 'Finance or management permission required.' });
+    }
+    const { periodType, periodKey, earnedTargetRupees, collectionTargetRupees } = req.body;
+    if (!['monthly', 'quarterly', 'annual'].includes(periodType) || !periodKey) {
+      return res.status(400).json({ success: false, message: 'Valid periodType and periodKey are required.' });
+    }
+    const target = await upsertRevenueTarget({
+      agencyId: req.user!.agencyId!,
+      periodType,
+      periodKey: String(periodKey),
+      earnedTargetRupees: Number(earnedTargetRupees || 0),
+      collectionTargetRupees: Number(collectionTargetRupees || 0),
+      updatedBy: req.user!.userId,
+    });
+    res.json({ success: true, target });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/revenue/invoices', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!hasOrgPermission(req, 'finance')) {
+      return res.status(403).json({ success: false, message: 'Finance permission required.' });
+    }
+    const {
+      invoiceId,
+      clientId,
+      requirementId,
+      candidateAssociationId,
+      invoiceNumber,
+      invoiceDate,
+      dueDate,
+      baseAmountRupees,
+      gstAmountRupees,
+      adjustmentRupees,
+      notes,
+    } = req.body;
+    if (!invoiceNumber || !requirementId || !candidateAssociationId) {
+      return res.status(400).json({ success: false, message: 'invoiceNumber, requirementId, and candidateAssociationId are required.' });
+    }
+    const invoice = await createOrFinalizeAgencyInvoice({
+      agencyId: req.user!.agencyId!,
+      invoiceId,
+      clientId,
+      requirementId,
+      candidateAssociationId,
+      invoiceNumber,
+      invoiceDate,
+      dueDate,
+      baseAmountRupees: Number(baseAmountRupees || 0),
+      gstAmountRupees: Number(gstAmountRupees || 0),
+      adjustmentRupees: Number(adjustmentRupees || 0),
+      notes,
+    });
+    res.status(201).json({ success: true, invoice });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/revenue/invoices/:id/send', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!hasOrgPermission(req, 'finance')) {
+      return res.status(403).json({ success: false, message: 'Finance permission required.' });
+    }
+    const invoice = await markAgencyInvoiceSent(req.user!.agencyId!, String(req.params.id));
+    res.json({ success: true, invoice });
   } catch (err) {
     next(err);
   }

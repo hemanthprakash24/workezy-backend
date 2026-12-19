@@ -42,6 +42,11 @@ export interface IFeeAgreement extends Document {
   fixedAmountRupees?: number;
   billingMilestone: 'offer_accepted' | 'onboarded' | 'retention_90d';
   replacementDays: number;
+  paymentTermsDays?: number;
+  gstApplicable?: boolean;
+  validFrom?: Date;
+  validUntil?: Date;
+  version?: number;
   isActive: boolean;
 }
 
@@ -55,6 +60,11 @@ const FeeAgreementSchema = new Schema<IFeeAgreement>(
     fixedAmountRupees: Number,
     billingMilestone: { type: String, enum: ['offer_accepted', 'onboarded', 'retention_90d'], default: 'onboarded' },
     replacementDays: { type: Number, default: 90 },
+    paymentTermsDays: { type: Number, default: 30 },
+    gstApplicable: { type: Boolean, default: true },
+    validFrom: Date,
+    validUntil: Date,
+    version: { type: Number, default: 1 },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
@@ -75,6 +85,12 @@ export interface IAgencyInvoice extends Document {
   collectedAmountRupees: number;
   status: 'potential' | 'earned' | 'invoiced' | 'partially_collected' | 'collected' | 'reversed';
   expectedPaymentDate?: Date;
+  invoiceDate?: Date;
+  dueDate?: Date;
+  sentAt?: Date;
+  gstAmountRupees?: number;
+  adjustmentRupees?: number;
+  notes?: string;
 }
 
 const AgencyInvoiceSchema = new Schema<IAgencyInvoice>(
@@ -95,6 +111,12 @@ const AgencyInvoiceSchema = new Schema<IAgencyInvoice>(
       default: 'potential',
     },
     expectedPaymentDate: Date,
+    invoiceDate: Date,
+    dueDate: Date,
+    sentAt: Date,
+    gstAmountRupees: { type: Number, default: 0 },
+    adjustmentRupees: { type: Number, default: 0 },
+    notes: String,
   },
   { timestamps: true }
 );
@@ -125,3 +147,30 @@ const AgencyCollectionSchema = new Schema<IAgencyCollection>(
 AgencyCollectionSchema.index({ agencyId: 1, paymentReference: 1 }, { unique: true });
 
 export const AgencyCollection = mongoose.model<IAgencyCollection>('AgencyCollection', AgencyCollectionSchema);
+
+export interface IAgencyRevenueTarget extends Document {
+  agencyId: mongoose.Types.ObjectId;
+  periodType: 'monthly' | 'quarterly' | 'annual';
+  periodKey: string;
+  earnedTargetRupees: number;
+  collectionTargetRupees: number;
+  updatedBy?: mongoose.Types.ObjectId;
+}
+
+const AgencyRevenueTargetSchema = new Schema<IAgencyRevenueTarget>(
+  {
+    agencyId: { type: Schema.Types.ObjectId, ref: 'Agency', required: true, index: true },
+    periodType: { type: String, enum: ['monthly', 'quarterly', 'annual'], required: true },
+    periodKey: { type: String, required: true },
+    earnedTargetRupees: { type: Number, required: true, min: 0 },
+    collectionTargetRupees: { type: Number, default: 0, min: 0 },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+AgencyRevenueTargetSchema.index({ agencyId: 1, periodType: 1, periodKey: 1 }, { unique: true });
+
+export const AgencyRevenueTarget = mongoose.model<IAgencyRevenueTarget>(
+  'AgencyRevenueTarget',
+  AgencyRevenueTargetSchema
+);
