@@ -643,22 +643,36 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
     }
 
     const actor = (req as AuthenticatedRequest).user!;
-    const access = await premiumAccess(actor.agencyId!, actor.userId, req.body.requirementId, 'jd');
-    if (!access) return res.status(402).json(premiumRequired);
-    const { requirement, version } = access;
-    if (description.trim() !== requirement.description.trim() || (title || '').trim() !== requirement.title.trim())
+    const paymentsEnabled = Boolean(launchSettings?.launchControls?.recruitmentPaymentsEnabled);
+    let requirement: any = null;
+    let version = 1;
+    if (paymentsEnabled) {
+      const access = await premiumAccess(actor.agencyId!, actor.userId, req.body.requirementId, 'jd');
+      if (!access) return res.status(402).json(premiumRequired);
+      requirement = access.requirement;
+      version = access.version;
+    } else if (req.body.requirementId) {
+      if (!mongoose.isObjectIdOrHexString(String(req.body.requirementId))) {
+        return res.status(400).json({ success: false, message: 'Invalid requirementId.' });
+      }
+      requirement = await JobRequirement.findOne({ _id: req.body.requirementId, agencyId: actor.agencyId });
+      if (!requirement) return res.status(404).json({ success: false, message: 'Requirement not found.' });
+      version = requirement.intelligenceVersion ?? 1;
+    }
+    if (requirement && (description.trim() !== requirement.description.trim() || (title || '').trim() !== requirement.title.trim()))
       return res.status(409).json({ success: false, message: 'Save the current designation and JD before analysis.' });
     const jdLimit = Number(launchSettings?.launchControls?.freeJdsPerDayLimit ?? process.env.JD_DAILY_LIMIT ?? 30);
     if (!await admit(actor.agencyId!, 'jd', jdLimit))
       return res.status(429).json({ success: false, message: 'Daily analysis capacity reached.' });
     const agencyScope = 'agency:' + actor.agencyId;
     if (req.query.async === 'true' || req.headers['x-async-processing'] === 'true') {
+      const docId = requirement ? String(requirement._id) : 'draft';
       const job = await ExtractionQueueService.enqueueJob({
         ownerId: actor.userId, tenantScope: agencyScope,
-        documentId: String(requirement._id), documentVersion: version,
+        documentId: docId, documentVersion: version,
         contentHash: computeSha256(JSON.stringify([title, description])),
         jobType: 'jd_extract', priority: 1,
-        idempotencyKey: computeSha256(JSON.stringify([actor.agencyId, actor.userId, requirement._id, version, title, description, Boolean(preserveManualTitle)])),
+        idempotencyKey: computeSha256(JSON.stringify([actor.agencyId, actor.userId, docId, version, title, description, Boolean(preserveManualTitle)])),
         payload: { agencyId: actor.agencyId, title, description, preserveManualTitle: Boolean(preserveManualTitle) },
       });
       return res.status(202).json({
