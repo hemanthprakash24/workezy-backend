@@ -1940,7 +1940,9 @@ export class JDIntelligenceService {
       (s) => s.recommendedPriority === 'recommended_mandatory'
     );
     const confirmationRequiredCount = extracted.extractedSkills.filter(
-      (s) => s.needsConfirmation || s.recommendedPriority === 'recommended_mandatory'
+      (s) =>
+        !s.recruiterConfirmedPriority &&
+        (s.needsConfirmation || s.recommendedPriority === 'recommended_mandatory')
     ).length;
     const recruiterConfirmationCompleteness =
       extracted.extractedSkills.length > 0
@@ -1959,16 +1961,11 @@ export class JDIntelligenceService {
         reason: 'No skills or competencies were extracted from the JD.',
       });
       criticalWarnings.push('CRITICAL_NO_SKILLS_EXTRACTED');
-    } else if (mandatorySkills.length === 0) {
-      penaltyTotal += 15;
-      penalties.push({
-        code: 'CORE_PRIORITIES_UNCONFIRMED',
-        penalty: 15,
-        reason:
-          recommendedMandatory.length > 0
-            ? `${recommendedMandatory.length} core competencies are AI-recommended as mandatory and await recruiter confirmation.`
-            : 'No explicit mandatory skills were stated in the JD; recruiter confirmation is required before matching.',
-      });
+    } else if (
+      mandatorySkills.length === 0 &&
+      (confirmationRequiredCount > 0 || recruiterConfirmationCompleteness < 100)
+    ) {
+      // Advisory only: do NOT artificially penalize extraction reliability based on recruiter mandatory count
       criticalWarnings.push(
         recommendedMandatory.length > 0
           ? `${recommendedMandatory.length} AI-recommended core competencies await your confirmation as Mandatory.`
@@ -1987,10 +1984,9 @@ export class JDIntelligenceService {
       criticalWarnings.push('CRITICAL_AMBIGUOUS_TITLE');
     }
 
-    // Weighted Score (cap at 74 when no mandatory skills are confirmed yet so unconfirmed priorities are transparent)
+    // Weighted Extraction Reliability Score (independent of recruiter mandatory count)
     const baseEHRI = Math.round(0.3 * sCov + 0.25 * dCert + 0.25 * cCons + 0.2 * sVal);
-    const uncappedEHRI = Math.max(0, Math.min(100, baseEHRI - penaltyTotal));
-    const finalEHRI = mandatorySkills.length === 0 ? Math.min(74, uncappedEHRI) : uncappedEHRI;
+    const finalEHRI = Math.max(0, Math.min(100, baseEHRI - penaltyTotal));
 
     const requiresRecruiterReview = finalEHRI < 60 || criticalWarnings.length > 0;
 
@@ -1999,11 +1995,11 @@ export class JDIntelligenceService {
       const reasons: string[] = [];
       if (extracted.isExperienceUnspecified) reasons.push('experience range is unspecified');
       if (extracted.experienceConflict?.detected) reasons.push('experience requirements conflict');
-      if (mandatorySkills.length === 0) {
+      if (mandatorySkills.length === 0 && confirmationRequiredCount > 0) {
         reasons.push(
           recommendedMandatory.length > 0
             ? `${recommendedMandatory.length} AI-recommended mandatory competencies await confirmation`
-            : 'no mandatory skills are confirmed'
+            : 'skill priorities await recruiter confirmation'
         );
       }
       if (finalEHRI < 60) reasons.push(`extraction reliability is ${finalEHRI}%`);

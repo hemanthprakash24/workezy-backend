@@ -1245,6 +1245,10 @@ router.post('/', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedR
           confidence: sk.confidence || 'medium',
           needsReview: Boolean(sk.needsReview),
           recruiterModified: Boolean(sk.recruiterModified),
+          extractedPriority: sk.extractedPriority,
+          recommendedPriority: sk.recommendedPriority,
+          classificationReason: sk.classificationReason,
+          recruiterConfirmedPriority: sk.recruiterConfirmedPriority,
           allowTechnicalEvidenceToSatisfyMandatory: Boolean(sk.allowTechnicalEvidenceToSatisfyMandatory),
           rawSnippet: sk.rawSnippet,
           section: sk.section,
@@ -1427,9 +1431,18 @@ router.put('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
     }
 
     if (requirement.isModified() || Array.isArray(skills)) {
-      if (await ProfilePackage.exists({requirementId:reqId}) || await ScreeningCreditLot.exists({requirementId:reqId}))
-        return res.status(409).json({success:false,message:'Preserve this paid version. Create a new free requirement for changed rules.'});
-      requirement.intelligenceVersion = (requirement.intelligenceVersion ?? 1) + 1;
+      const hasRevealedPaidResults =
+        (await ProfilePackage.exists({ requirementId: reqId, profilesRevealedCount: { $gt: 0 } })) ||
+        (await ScreeningCreditLot.exists({ requirementId: reqId, $expr: { $lt: ['$remainingCredits', '$totalCredits'] } }));
+      if (hasRevealedPaidResults) {
+        return res.status(409).json({
+          success: false,
+          message: 'Preserve this paid version. Create a new free requirement for changed rules.',
+        });
+      }
+      if (requirement.isModified()) {
+        requirement.intelligenceVersion = (requirement.intelligenceVersion ?? 1) + 1;
+      }
     }
     await requirement.save();
 
@@ -1456,6 +1469,10 @@ router.put('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
           confidence: sk.confidence || 'medium',
           needsReview: Boolean(sk.needsReview),
           recruiterModified: Boolean(sk.recruiterModified),
+          extractedPriority: sk.extractedPriority,
+          recommendedPriority: sk.recommendedPriority,
+          classificationReason: sk.classificationReason,
+          recruiterConfirmedPriority: sk.recruiterConfirmedPriority,
           allowTechnicalEvidenceToSatisfyMandatory: Boolean(sk.allowTechnicalEvidenceToSatisfyMandatory),
           rawSnippet: sk.rawSnippet,
           section: sk.section,

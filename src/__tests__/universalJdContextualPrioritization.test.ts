@@ -134,22 +134,37 @@ describe('Universal Contextual JD Skill Prioritization, Notice Period & EHRI Rel
     expect(byName.get('Stakeholder Collaboration')?.recommendedPriority).toBe('supporting');
   });
 
-  it('caps EHRI below 75 with plain-English advisory when zero mandatory skills are confirmed and exposes recruiterConfirmationCompleteness', () => {
-    const ehri = JDIntelligenceService.calculateEHRI(
+  it('distinguishes EHRI extraction reliability from recruiter confirmation completeness and avoids treating intentionally confirmed zero-mandatory requirements as extraction failures', () => {
+    const baseReq = {
+      title: 'Atlassian Jira Administrator',
+      originalTitle: 'Atlassian Jira Administrator',
+      normalizedTitle: 'atlassian jira administrator',
+      jobFamily: 'it',
+      domain: 'it_software' as const,
+      domainDisplayName: 'IT & Software',
+      alternateDesignations: ['Jira Administrator'],
+      minExperienceYears: 4,
+      maxExperienceYears: 14,
+      relevantExperienceYears: null,
+      isExperienceUnspecified: false,
+      location: '',
+      openToRemote: false,
+      educationRequirements: [],
+      certificationRequirements: [],
+      keyResponsibilities: ['Administer Jira environments and workflows.'],
+      summary: 'Jira Administrator role.',
+      reliability: {} as any,
+    };
+    const sec = {
+      ...emptySections,
+      summary: 'Jira Administrator role with 4-14 years experience.',
+      responsibilities: 'Administer Jira environments, workflows, and permissions.',
+      requirements: 'Atlassian Jira Administration and ScriptRunner required.',
+    };
+
+    const unconfirmedEhri = JDIntelligenceService.calculateEHRI(
       {
-        title: 'Atlassian Jira Administrator',
-        originalTitle: 'Atlassian Jira Administrator',
-        normalizedTitle: 'atlassian jira administrator',
-        jobFamily: 'it',
-        domain: 'it_software',
-        domainDisplayName: 'IT & Software',
-        alternateDesignations: ['Jira Administrator'],
-        minExperienceYears: 4,
-        maxExperienceYears: 14,
-        relevantExperienceYears: null,
-        isExperienceUnspecified: false,
-        location: '',
-        openToRemote: false,
+        ...baseReq,
         extractedSkills: [
           {
             skillName: 'Atlassian Jira',
@@ -162,25 +177,40 @@ describe('Universal Contextual JD Skill Prioritization, Notice Period & EHRI Rel
             needsConfirmation: true,
           },
         ],
-        educationRequirements: [],
-        certificationRequirements: [],
-        keyResponsibilities: ['Administer Jira environments and workflows.'],
-        summary: 'Jira Administrator role.',
-        reliability: {} as any,
       },
-      {
-        ...emptySections,
-        summary: 'Jira Administrator role with 4-14 years experience.',
-        responsibilities: 'Administer Jira environments, workflows, and permissions.',
-        requirements: 'Atlassian Jira Administration and ScriptRunner required.',
-      },
+      sec,
       80
     );
 
-    expect(ehri.ehriScore).toBeLessThanOrEqual(74);
-    expect(ehri.requiresRecruiterReview).toBe(true);
-    expect(ehri.recruiterConfirmationCompleteness).toBe(0);
-    expect(ehri.criticalWarnings.join(' ')).not.toContain('CONFIRM_CORE_COMPETENCY_PRIORITIES');
-    expect(ehri.advisoryMessage).toContain('AI-recommended mandatory competencies');
+    expect(unconfirmedEhri.ehriScore).toBeGreaterThanOrEqual(80);
+    expect(unconfirmedEhri.requiresRecruiterReview).toBe(true);
+    expect(unconfirmedEhri.recruiterConfirmationCompleteness).toBe(0);
+    expect(unconfirmedEhri.criticalWarnings.join(' ')).not.toContain('CONFIRM_CORE_COMPETENCY_PRIORITIES');
+    expect(unconfirmedEhri.advisoryMessage).toContain('AI-recommended mandatory competencies');
+
+    // Intentionally confirmed requirement with 0 mandatory skills must not fail extraction reliability
+    const intentionallyZeroMandatory = JDIntelligenceService.calculateEHRI(
+      {
+        ...baseReq,
+        extractedSkills: [
+          {
+            skillName: 'Atlassian Jira',
+            normalizedSkillName: 'atlassian jira',
+            matchRule: 'preferred_current_or_previous',
+            minYearsExperience: null,
+            weight: 6,
+            synonyms: [],
+            recommendedPriority: 'preferred',
+            recruiterConfirmedPriority: 'preferred',
+            needsConfirmation: false,
+          },
+        ],
+      },
+      sec,
+      80
+    );
+    expect(intentionallyZeroMandatory.ehriScore).toBe(unconfirmedEhri.ehriScore);
+    expect(intentionallyZeroMandatory.recruiterConfirmationCompleteness).toBe(100);
+    expect(intentionallyZeroMandatory.requiresRecruiterReview).toBe(false);
   });
 });
