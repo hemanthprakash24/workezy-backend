@@ -81,17 +81,71 @@ router.get('/',async(req:AuthenticatedRequest,res,next)=>{
   try {
     if(!req.organization) return res.sendStatus(403);
     const {agencyId,userId}=req.user!;
-    const org=await Organization.findOne({agencyId});
-    const members=[];
+    const [org, agency] = await Promise.all([
+      Organization.findOne({agencyId}),
+      Agency.findById(agencyId).select('name verificationStatus walletBalanceRupees').lean(),
+    ]);
+    const members: Array<{userId: unknown; fullName?: string; email: string; role: string; active: boolean; spend: boolean}> = [];
+    let pendingInvitations: Array<{_id: unknown; email: string; role: string; createdAt?: Date; expiresAt?: Date}> = [];
     if(org && req.organization.permissions.includes('manage')){
-      const users=await User.find({agencyId,_id:{$in:[org.owner,...org.members.map(m=>m.userId)]}}).select('email status').lean();
+      const [users, invites] = await Promise.all([
+        User.find({agencyId,_id:{$in:[org.owner,...org.members.map(m=>m.userId)]}}).select('fullName email status').lean(),
+        Invitation.find(pending(agencyId)).select('email role createdAt expiresAt').sort({createdAt:-1}).lean(),
+      ]);
       for(const u of users){
         const member=org.members.find(m=>m.userId.equals(u._id));
-        members.push({userId:u._id,email:u.email,role:member?.role??'owner',active:u.status==='active' && !!accessFor(org,String(u._id)),spend:member?.spend??true});
+        members.push({
+          userId:u._id,
+          fullName:u.fullName,
+          email:u.email,
+          role:member?.role??'owner',
+          active:u.status==='active' && !!accessFor(org,String(u._id)),
+          spend:member?.spend??true,
+        });
+      }
+      pendingInvitations = invites.map(inv => ({
+        _id: inv._id,
+        email: inv.email,
+        role: inv.role,
+        createdAt: inv.createdAt,
+        expiresAt: inv.expiresAt,
+      }));
+    } else if (!org) {
+      const u = await User.findById(userId).select('fullName email status').lean();
+      if (u) {
+        members.push({
+          userId: u._id,
+          fullName: u.fullName,
+          email: u.email,
+          role: req.organization.role || 'owner',
+          active: u.status === 'active',
+          spend: true,
+        });
       }
     }
-    res.json({success:true,...req.organization,userId,plan:org?.plan??'solo',seats:org?effectiveSeats(org):1,
-      expiresAt:org?.expiresAt,nextPlan:org?.nextPlan,members,plans:membershipPlans,review:org?.review,enabled:teamsEnabled() && !!org});
+    const seats = org ? effectiveSeats(org) : 1;
+    const usedSeats = Math.max(1, members.filter(m => m.active).length);
+    const availableSeats = Math.max(0, seats - usedSeats - pendingInvitations.length);
+    res.json({
+      success:true,
+      ...req.organization,
+      userId,
+      organizationName: agency?.name || 'Workezzy Workspace',
+      verificationStatus: agency?.verificationStatus || org?.review || 'pending',
+      walletBalanceRupees: agency?.walletBalanceRupees ?? 0,
+      plan:org?.plan??'solo',
+      seats,
+      usedSeats,
+      availableSeats,
+      expiresAt:org?.expiresAt,
+      nextPlan:org?.nextPlan,
+      members,
+      pendingInvitations,
+      plans:membershipPlans,
+      review:org?.review,
+      teamsFeatureEnabled: teamsEnabled(),
+      enabled:teamsEnabled() && !!org,
+    });
   }catch(e){next(e)}
 });
 
