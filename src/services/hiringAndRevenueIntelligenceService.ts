@@ -467,11 +467,14 @@ export async function createOrFinalizeAgencyInvoice(params: {
     gst = 0;
   } else if (params.applyGst === false) {
     gst = 0;
-  } else if (params.gstRatePercent !== undefined) {
-    const rate = Math.max(0, Math.min(28, Number(params.gstRatePercent)));
+  } else if (params.applyGst === true || params.gstRatePercent !== undefined) {
+    const rate = params.gstRatePercent !== undefined
+      ? Math.max(0, Math.min(28, Number(params.gstRatePercent)))
+      : 18;
     gst = Math.round(base * (rate / 100));
-  } else {
-    gst = Math.max(0, Number(params.gstAmountRupees || 0));
+  } else if (Number(params.gstAmountRupees || 0) > 0) {
+    // Registered agency without explicit rate: enforce 18% server-side rather than trusting arbitrary client amount
+    gst = Math.round(base * 0.18);
   }
 
   const adj = Number(params.adjustmentRupees || 0);

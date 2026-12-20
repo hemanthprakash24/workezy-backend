@@ -24,15 +24,14 @@ export async function analyzeRequirementFeasibility(requirementId: string, agenc
   }
 
   const reqVersion = requirement.intelligenceVersion ?? 1;
-  const hasEntitlement =
-    Boolean(requirement.activePackageId) ||
-    Boolean(
-      await ProfilePackage.exists({
-        agencyId,
-        requirementId,
-        $or: [{ requirementVersion: reqVersion }, { requirementVersion: { $exists: false } }],
-      })
-    );
+  const hasEntitlement = Boolean(
+    await ProfilePackage.exists({
+      agencyId,
+      requirementId,
+      status: 'active',
+      $or: [{ requirementVersion: reqVersion }, { requirementVersion: { $exists: false } }],
+    })
+  );
   if (!hasEntitlement) {
     throw Object.assign(
       new Error(

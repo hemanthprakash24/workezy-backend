@@ -226,10 +226,28 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
       requirementVersion: 1,
     });
 
+    // Cross-organization access must be rejected (404)
+    const { token: otherOrgToken } = await seedAgency('Other Feasibility Org', 'otherfeas@org.com');
+    const crossOrgRes = await request(app)
+      .post(`/api/os/feasibility/${reqDoc._id}/analyze`)
+      .set('Authorization', `Bearer ${otherOrgToken}`);
+    expect(crossOrgRes.status).toBe(404);
+
+    // Exhausted package must not unlock feasibility (402)
+    await ProfilePackage.updateOne({ requirementId: reqDoc._id }, { $set: { status: 'exhausted' } });
+    const exhaustedRes = await request(app)
+      .post(`/api/os/feasibility/${reqDoc._id}/analyze`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(exhaustedRes.status).toBe(402);
+
+    // Re-activate package for eligible run & confirm zero reveal credit deduction
+    await ProfilePackage.updateOne({ requirementId: reqDoc._id }, { $set: { status: 'active' } });
     const res = await request(app)
       .post(`/api/os/feasibility/${reqDoc._id}/analyze`)
       .set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(200);
+    const pkgAfter = await ProfilePackage.findOne({ requirementId: reqDoc._id }).lean();
+    expect(pkgAfter?.profilesRevealedCount).toBe(0);
     expect(res.body.snapshot.totalEligiblePool).toBe(2);
     expect(res.body.snapshot.scopeNote).toBe(FEASIBILITY_SCOPE_NOTE);
     const noticeRelax = res.body.snapshot.leaveOneOut.find((l: any) => l.condition === 'noticePeriodDaysMax');
