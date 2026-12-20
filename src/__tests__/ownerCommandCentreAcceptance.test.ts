@@ -49,7 +49,7 @@ describe('Owner Business Command Centre & Connected Revenue/Pipeline Acceptance 
     // Seed Agency A (Owner + Restricted Recruiter) and Agency B
     const ownerA = await User.create({ fullName: 'Owner A', email: 'ownerA@cmd.test', passwordHash: 'h', role: ROLES.AGENCY_ADMIN, status: 'active' });
     const recA = await User.create({ fullName: 'Recruiter A', email: 'recA@cmd.test', passwordHash: 'h', role: ROLES.RECRUITER, status: 'active' });
-    const agencyA = await Agency.create({ name: 'Cmd Agency A', city: 'Bengaluru', officialEmail: 'ownerA@cmd.test', phone: '9999999999', availableSlots: 0, walletBalanceRupees: 5000, status: 'active' });
+    const agencyA = await Agency.create({ name: 'Cmd Agency A', city: 'Bengaluru', officialEmail: 'ownerA@cmd.test', phone: '9999999999', gstNumber: '29ABCDE1234F1Z5', availableSlots: 0, walletBalanceRupees: 5000, status: 'active' });
     ownerA.agencyId = agencyA._id;
     recA.agencyId = agencyA._id;
     await Promise.all([ownerA.save(), recA.save()]);

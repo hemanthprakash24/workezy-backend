@@ -537,14 +537,17 @@ router.post('/revenue/invoices', async (req: AuthenticatedRequest, res, next) =>
       dueDate,
       baseAmountRupees,
       gstAmountRupees,
+      gstRatePercent,
+      applyGst,
       adjustmentRupees,
       notes,
     } = req.body;
-    if (!invoiceNumber || !requirementId || !candidateAssociationId) {
-      return res.status(400).json({ success: false, message: 'invoiceNumber, requirementId, and candidateAssociationId are required.' });
+    if (!invoiceNumber || !requirementId) {
+      return res.status(400).json({ success: false, message: 'invoiceNumber and requirementId are required.' });
     }
     const invoice = await createOrFinalizeAgencyInvoice({
       agencyId: req.user!.agencyId!,
+      actorUserId: req.user!.userId,
       invoiceId,
       clientId,
       requirementId,
@@ -553,7 +556,9 @@ router.post('/revenue/invoices', async (req: AuthenticatedRequest, res, next) =>
       invoiceDate,
       dueDate,
       baseAmountRupees: Number(baseAmountRupees || 0),
-      gstAmountRupees: Number(gstAmountRupees || 0),
+      gstAmountRupees: gstAmountRupees !== undefined ? Number(gstAmountRupees) : undefined,
+      gstRatePercent: gstRatePercent !== undefined ? Number(gstRatePercent) : undefined,
+      applyGst: typeof applyGst === 'boolean' ? applyGst : undefined,
       adjustmentRupees: Number(adjustmentRupees || 0),
       notes,
     });

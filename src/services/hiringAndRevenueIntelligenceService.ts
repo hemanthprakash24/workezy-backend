@@ -15,6 +15,7 @@ import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
 import { Client } from '../models/Client.js';
 import { User } from '../models/User.js';
 import { Agency } from '../models/Agency.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { Organization } from '../models/Organization.js';
 import { WalletTransaction } from '../models/WalletTransaction.js';
 import { ScreeningCreditLot } from '../models/ScreeningCredit.js';
@@ -64,17 +65,31 @@ function resolvePeriodRange(filters: {
   };
 }
 
-function groupPipelineStage(semanticCategory: string): string {
+export const PIPELINE_GROUP_ORDER = [
+  'Screening',
+  'Client Submission',
+  'Interviews',
+  'Offer Management',
+  'Onboarding',
+  'Closed and Other Outcomes',
+] as const;
+
+export function groupPipelineStage(semanticCategory: string, code?: string): string {
+  const normalizedCode = String(code || '').toLowerCase();
+  if (normalizedCode === 'client_shortlisted') return 'Client Submission';
+  if (normalizedCode === 'offer_declined' || semanticCategory === 'offer_declined') {
+    return 'Closed and Other Outcomes';
+  }
   if (['new', 'screening', 'shortlisted'].includes(semanticCategory)) return 'Screening';
   if (['submitted'].includes(semanticCategory)) return 'Client Submission';
   if (['interview_pending', 'interview_scheduled', 'interview_in_progress', 'interview_passed'].includes(semanticCategory)) {
     return 'Interviews';
   }
-  if (['final_selected', 'offered', 'offer_accepted', 'offer_declined'].includes(semanticCategory)) {
+  if (['final_selected', 'offered', 'offer_accepted'].includes(semanticCategory)) {
     return 'Offer Management';
   }
   if (['onboarding_pending', 'joined'].includes(semanticCategory)) return 'Onboarding';
-  return 'Closed & Other Outcomes';
+  return 'Closed and Other Outcomes';
 }
 
 export async function getOwnerCommandCentre(
@@ -150,8 +165,11 @@ export async function getOwnerCommandCentre(
     countsByCode[st.currentStatusCode] = (countsByCode[st.currentStatusCode] || 0) + 1;
   }
   const pipelineGroupsMap = new Map<string, any[]>();
+  for (const title of PIPELINE_GROUP_ORDER) {
+    pipelineGroupsMap.set(title, []);
+  }
   for (const def of statuses.filter((s) => s.showOnDashboard && s.isActive)) {
-    const grp = groupPipelineStage(def.semanticCategory);
+    const grp = groupPipelineStage(def.semanticCategory, def.code);
     const arr = pipelineGroupsMap.get(grp) || [];
     arr.push({
       code: def.code,
@@ -165,6 +183,7 @@ export async function getOwnerCommandCentre(
   const pipelineGroups = Array.from(pipelineGroupsMap.entries()).map(([group, items]) => ({
     group,
     total: items.reduce((a, b) => a + b.count, 0),
+    isOutcome: group === 'Closed and Other Outcomes',
     items,
   }));
 
@@ -412,24 +431,54 @@ export async function upsertRevenueTarget(params: {
 
 export async function createOrFinalizeAgencyInvoice(params: {
   agencyId: string;
+  actorUserId?: string;
   invoiceId?: string;
   clientId?: string;
   requirementId: string;
-  candidateAssociationId: string;
+  candidateAssociationId?: string;
   invoiceNumber: string;
   invoiceDate?: string | Date;
   dueDate?: string | Date;
   baseAmountRupees: number;
   gstAmountRupees?: number;
+  gstRatePercent?: number;
+  applyGst?: boolean;
   adjustmentRupees?: number;
   notes?: string;
 }) {
+  const agency = await Agency.findById(params.agencyId).select('name gstNumber').lean();
+  const hasGstRegistration = Boolean(agency?.gstNumber && agency.gstNumber.trim().length > 0);
+
   const base = Math.max(0, Number(params.baseAmountRupees || 0));
-  const gst = Math.max(0, Number(params.gstAmountRupees || 0));
+  let gst = 0;
+  if (params.applyGst === true && !hasGstRegistration) {
+    throw Object.assign(
+      new Error('Agency GSTIN is not registered. Configure your GST number in profile before charging GST on client invoices.'),
+      { statusCode: 400 }
+    );
+  }
+  if (!hasGstRegistration) {
+    if (Number(params.gstAmountRupees || 0) > 0) {
+      throw Object.assign(
+        new Error('Agency GSTIN is not registered. Unregistered agencies cannot charge GST on client invoices.'),
+        { statusCode: 400 }
+      );
+    }
+    gst = 0;
+  } else if (params.applyGst === false) {
+    gst = 0;
+  } else if (params.gstRatePercent !== undefined) {
+    const rate = Math.max(0, Math.min(28, Number(params.gstRatePercent)));
+    gst = Math.round(base * (rate / 100));
+  } else {
+    gst = Math.max(0, Number(params.gstAmountRupees || 0));
+  }
+
   const adj = Number(params.adjustmentRupees || 0);
   const total = Math.max(0, base + gst + adj);
   const invDate = params.invoiceDate ? new Date(params.invoiceDate) : new Date();
   const due = params.dueDate ? new Date(params.dueDate) : new Date(invDate.getTime() + 30 * 86400000);
+  const assocId = params.candidateAssociationId?.trim() || `general-${params.requirementId}`;
 
   if (params.invoiceId) {
     const existing = await AgencyInvoice.findOne({ _id: params.invoiceId, agencyId: params.agencyId });
@@ -443,6 +492,14 @@ export async function createOrFinalizeAgencyInvoice(params: {
     existing.notes = params.notes;
     if (existing.collectedAmountRupees === 0) existing.status = 'invoiced';
     await existing.save();
+    await AuditLog.create({
+      agencyId: params.agencyId,
+      userId: params.actorUserId,
+      entityType: 'AgencyInvoice',
+      entityId: existing._id,
+      action: 'agency_invoice.updated',
+      details: { invoiceNumber: existing.invoiceNumber, base, gst, adj, total, gstRegistered: hasGstRegistration },
+    });
     return existing.toObject();
   }
 
@@ -450,7 +507,7 @@ export async function createOrFinalizeAgencyInvoice(params: {
     agencyId: params.agencyId,
     clientId: params.clientId || undefined,
     requirementId: params.requirementId,
-    candidateAssociationId: params.candidateAssociationId,
+    candidateAssociationId: assocId,
     invoiceNumber: params.invoiceNumber.trim(),
     earnedFeeRupees: base,
     potentialFeeRupees: base,
@@ -462,6 +519,14 @@ export async function createOrFinalizeAgencyInvoice(params: {
     dueDate: due,
     status: 'invoiced',
     notes: params.notes,
+  });
+  await AuditLog.create({
+    agencyId: params.agencyId,
+    userId: params.actorUserId,
+    entityType: 'AgencyInvoice',
+    entityId: created._id,
+    action: 'agency_invoice.created',
+    details: { invoiceNumber: created.invoiceNumber, base, gst, adj, total, gstRegistered: hasGstRegistration },
   });
   return created.toObject();
 }
@@ -694,11 +759,13 @@ export async function reviewClientDnaRule(
 }
 
 export async function getAgencyRevenueSummary(agencyId: string) {
-  const [invoices, agreements, targets] = await Promise.all([
+  const [invoices, agreements, targets, agency] = await Promise.all([
     AgencyInvoice.find({ agencyId }).sort({ createdAt: -1 }).lean<any[]>(),
     FeeAgreement.find({ agencyId, isActive: true }).lean<any[]>(),
     AgencyRevenueTarget.find({ agencyId }).sort({ periodKey: -1 }).limit(12).lean<any[]>(),
+    Agency.findById(agencyId).select('name gstNumber').lean(),
   ]);
+  const gstRegistered = Boolean(agency?.gstNumber && agency.gstNumber.trim().length > 0);
 
   let potentialPlacementFees = 0;
   let earnedPlacementFees = 0;
@@ -718,6 +785,11 @@ export async function getAgencyRevenueSummary(agencyId: string) {
   const closedPlacementsCount = invoices.filter((i) => i.earnedFeeRupees > 0).length;
 
   return {
+    agencyTaxProfile: {
+      gstRegistered,
+      gstNumber: agency?.gstNumber || null,
+      defaultGstRatePercent: gstRegistered ? 18 : 0,
+    },
     agreementsCount: agreements.length,
     agreements,
     targets,

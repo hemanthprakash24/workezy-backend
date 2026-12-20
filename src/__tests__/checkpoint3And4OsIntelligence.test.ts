@@ -17,6 +17,7 @@ import { CandidateMatch } from '../models/CandidateMatch.js';
 import { JobApplication } from '../models/JobApplication.js';
 import { PrivateAgencyCandidate } from '../models/PrivateAgencyCandidate.js';
 import { ScreeningCreditLot } from '../models/ScreeningCredit.js';
+import { ProfilePackage } from '../models/ProfilePackage.js';
 import { AvailabilityConfirmation, NotificationOutbox } from '../models/CandidatePassport.js';
 import { InboundMessage, InboundAttachment, FeasibilitySnapshot, SourceRecord } from '../models/SourcingAndFeasibility.js';
 import {
@@ -206,6 +207,25 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
       { candidateId: c2._id, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
     ]);
 
+    // Free requirement without active Talent Search package must be blocked (402)
+    const blockedRes = await request(app)
+      .post(`/api/os/feasibility/${reqDoc._id}/analyze`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(blockedRes.status).toBe(402);
+
+    // Grant active Talent Search package entitlement for this requirement
+    await ProfilePackage.create({
+      agencyId: agency._id,
+      purchasedByUserId: ownerUser._id,
+      requirementId: reqDoc._id,
+      packageType: 'pkg_10',
+      pricePaidRupees: 399,
+      profileAllowance: 10,
+      remainingCredits: 10,
+      status: 'active',
+      requirementVersion: 1,
+    });
+
     const res = await request(app)
       .post(`/api/os/feasibility/${reqDoc._id}/analyze`)
       .set('Authorization', `Bearer ${token}`);
@@ -215,6 +235,8 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
     const noticeRelax = res.body.snapshot.leaveOneOut.find((l: any) => l.condition === 'noticePeriodDaysMax');
     expect(noticeRelax.delta).toBe(1);
     expect(res.body.snapshot.recommendations.length).toBeGreaterThanOrEqual(1);
+    expect(res.body.snapshot.recommendations.join(' ')).not.toContain('noticePeriodDaysMax');
+    expect(res.body.snapshot.recommendations.join(' ')).not.toContain('experienceRange');
   });
 
   it('supports customizable recruitment pipeline, multi-requirement isolation, outcome analytics, Client DNA, and Revenue Intelligence', async () => {

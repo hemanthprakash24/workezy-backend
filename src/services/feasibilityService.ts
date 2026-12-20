@@ -1,5 +1,6 @@
 import { JobRequirement } from '../models/JobRequirement.js';
 import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
+import { ProfilePackage } from '../models/ProfilePackage.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import { CandidateProject } from '../models/CandidateProject.js';
@@ -9,10 +10,36 @@ import { MatchingEngine } from './matchingEngine.js';
 export const FEASIBILITY_SCOPE_NOTE =
   'Counts reflect eligible internal Workezzy candidate profiles only and do not represent the entire external employment market.';
 
+const CONDITION_LABELS: Record<string, string> = {
+  noticePeriodDaysMax: 'the maximum notice period limit',
+  location: 'the preferred work location filter',
+  salaryMaxLPA: 'the maximum compensation budget',
+  experienceRange: 'the required experience range',
+};
+
 export async function analyzeRequirementFeasibility(requirementId: string, agencyId: string) {
   const requirement = await JobRequirement.findOne({ _id: requirementId, agencyId }).lean<any>();
   if (!requirement) {
     throw Object.assign(new Error('Requirement not found or access denied.'), { statusCode: 404 });
+  }
+
+  const reqVersion = requirement.intelligenceVersion ?? 1;
+  const hasEntitlement =
+    Boolean(requirement.activePackageId) ||
+    Boolean(
+      await ProfilePackage.exists({
+        agencyId,
+        requirementId,
+        $or: [{ requirementVersion: reqVersion }, { requirementVersion: { $exists: false } }],
+      })
+    );
+  if (!hasEntitlement) {
+    throw Object.assign(
+      new Error(
+        'Active Talent Search entitlement required. Purchase a CV reveal package for this requirement to unlock internal pool feasibility analysis.'
+      ),
+      { statusCode: 402 }
+    );
   }
 
   const reqSkills = await JobRequirementSkill.find({ requirementId }).lean<any[]>();
@@ -56,12 +83,17 @@ export async function analyzeRequirementFeasibility(requirementId: string, agenc
       Number(c.totalExperienceYears ?? 0) >= Number(requirement.minExperienceYears ?? 0) &&
       (!requirement.maxExperienceYears || Number(c.totalExperienceYears ?? 0) <= Number(requirement.maxExperienceYears));
     const locLower = String(requirement.location || '').trim().toLowerCase();
+    const hasCandidateLocation =
+      Boolean(String(c.currentCity || '').trim()) ||
+      (Array.isArray(c.preferences?.targetLocations) && c.preferences.targetLocations.length > 0);
+    const locUnknown = Boolean(locLower) && requirement.workMode !== 'remote' && !hasCandidateLocation;
     const locOk =
       !locLower ||
       requirement.workMode === 'remote' ||
-      String(c.currentCity || '').toLowerCase().includes(locLower) ||
-      (Array.isArray(c.preferences?.targetLocations) &&
-        c.preferences.targetLocations.some((l: string) => String(l).toLowerCase().includes(locLower)));
+      (!locUnknown &&
+        (String(c.currentCity || '').toLowerCase().includes(locLower) ||
+          (Array.isArray(c.preferences?.targetLocations) &&
+            c.preferences.targetLocations.some((l: string) => String(l).toLowerCase().includes(locLower)))));
     const np = c.preferences?.noticePeriodDays;
     const noticeUnknown = typeof np !== 'number';
     const noticeOk = !requirement.noticePeriodDaysMax || (!noticeUnknown && np <= Number(requirement.noticePeriodDaysMax));
@@ -73,6 +105,7 @@ export async function analyzeRequirementFeasibility(requirementId: string, agenc
       skillsOk: evalRes.mandatoryPassed,
       expOk,
       locOk,
+      locUnknown,
       noticeOk,
       noticeUnknown,
       salOk,
@@ -91,7 +124,12 @@ export async function analyzeRequirementFeasibility(requirementId: string, agenc
     { stage: 'eligible_pool', label: 'Eligible Internal Pool', count: stage1, unknownCount: 0 },
     { stage: 'mandatory_skills', label: 'Mandatory Skills Passed', count: stage2.length, unknownCount: 0 },
     { stage: 'experience', label: 'Experience Range', count: stage3.length, unknownCount: 0 },
-    { stage: 'location', label: 'Location / Work Mode', count: stage4.length, unknownCount: 0 },
+    {
+      stage: 'location',
+      label: 'Location / Work Mode',
+      count: stage4.length,
+      unknownCount: stage3.filter((e) => e.locUnknown).length,
+    },
     {
       stage: 'notice_period',
       label: 'Notice Period',
@@ -145,8 +183,9 @@ export async function analyzeRequirementFeasibility(requirementId: string, agenc
   const recommendations: string[] = [];
   for (const l of leaveOneOut) {
     if (l.delta > 0) {
+      const friendlyCondition = CONDITION_LABELS[l.condition] || l.condition;
       recommendations.push(
-        `Relaxing ${l.condition} increases the matching internal pool from ${finalCount} to ${l.relaxedPoolCount} (+${l.delta}).`
+        `Relaxing ${friendlyCondition} increases the matching internal pool from ${finalCount} to ${l.relaxedPoolCount} (+${l.delta}).`
       );
     }
   }
