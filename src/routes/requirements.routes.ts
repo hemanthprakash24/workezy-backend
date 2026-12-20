@@ -607,21 +607,30 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
     }
 
     const actor = (req as AuthenticatedRequest).user!;
-    const access = await premiumAccess(actor.agencyId!,actor.userId,req.body.requirementId,'jd');
-    if (!access) return res.status(402).json(premiumRequired);
-    const {requirement,version} = access;
-    if (description.trim() !== requirement.description.trim() || (title || '').trim() !== requirement.title.trim())
-      return res.status(409).json({success:false,message:'Save the current designation and JD before analysis.'});
-    if (!await admit(actor.agencyId!, 'jd', Number(process.env.JD_DAILY_LIMIT ?? 30)))
+    const testingFreeJdAllowed = launchSettings?.launchControls?.recruitmentPaymentsEnabled !== true;
+    let docIdForJob = `draft-jd-${actor.userId}`;
+    let versionForJob = 1;
+    if (req.body.requirementId || !testingFreeJdAllowed) {
+      const access = await premiumAccess(actor.agencyId!, actor.userId, req.body.requirementId, 'jd');
+      if (!access) return res.status(402).json(premiumRequired);
+      const { requirement, version } = access;
+      if (description.trim() !== requirement.description.trim() || (title || '').trim() !== requirement.title.trim()) {
+        return res.status(409).json({ success: false, message: 'Save the current designation and JD before analysis.' });
+      }
+      docIdForJob = String(requirement._id);
+      versionForJob = version;
+    }
+    const jdLimit = Number(launchSettings?.launchControls?.freeJdsPerDayLimit ?? process.env.JD_DAILY_LIMIT ?? 30);
+    if (!await admit(actor.agencyId!, 'jd', jdLimit))
       return res.status(429).json({success:false,message:'Daily analysis capacity reached.'});
     const agencyScope = 'agency:'+actor.agencyId;
     if (req.query.async === 'true' || req.headers['x-async-processing'] === 'true') {
       const job = await ExtractionQueueService.enqueueJob({
         ownerId:actor.userId, tenantScope:agencyScope,
-        documentId:String(requirement._id), documentVersion:version,
+        documentId:docIdForJob, documentVersion:versionForJob,
         contentHash:computeSha256(JSON.stringify([title,description])),
         jobType:'jd_extract',priority:1,
-        idempotencyKey:computeSha256(JSON.stringify([actor.agencyId,actor.userId,requirement._id,version,title,description,Boolean(preserveManualTitle)])),
+        idempotencyKey:computeSha256(JSON.stringify([actor.agencyId,actor.userId,docIdForJob,versionForJob,title,description,Boolean(preserveManualTitle)])),
         payload:{agencyId:actor.agencyId,title,description,preserveManualTitle:Boolean(preserveManualTitle)},
       });
       return res.status(202).json({
@@ -656,8 +665,13 @@ router.get('/analyze-status/:jobId', requireAuth, enforceAgencyIsolation, async 
     const ownerId = actor.userId;
     const job = await ExtractionJob.findOne({ jobId: req.params.jobId, ownerId, jobType: 'jd_extract' }).lean<any>();
     if (!job) return res.status(404).json({ success: false, message: 'JD analysis job not found.' });
-    if (job.payload?.agencyId !== actor.agencyId || !await premiumAccess(actor.agencyId!,ownerId,String(job.documentId),'jd',job.documentVersion))
+    if (job.payload?.agencyId !== actor.agencyId) {
       return res.status(403).json(premiumRequired);
+    }
+    const isDraftJob = String(job.documentId || '').startsWith('draft-jd-');
+    if (!isDraftJob && !await premiumAccess(actor.agencyId!, ownerId, String(job.documentId), 'jd', job.documentVersion)) {
+      return res.status(403).json(premiumRequired);
+    }
     res.json({
       success: true,
       jobId: job.jobId,
