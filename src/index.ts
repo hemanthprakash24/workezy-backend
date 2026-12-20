@@ -64,7 +64,18 @@ const PORT = process.env.PORT || 5000;
 
 // 1. Security HTTP Headers
 app.use(helmet({
-  contentSecurityPolicy: false,
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'none'"],
+    },
+  },
+  hsts: {
+    maxAge: 31536000,
+    includeSubDomains: true,
+  },
   crossOriginEmbedderPolicy: false,
 }));
 

@@ -94,6 +94,42 @@ function formatScoreBandLabel(scoreCategory?: string): string {
  * Public Job Discovery: Browse active and unexpired job opportunities with filters,
  * pagination, and sanitized public DTO (no private agency or client notes exposed).
  */
+/**
+ * GET /api/jobs/sitemap.xml
+ * Dynamic XML sitemap for active, non-expired, public job openings (zero PII / confidential client exposure).
+ */
+router.get('/sitemap.xml', async (_req, res, next) => {
+  try {
+    const baseUrl = (process.env.PUBLIC_SITE_URL || 'https://www.workezzy.co.in').replace(/\/$/, '');
+    const activeJobs = await JobRequirement.find({
+      status: REQUIREMENT_STATUS.ACTIVE,
+      isPublic: { $ne: false },
+      $or: [
+        { expiresAt: { $exists: false } },
+        { expiresAt: { $gt: new Date() } },
+      ],
+    })
+      .select('_id updatedAt createdAt')
+      .sort({ updatedAt: -1 })
+      .limit(1000)
+      .lean();
+
+    const urls = activeJobs
+      .map((j: any) => {
+        const lastmod = new Date(j.updatedAt || j.createdAt || Date.now()).toISOString().split('T')[0];
+        return `  <url>\n    <loc>${baseUrl}/jobs/${String(j._id)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.7</priority>\n  </url>`;
+      })
+      .join('\n');
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.status(200).send(xml);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/public', async (req, res, next) => {
   try {
     const {
