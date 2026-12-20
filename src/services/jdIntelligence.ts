@@ -406,6 +406,14 @@ export type SkillCategory6 =
   | 'certification'
   | 'general';
 
+export type SkillPriorityTier =
+  | 'explicit_mandatory'
+  | 'recommended_mandatory'
+  | 'required'
+  | 'preferred'
+  | 'supporting'
+  | 'needs_confirmation';
+
 export interface ExtractedSkillItem {
   skillName: string;
   normalizedSkillName: string;
@@ -421,6 +429,10 @@ export interface ExtractedSkillItem {
   section?: string;
   skillCategory?: SkillCategory6 | 'primary_mandatory' | 'saviynt_capability' | 'integration_technology' | 'enterprise_integration';
   explicitOrInferred?: 'explicit' | 'inferred';
+  extractedPriority?: SkillPriorityTier;
+  recommendedPriority?: SkillPriorityTier;
+  classificationReason?: string;
+  recruiterConfirmedPriority?: 'mandatory' | 'required' | 'preferred' | 'supporting';
   needsConfirmation?: boolean;
   confidence?: 'high' | 'medium' | 'low';
   needsReview?: boolean;
@@ -428,6 +440,7 @@ export interface ExtractedSkillItem {
 
 export interface ExtractionReliabilityIndex {
   ehriScore: number; // 0 to 100
+  recruiterConfirmationCompleteness?: number; // 0 to 100
   sourceCoverageScore: number;
   domainCertaintyScore: number;
   consistencyScore: number;
@@ -722,15 +735,16 @@ export class JDIntelligenceService {
     finalResult.noticePeriodDaysMax = attrs.noticePeriodDaysMax;
     finalResult.isFresherEligible = attrs.isFresherEligible;
 
-    // 4E. Enrich skills with 6-category classification, confidence, and evidence-based needsReview
-    finalResult.extractedSkills = finalResult.extractedSkills.map((sk) => {
+    // 4E. Enrich skills with 6-category classification, confidence, contextual priority tiers, and evidence
+    const categorizedSkills = finalResult.extractedSkills.map((sk) => {
       const cat6 = this.classifySkillCategory6(sk.skillName, finalResult.domain, sk.skillCategory);
       const preserveSpecificCategory =
         sk.skillCategory &&
         ['primary_mandatory', 'saviynt_capability', 'integration_technology', 'enterprise_integration'].includes(sk.skillCategory);
       const hasExplicitMandatorySignal =
-        /\b(must\s+have|mandatory|mandate|required|compulsory)\b/i.test(sk.rawSnippet || '') ||
-        sk.section === 'requirements';
+        /\b(must\s+have|mandatory|mandate|essential|compulsory|non[\s-]negotiable|required\s+without\s+exception)\b/i.test(
+          sk.rawSnippet || ''
+        ) || sk.section === 'requirements';
       const isMandatory = sk.matchRule.startsWith('mandatory');
       return {
         ...sk,
@@ -742,6 +756,12 @@ export class JDIntelligenceService {
             : Boolean(preserveManualTitle && isMandatory && !hasExplicitMandatorySignal),
       };
     });
+    finalResult.extractedSkills = this.classifyContextualSkillPriorities(
+      categorizedSkills,
+      finalResult.title,
+      cleanJdText,
+      sections
+    );
 
     // 5. Calculate Defensible EHRI (Extraction Heuristic Reliability Index)
     finalResult.reliability = this.calculateEHRI(finalResult, sections, domainCertaintyScore);
@@ -1455,11 +1475,15 @@ export class JDIntelligenceService {
       }
     }
 
-    // Notice Period
+    // Notice Period (handle ranges like 0-15 days, 0 to 15 days, and DOCX-concatenated 015 days)
     let noticePeriodDaysMax: number | null = null;
-    const noticeMatch = text.match(/\bnotice\s+period\s*[:\-]?\s*(?:max(?:imum)?\s*)?(\d{1,3})\s*days?\b/i);
-    if (noticeMatch) {
-      noticePeriodDaysMax = parseInt(noticeMatch[1], 10);
+    const noticeRangeMatch =
+      text.match(/\b(?:notice\s+period|joining)\s*[:\-]?\s*(?:immediate\s+joiner(?:s)?(?:\s+only)?\s*\(?\s*)?(?:max(?:imum)?\s*)?(?:(\d{1,3})\s*(?:-|–|to)\s*)?(\d{1,3})\s*days?\b/i) ||
+      text.match(/\bimmediate\s+joiner(?:s)?(?:\s+only)?\s*\(\s*0\s*(?:-|–|to)?\s*(\d{1,3})\s*days?\s*\)/i);
+    if (noticeRangeMatch) {
+      const rawCap = noticeRangeMatch[2] || noticeRangeMatch[1];
+      const parsedCap = parseInt(rawCap, 10);
+      noticePeriodDaysMax = Number.isFinite(parsedCap) ? parsedCap : null;
     } else if (/\bimmediate\s+joiner(?:s)?\b/i.test(text)) {
       noticePeriodDaysMax = 0;
     }
@@ -1709,6 +1733,147 @@ export class JDIntelligenceService {
     return results;
   }
 
+  /**
+   * Universal contextual skill priority classifier:
+   * Distinguishes explicit_mandatory, recommended_mandatory, required, preferred, supporting, and needs_confirmation
+   * without hardcoding any domain/employer/skill names.
+   */
+  public static classifyContextualSkillPriorities(
+    skills: ExtractedSkillItem[],
+    title: string,
+    jdText: string,
+    sections: JDSectionSegmentation
+  ): ExtractedSkillItem[] {
+    const titleTokens = new Set(
+      (title || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 3 && !['senior', 'lead', 'junior', 'engineer', 'developer', 'specialist', 'manager', 'consultant', 'analyst', 'administrator', 'administrators', 'associate', 'executive', 'head'].includes(t))
+    );
+    const summaryLower = (sections.summary || jdText.slice(0, 500) || '').toLowerCase();
+    const reqSecLower = (sections.requirements || '').toLowerCase();
+    const prefSecLower = (sections.preferred || '').toLowerCase();
+
+    return skills.map((sk) => {
+      const nameLower = (sk.skillName || '').toLowerCase();
+      const snippetLower = (sk.rawSnippet || '').toLowerCase();
+      const sectionLower = (sk.section || '').toLowerCase();
+
+      const preferredClause =
+        /\b(good[\s-]+to[\s-]+have|nice[\s-]+to[\s-]+have|added\s+advantage|desirable|preferred|plus|bonus|exposure\s+to|familiarity\s+with|optional)\b/i.test(
+          snippetLower
+        ) ||
+        sectionLower.includes('preferred') ||
+        sectionLower.includes('good') ||
+        sectionLower.includes('optional') ||
+        (prefSecLower.includes(nameLower) && !reqSecLower.includes(nameLower));
+      const explicitMandatoryTextSignal =
+        /\b(must\s+have|mandatory|mandate|essential|compulsory|non[\s-]negotiable|required\s+without\s+exception)\b/i.test(
+          snippetLower
+        );
+      const explicitMandatoryClause =
+        explicitMandatoryTextSignal || (sk.matchRule.startsWith('mandatory') && !preferredClause);
+
+      const inRequirementsSection =
+        sectionLower.includes('require') ||
+        sectionLower.includes('qualif') ||
+        sectionLower.includes('skill') ||
+        (reqSecLower.length > 0 && reqSecLower.includes(nameLower));
+      const inResponsibilitiesSection =
+        sectionLower.includes('responsib') ||
+        sk.explicitOrInferred === 'inferred' ||
+        ['communication', 'process_specific'].includes(String(sk.skillCategory || ''));
+
+      const skillTokens = nameLower
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 3);
+      const overlapsPrimaryTitle = skillTokens.some((t) => titleTokens.has(t));
+      const strongHandsOnInSummaryOrReq =
+        /\b(strong\s+(?:experience|hands[\s-]on|expertise)|hands[\s-]on\s+(?:experience|expertise)|core\s+competenc)/i.test(
+          snippetLower
+        ) ||
+        (summaryLower.includes(nameLower) &&
+          /\b(strong\s+hands[\s-]on|strong\s+experience|expertise\s+in)\b/i.test(summaryLower)) ||
+        Boolean(sk.minYearsExperience && sk.minYearsExperience > 0);
+
+      let priority: SkillPriorityTier;
+      let reason: string;
+      let matchRule = sk.matchRule;
+      let weight = sk.weight || 5;
+      let needsConfirmation = Boolean(sk.needsConfirmation);
+
+      const isSoftSupportingCategory = ['communication', 'process_specific'].includes(
+        String(sk.skillCategory || '')
+      );
+      const isCoreTitleSkill = overlapsPrimaryTitle && !isSoftSupportingCategory;
+      const isCoreReqSkill = inRequirementsSection && strongHandsOnInSummaryOrReq && !isSoftSupportingCategory;
+
+      if (preferredClause && !explicitMandatoryClause) {
+        priority = 'preferred';
+        reason = 'Marked as preferred, good-to-have, or familiarity in the JD.';
+        matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+        weight = Math.min(weight, 5);
+        needsConfirmation = false;
+      } else if (explicitMandatoryClause && !preferredClause) {
+        priority = 'explicit_mandatory';
+        reason = 'Explicitly stated as mandatory / must-have / essential in the JD.';
+        matchRule =
+          sk.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT
+            ? MATCH_RULES.MANDATORY_CURRENT_PROJECT
+            : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+        weight = Math.max(weight, 9);
+        needsConfirmation = false;
+      } else if (
+        sk.recommendedPriority === 'recommended_mandatory' ||
+        isCoreTitleSkill ||
+        isCoreReqSkill
+      ) {
+        priority = 'recommended_mandatory';
+        reason = isCoreTitleSkill
+          ? 'Core competency aligned with primary job designation and required hands-on expertise (confirm to enforce as mandatory).'
+          : 'Core technical/functional requirement emphasized with hands-on expertise (confirm to enforce as mandatory).';
+        // Never auto-enforce recommended skills as hard exclusion filters before recruiter confirmation
+        matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+        weight = Math.max(weight, 8);
+        needsConfirmation = true;
+      } else if (inRequirementsSection && !isSoftSupportingCategory) {
+        priority = 'required';
+        reason = 'Listed under Required Technical Skills / Qualifications in the JD.';
+        matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+        weight = Math.max(weight, 7);
+        needsConfirmation = true;
+      } else if (inResponsibilitiesSection) {
+        priority = 'supporting';
+        reason = 'Supporting competency derived from role responsibilities or collaboration.';
+        matchRule =
+          sk.matchRule === MATCH_RULES.ADDITIONAL_GENERAL
+            ? MATCH_RULES.ADDITIONAL_GENERAL
+            : MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+        weight = Math.min(weight, 4);
+        needsConfirmation = false;
+      } else {
+        priority = 'needs_confirmation';
+        reason = 'Priority not explicitly specified in the JD — recruiter confirmation recommended.';
+        matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+        weight = 6;
+        needsConfirmation = true;
+      }
+
+      return {
+        ...sk,
+        matchRule,
+        weight,
+        extractedPriority: sk.extractedPriority || priority,
+        recommendedPriority: priority,
+        classificationReason: sk.classificationReason || reason,
+        needsConfirmation,
+        needsReview: sk.needsReview || needsConfirmation,
+      };
+    });
+  }
+
   // ==========================================================================
   // DEFENSIVE EXTRACTION HEURISTIC RELIABILITY INDEX (EHRI)
   // Scale: 0 to 100
@@ -1771,6 +1936,21 @@ export class JDIntelligenceService {
       criticalWarnings.push('EXPERIENCE_CONFLICT');
     }
 
+    const recommendedMandatory = extracted.extractedSkills.filter(
+      (s) => s.recommendedPriority === 'recommended_mandatory'
+    );
+    const confirmationRequiredCount = extracted.extractedSkills.filter(
+      (s) => s.needsConfirmation || s.recommendedPriority === 'recommended_mandatory'
+    ).length;
+    const recruiterConfirmationCompleteness =
+      extracted.extractedSkills.length > 0
+        ? Math.round(
+            ((extracted.extractedSkills.length - confirmationRequiredCount) /
+              extracted.extractedSkills.length) *
+              100
+          )
+        : 0;
+
     if (extracted.extractedSkills.length === 0) {
       penaltyTotal += 40;
       penalties.push({
@@ -1780,8 +1960,20 @@ export class JDIntelligenceService {
       });
       criticalWarnings.push('CRITICAL_NO_SKILLS_EXTRACTED');
     } else if (mandatorySkills.length === 0) {
-      // Advisory only (requires recruiter confirmation), without tanking extraction reliability score
-      criticalWarnings.push('CONFIRM_CORE_COMPETENCY_PRIORITIES');
+      penaltyTotal += 15;
+      penalties.push({
+        code: 'CORE_PRIORITIES_UNCONFIRMED',
+        penalty: 15,
+        reason:
+          recommendedMandatory.length > 0
+            ? `${recommendedMandatory.length} core competencies are AI-recommended as mandatory and await recruiter confirmation.`
+            : 'No explicit mandatory skills were stated in the JD; recruiter confirmation is required before matching.',
+      });
+      criticalWarnings.push(
+        recommendedMandatory.length > 0
+          ? `${recommendedMandatory.length} AI-recommended core competencies await your confirmation as Mandatory.`
+          : 'Core skill priorities require recruiter confirmation before strict mandatory matching.'
+      );
     }
 
     const genericTitles = ['software engineer', 'developer', 'professional', 'engineer', 'associate'];
@@ -1795,9 +1987,10 @@ export class JDIntelligenceService {
       criticalWarnings.push('CRITICAL_AMBIGUOUS_TITLE');
     }
 
-    // Weighted Score
+    // Weighted Score (cap at 74 when no mandatory skills are confirmed yet so unconfirmed priorities are transparent)
     const baseEHRI = Math.round(0.3 * sCov + 0.25 * dCert + 0.25 * cCons + 0.2 * sVal);
-    const finalEHRI = Math.max(0, Math.min(100, baseEHRI - penaltyTotal));
+    const uncappedEHRI = Math.max(0, Math.min(100, baseEHRI - penaltyTotal));
+    const finalEHRI = mandatorySkills.length === 0 ? Math.min(74, uncappedEHRI) : uncappedEHRI;
 
     const requiresRecruiterReview = finalEHRI < 60 || criticalWarnings.length > 0;
 
@@ -1805,14 +1998,21 @@ export class JDIntelligenceService {
     if (requiresRecruiterReview) {
       const reasons: string[] = [];
       if (extracted.isExperienceUnspecified) reasons.push('experience range is unspecified');
-      if (extracted.experienceConflict?.detected) reasons.push('experience requirements conflict (3 yrs vs 5 yrs)');
-      if (mandatorySkills.length === 0) reasons.push('no mandatory skills are selected');
+      if (extracted.experienceConflict?.detected) reasons.push('experience requirements conflict');
+      if (mandatorySkills.length === 0) {
+        reasons.push(
+          recommendedMandatory.length > 0
+            ? `${recommendedMandatory.length} AI-recommended mandatory competencies await confirmation`
+            : 'no mandatory skills are confirmed'
+        );
+      }
       if (finalEHRI < 60) reasons.push(`extraction reliability is ${finalEHRI}%`);
-      advisoryMessage = `Recruiter review required before publishing: ${reasons.join(', ')}.`;
+      advisoryMessage = `Recruiter review required before activating: ${reasons.join(', ')}.`;
     }
 
     return {
       ehriScore: finalEHRI,
+      recruiterConfirmationCompleteness,
       sourceCoverageScore: sCov,
       domainCertaintyScore: dCert,
       consistencyScore: cCons,
@@ -3899,6 +4099,9 @@ export class JDIntelligenceService {
           section: sk.section || (isInPreferredSection ? 'preferred' : 'requirements'),
           skillCategory: sk.skillCategory || matchedDet?.skillCategory || 'technical',
           explicitOrInferred: (sk as any).explicitOrInferred || 'explicit',
+          extractedPriority: (sk as any).priorityTier || (sk as any).extractedPriority,
+          recommendedPriority: (sk as any).priorityTier || (sk as any).recommendedPriority,
+          classificationReason: (sk as any).classificationReason,
           needsConfirmation: Boolean((sk as any).needsConfirmation),
         });
       }
@@ -4365,6 +4568,8 @@ Return JSON matching:
       "skillName": string,
       "normalizedSkillName": string,
       "matchRule": "mandatory_current_project" | "mandatory_current_or_previous" | "preferred_current_or_previous" | "additional_general",
+      "priorityTier": "explicit_mandatory" | "recommended_mandatory" | "required" | "preferred" | "supporting" | "needs_confirmation",
+      "classificationReason": string,
       "explicitOrInferred": "explicit" | "inferred",
       "skillCategory": "technical" | "functional" | "communication" | "tools_technologies" | "process_specific" | "certification",
       "needsConfirmation": boolean,

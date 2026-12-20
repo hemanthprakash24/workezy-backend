@@ -20,6 +20,10 @@ export interface IJobRequirementSkill extends Document {
   confidence?: 'high' | 'medium' | 'low';
   needsReview?: boolean;
   recruiterModified?: boolean;
+  extractedPriority?: 'explicit_mandatory' | 'recommended_mandatory' | 'required' | 'preferred' | 'supporting' | 'needs_confirmation';
+  recommendedPriority?: 'explicit_mandatory' | 'recommended_mandatory' | 'required' | 'preferred' | 'supporting' | 'needs_confirmation';
+  classificationReason?: string;
+  recruiterConfirmedPriority?: 'mandatory' | 'required' | 'preferred' | 'supporting';
   allowTechnicalEvidenceToSatisfyMandatory?: boolean;
   rawSnippet?: string;
   section?: string;
@@ -110,6 +114,22 @@ const JobRequirementSkillSchema = new Schema<IJobRequirementSkill>(
     recruiterModified: {
       type: Boolean,
       default: false,
+    },
+    extractedPriority: {
+      type: String,
+      enum: ['explicit_mandatory', 'recommended_mandatory', 'required', 'preferred', 'supporting', 'needs_confirmation'],
+    },
+    recommendedPriority: {
+      type: String,
+      enum: ['explicit_mandatory', 'recommended_mandatory', 'required', 'preferred', 'supporting', 'needs_confirmation'],
+    },
+    classificationReason: {
+      type: String,
+      trim: true,
+    },
+    recruiterConfirmedPriority: {
+      type: String,
+      enum: ['mandatory', 'required', 'preferred', 'supporting'],
     },
     allowTechnicalEvidenceToSatisfyMandatory: {
       type: Boolean,
