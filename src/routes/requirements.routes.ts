@@ -643,21 +643,37 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
     }
 
     const actor = (req as AuthenticatedRequest).user!;
-    const paymentsEnabled = Boolean(launchSettings?.launchControls?.recruitmentPaymentsEnabled);
+    const isAuthorizedAdminOverride =
+      actor.role === ROLES.SUPER_ADMIN &&
+      !Boolean(launchSettings?.launchControls?.recruitmentPaymentsEnabled);
+
     let requirement: any = null;
     let version = 1;
-    if (paymentsEnabled) {
+    if (!isAuthorizedAdminOverride) {
       const access = await premiumAccess(actor.agencyId!, actor.userId, req.body.requirementId, 'jd');
       if (!access) return res.status(402).json(premiumRequired);
       requirement = access.requirement;
       version = access.version;
-    } else if (req.body.requirementId) {
-      if (!mongoose.isObjectIdOrHexString(String(req.body.requirementId))) {
-        return res.status(400).json({ success: false, message: 'Invalid requirementId.' });
+    } else {
+      if (req.body.requirementId) {
+        if (!mongoose.isObjectIdOrHexString(String(req.body.requirementId))) {
+          return res.status(400).json({ success: false, message: 'Invalid requirementId.' });
+        }
+        requirement = await JobRequirement.findOne({ _id: req.body.requirementId, agencyId: actor.agencyId });
+        if (!requirement) return res.status(404).json({ success: false, message: 'Requirement not found.' });
+        version = requirement.intelligenceVersion ?? 1;
       }
-      requirement = await JobRequirement.findOne({ _id: req.body.requirementId, agencyId: actor.agencyId });
-      if (!requirement) return res.status(404).json({ success: false, message: 'Requirement not found.' });
-      version = requirement.intelligenceVersion ?? 1;
+      await AuditLog.create({
+        userId: actor.userId,
+        action: 'AUTHORIZED_ADMIN_JD_ANALYSIS_OVERRIDE',
+        resourceType: 'JobRequirement',
+        resourceId: requirement ? String(requirement._id) : 'draft',
+        details: {
+          agencyId: actor.agencyId,
+          role: actor.role,
+          title: String(title || '').slice(0, 120),
+        },
+      }).catch(() => {});
     }
     if (requirement && (description.trim() !== requirement.description.trim() || (title || '').trim() !== requirement.title.trim()))
       return res.status(409).json({ success: false, message: 'Save the current designation and JD before analysis.' });

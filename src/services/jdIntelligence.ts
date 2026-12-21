@@ -1744,18 +1744,32 @@ export class JDIntelligenceService {
     jdText: string,
     sections: JDSectionSegmentation
   ): ExtractedSkillItem[] {
+    const titleStopWords = new Set([
+      'senior', 'lead', 'junior', 'engineer', 'developer', 'specialist',
+      'manager', 'consultant', 'analyst', 'administrator', 'administrators',
+      'associate', 'executive', 'head', 'architect', 'officer', 'coordinator',
+    ]);
     const titleTokens = new Set(
       (title || '')
         .toLowerCase()
         .replace(/[^a-z0-9\s]/g, ' ')
         .split(/\s+/)
-        .filter((t) => t.length >= 3 && !['senior', 'lead', 'junior', 'engineer', 'developer', 'specialist', 'manager', 'consultant', 'analyst', 'administrator', 'administrators', 'associate', 'executive', 'head'].includes(t))
+        .filter((t) => t.length >= 3 && !titleStopWords.has(t))
     );
+    const titleNorm = (title || '').toLowerCase();
     const summaryLower = (sections.summary || jdText.slice(0, 500) || '').toLowerCase();
     const reqSecLower = (sections.requirements || '').toLowerCase();
     const prefSecLower = (sections.preferred || '').toLowerCase();
 
-    return skills.map((sk) => {
+    const childOperationalPattern =
+      /\b(troubleshooting|user\s+management|dashboard|upgrades?|migrations?|patching|backups?|monitoring|maintenance|permissions?|reporting|ticketing|helpdesk|documentation|collaboration|coordination)\b/i;
+    const broadUmbrellaPattern =
+      /\b(expertise|tools?|suite|ecosystem|fundamentals|concepts|platform\s+knowledge|best\s+practices)\b/i;
+    const coreDisciplineNounPattern =
+      /\b(administration|admin|workflow\s+configuration|configuration|architecture|development|engineering|accounting|recruitment|marketing|support|analytics)\b/i;
+
+    // Pass 1: Section-aware contextual classification (no brand-token flooding)
+    const initial = skills.map((sk) => {
       const nameLower = (sk.skillName || '').toLowerCase();
       const snippetLower = (sk.rawSnippet || '').toLowerCase();
       const sectionLower = (sk.section || '').toLowerCase();
@@ -1768,6 +1782,7 @@ export class JDIntelligenceService {
         sectionLower.includes('good') ||
         sectionLower.includes('optional') ||
         (prefSecLower.includes(nameLower) && !reqSecLower.includes(nameLower));
+
       const explicitMandatoryTextSignal =
         /\b(must\s+have|mandatory|mandate|essential|compulsory|non[\s-]negotiable|required\s+without\s+exception)\b/i.test(
           snippetLower
@@ -1782,71 +1797,90 @@ export class JDIntelligenceService {
         (reqSecLower.length > 0 && reqSecLower.includes(nameLower));
       const inResponsibilitiesSection =
         sectionLower.includes('responsib') ||
-        sk.explicitOrInferred === 'inferred' ||
-        ['communication', 'process_specific'].includes(String(sk.skillCategory || ''));
+        sk.explicitOrInferred === 'inferred';
 
       const skillTokens = nameLower
         .replace(/[^a-z0-9\s]/g, ' ')
         .split(/\s+/)
         .filter((t) => t.length >= 3);
       const overlapsPrimaryTitle = skillTokens.some((t) => titleTokens.has(t));
+      const isBroadUmbrella = broadUmbrellaPattern.test(nameLower);
+      const isChildOperational = childOperationalPattern.test(nameLower);
+      const isCommunicationOnly = String(sk.skillCategory || '') === 'communication';
+      const isProcessMethodology = String(sk.skillCategory || '') === 'process_specific';
+
       const strongHandsOnInSummaryOrReq =
-        /\b(strong\s+(?:experience|hands[\s-]on|expertise)|hands[\s-]on\s+(?:experience|expertise)|core\s+competenc)/i.test(
+        /\b(strong\s+(?:experience|hands[\s-]on|expertise)|hands[\s-]on\s+(?:experience|expertise)|core\s+competenc|primary\s+responsibility)\b/i.test(
           snippetLower
         ) ||
         (summaryLower.includes(nameLower) &&
-          /\b(strong\s+hands[\s-]on|strong\s+experience|expertise\s+in)\b/i.test(summaryLower)) ||
-        Boolean(sk.minYearsExperience && sk.minYearsExperience > 0);
+          /\b(strong\s+hands[\s-]on|strong\s+experience|expertise\s+in|core)\b/i.test(summaryLower));
+
+      // Core role competency: aligns directly with primary title AND is either the core platform/discipline itself
+      // or a core discipline noun (e.g., Administration, Workflow Configuration, Development), NOT a child task,
+      // NOT a broad umbrella, and NOT a separate secondary module/methodology.
+      const isExactTitlePlatform =
+        overlapsPrimaryTitle &&
+        (titleNorm.includes(nameLower) ||
+          coreDisciplineNounPattern.test(nameLower) ||
+          (skillTokens.length <= 2 && skillTokens.every((t) => titleTokens.has(t))));
+
+      const isCoreTitleSkill =
+        isExactTitlePlatform &&
+        !isChildOperational &&
+        !isBroadUmbrella &&
+        !isCommunicationOnly &&
+        !isProcessMethodology;
+
+      const llmRecommended = sk.recommendedPriority === 'recommended_mandatory';
+      const allowCoreRecommendation =
+        isCoreTitleSkill ||
+        (llmRecommended &&
+          !isChildOperational &&
+          !isBroadUmbrella &&
+          !isCommunicationOnly &&
+          !isProcessMethodology &&
+          strongHandsOnInSummaryOrReq);
 
       let priority: SkillPriorityTier;
-      let reason: string;
+      let roleCategoryLabel: string;
       let matchRule = sk.matchRule;
       let weight = sk.weight || 5;
       let needsConfirmation = Boolean(sk.needsConfirmation);
 
-      const isSoftSupportingCategory = ['communication', 'process_specific'].includes(
-        String(sk.skillCategory || '')
-      );
-      const isCoreTitleSkill = overlapsPrimaryTitle && !isSoftSupportingCategory;
-      const isCoreReqSkill = inRequirementsSection && strongHandsOnInSummaryOrReq && !isSoftSupportingCategory;
-
       if (preferredClause && !explicitMandatoryClause) {
         priority = 'preferred';
-        reason = 'Marked as preferred, good-to-have, or familiarity in the JD.';
+        roleCategoryLabel = 'Preferred skill (good-to-have / added advantage)';
         matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
         weight = Math.min(weight, 5);
         needsConfirmation = false;
       } else if (explicitMandatoryClause && !preferredClause) {
         priority = 'explicit_mandatory';
-        reason = 'Explicitly stated as mandatory / must-have / essential in the JD.';
+        roleCategoryLabel = 'Explicit mandatory requirement';
         matchRule =
           sk.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT
             ? MATCH_RULES.MANDATORY_CURRENT_PROJECT
             : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
         weight = Math.max(weight, 9);
         needsConfirmation = false;
-      } else if (
-        sk.recommendedPriority === 'recommended_mandatory' ||
-        isCoreTitleSkill ||
-        isCoreReqSkill
-      ) {
+      } else if (allowCoreRecommendation) {
         priority = 'recommended_mandatory';
-        reason = isCoreTitleSkill
-          ? 'Core competency aligned with primary job designation and required hands-on expertise (confirm to enforce as mandatory).'
-          : 'Core technical/functional requirement emphasized with hands-on expertise (confirm to enforce as mandatory).';
-        // Never auto-enforce recommended skills as hard exclusion filters before recruiter confirmation
+        roleCategoryLabel = 'Core role-defining competency (recruiter confirmation recommended)';
         matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
         weight = Math.max(weight, 8);
         needsConfirmation = true;
-      } else if (inRequirementsSection && !isSoftSupportingCategory) {
+      } else if (inRequirementsSection && !isCommunicationOnly && !isChildOperational) {
+        // Skills (including Scrum/Kanban/Agile process methodologies) under Required Technical Skills retain 'required'
         priority = 'required';
-        reason = 'Listed under Required Technical Skills / Qualifications in the JD.';
+        roleCategoryLabel = 'Required competency from requirements/skills section';
         matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
         weight = Math.max(weight, 7);
         needsConfirmation = true;
-      } else if (inResponsibilitiesSection) {
+      } else if (inResponsibilitiesSection || isChildOperational || isCommunicationOnly || isBroadUmbrella) {
         priority = 'supporting';
-        reason = 'Supporting competency derived from role responsibilities or collaboration.';
+        roleCategoryLabel = isBroadUmbrella
+          ? 'Broad umbrella competency'
+          : 'Supporting responsibility / operational competency';
         matchRule =
           sk.matchRule === MATCH_RULES.ADDITIONAL_GENERAL
             ? MATCH_RULES.ADDITIONAL_GENERAL
@@ -1855,21 +1889,103 @@ export class JDIntelligenceService {
         needsConfirmation = false;
       } else {
         priority = 'needs_confirmation';
-        reason = 'Priority not explicitly specified in the JD — recruiter confirmation recommended.';
+        roleCategoryLabel = 'Competency awaiting recruiter priority confirmation';
         matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
         weight = 6;
         needsConfirmation = true;
       }
 
       return {
-        ...sk,
+        sk,
+        priority,
+        roleCategoryLabel,
         matchRule,
         weight,
-        extractedPriority: sk.extractedPriority || priority,
-        recommendedPriority: priority,
-        classificationReason: sk.classificationReason || reason,
         needsConfirmation,
-        needsReview: sk.needsReview || needsConfirmation,
+        isBroadUmbrella,
+        isChildOperational,
+        tokens: skillTokens,
+      };
+    });
+
+    // Pass 2: Universal parent-child & broad-overlap deduplication
+    const activeParents = initial.filter(
+      (item) => item.priority === 'explicit_mandatory' || item.priority === 'recommended_mandatory'
+    );
+    const nonBroadSkills = initial.filter((item) => !item.isBroadUmbrella);
+
+    return initial.map((item) => {
+      let { priority, roleCategoryLabel, matchRule, weight, needsConfirmation } = item;
+      let parentSkill = item.sk.parentSkill;
+      let overlapNote = '';
+
+      // Link child operational competencies to matching parent competency without copying parent experience
+      if (item.isChildOperational && priority !== 'explicit_mandatory') {
+        const matchedParent = activeParents.find(
+          (p) =>
+            p.sk.skillName !== item.sk.skillName &&
+            (item.tokens.some((t) => p.tokens.includes(t)) ||
+              (item.sk.parentSkill &&
+                p.sk.skillName.toLowerCase() === item.sk.parentSkill.toLowerCase()))
+        );
+        if (matchedParent) {
+          parentSkill = matchedParent.sk.skillName;
+          priority = 'supporting';
+          roleCategoryLabel = `Supporting child responsibility under ${matchedParent.sk.skillName}`;
+          matchRule = MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS;
+          weight = Math.min(weight, 4);
+          needsConfirmation = false;
+          overlapNote = `Child responsibility covered under core competency ${matchedParent.sk.skillName}.`;
+        }
+      }
+
+      // Detect broad umbrella competency overlapping specific extracted skills
+      if (item.isBroadUmbrella && priority !== 'explicit_mandatory') {
+        const overlappingSpecifics = nonBroadSkills
+          .filter(
+            (s) =>
+              s.sk.skillName !== item.sk.skillName &&
+              (s.tokens.some((t) => item.tokens.includes(t)) ||
+                (s.priority === 'recommended_mandatory' && item.tokens.some((t) => titleTokens.has(t))))
+          )
+          .map((s) => s.sk.skillName);
+
+        if (overlappingSpecifics.length > 0) {
+          priority = 'supporting';
+          roleCategoryLabel = 'Broad umbrella competency overlapping specific skills';
+          matchRule = MATCH_RULES.ADDITIONAL_GENERAL;
+          weight = Math.min(weight, 4);
+          needsConfirmation = false;
+          overlapNote = `Overlaps with specific competencies: ${overlappingSpecifics.slice(0, 4).join(', ')}.`;
+        }
+      }
+
+      // Cap recommended_mandatory to the highest-signal core competencies (max 4) so secondary items stay 'required'
+      const sourceSection = (item.sk.section || '').trim() || 'Job Description';
+      const snippetClean = (item.sk.rawSnippet || '').replace(/\s+/g, ' ').trim();
+      const evidenceQuote = snippetClean
+        ? ` Evidence: "${snippetClean.slice(0, 140)}${snippetClean.length > 140 ? '…' : ''}"`
+        : '';
+
+      const rawExistingReason = (item.sk.classificationReason || '').trim();
+      const isGenericReason =
+        !rawExistingReason ||
+        rawExistingReason.length < 24 ||
+        /^(explicit(?:ly)?\s+mention|mentioned\s+in|found\s+in|listed\s+in\s+jd)/i.test(rawExistingReason);
+
+      const builtReason = `${roleCategoryLabel} (Section: ${sourceSection}).${overlapNote ? ` ${overlapNote}` : ''}${evidenceQuote}`;
+      const finalReason = isGenericReason || overlapNote ? builtReason : rawExistingReason;
+
+      return {
+        ...item.sk,
+        parentSkill,
+        matchRule,
+        weight,
+        extractedPriority: item.sk.extractedPriority || priority,
+        recommendedPriority: priority,
+        classificationReason: finalReason,
+        needsConfirmation,
+        needsReview: item.sk.needsReview || needsConfirmation,
       };
     });
   }
