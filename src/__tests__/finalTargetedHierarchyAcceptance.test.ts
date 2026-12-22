@@ -124,5 +124,34 @@ describe('Final Targeted Hierarchy, Equivalence, Mandatory & 3-Run Ranking Accep
     expect(out.extractedSkills.find((s) => s.skillName === 'Jira Administration')?.recommendedPriority).toBe('recommended_mandatory');
     expect(out.extractedSkills.find((s) => s.skillName === 'Jira Service Management')?.recommendedPriority).toBe('required');
     expect(out.extractedSkills.find((s) => s.skillName === 'Jira Workflows')?.parentSkill).toBe('Jira Administration');
+    expect(out.noticePeriodDaysMax).toBe(15);
+  });
+
+  it('preserves recruiterConfirmedPriority and noticePeriodDaysMax on v3.2 cache reconciliation', async () => {
+    vi.spyOn(ExtractionCacheService, 'getVerifiedCache').mockResolvedValueOnce({
+      provider: 'groq',
+      modelName: 'openai/gpt-oss-20b',
+      payload: {
+        title: 'Atlassian Jira Administrator / Developer',
+        domain: 'it_software',
+        noticePeriodDaysMax: 15,
+        extractedSkills: [
+          { skillName: 'Jira Administration', normalizedSkillName: 'jira administration', matchRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS, weight: 10, minYearsExperience: null, synonyms: [], recruiterConfirmedPriority: 'mandatory', recommendedPriority: 'recommended_mandatory' },
+          { skillName: 'Confluence', normalizedSkillName: 'confluence', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 6, minYearsExperience: null, synonyms: [] },
+        ],
+        alternateDesignations: [],
+      } as any,
+    });
+
+    const out = await JDIntelligenceService.analyzeJobDescription(
+      'Atlassian Jira Administrator / Developer',
+      'Required Technical Skills\nJira Administration\nConfluence',
+      { preserveManualTitle: true, tenantScope: 'admin:super-1' }
+    );
+
+    const jiraAdmin = out.extractedSkills.find((s) => s.skillName === 'Jira Administration');
+    expect(jiraAdmin?.recruiterConfirmedPriority).toBe('mandatory');
+    expect(out.extractedSkills.find((s) => s.skillName === 'Confluence')?.recommendedPriority).toBe('required');
+    expect(out.noticePeriodDaysMax).toBe(15);
   });
 });

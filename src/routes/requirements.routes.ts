@@ -680,7 +680,7 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
     const jdLimit = Number(launchSettings?.launchControls?.freeJdsPerDayLimit ?? process.env.JD_DAILY_LIMIT ?? 30);
     if (!await admit(actor.agencyId!, 'jd', jdLimit))
       return res.status(429).json({ success: false, message: 'Daily analysis capacity reached.' });
-    const agencyScope = 'agency:' + actor.agencyId;
+    const agencyScope = actor.agencyId ? 'agency:' + actor.agencyId : 'admin:' + actor.userId;
     if (req.query.async === 'true' || req.headers['x-async-processing'] === 'true') {
       const docId = requirement ? String(requirement._id) : 'draft';
       const job = await ExtractionQueueService.enqueueJob({
