@@ -1,0 +1,86 @@
+import { describe, it, expect } from 'vitest';
+import fs from 'fs';
+import { MATCH_RULES, SKILL_CATEGORIES, EVIDENCE_STRENGTH } from '../config/constants.js';
+import { MatchingEngine } from '../services/matchingEngine.js';
+
+describe('Final Targeted Hierarchy, Equivalence, Mandatory & 3-Run Ranking Acceptance', () => {
+  it('enforces mandatory child compliance, preserves required child weight, never auto-excludes recommended_mandatory, and stays compatible without parentSkill', () => {
+    const reqSkills = [
+      { skillName: 'Jira Administration', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 8, recommendedPriority: 'recommended_mandatory' },
+      { skillName: 'Groovy', matchRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS, weight: 9, parentSkill: 'Jira Administration', recruiterConfirmedPriority: 'mandatory' },
+      { skillName: 'Jira Service Management', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 7, parentSkill: 'Jira Administration', recommendedPriority: 'required' },
+      { skillName: 'Jira Workflows', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 5, parentSkill: 'Jira Administration', recommendedPriority: 'supporting' },
+      { skillName: 'Confluence', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 7 }, // legacy-style: no parentSkill
+    ];
+
+    // Candidate missing mandatory child Groovy -> mandatoryPassed must be false even if Jira Admin & JSM match
+    const missingMandatoryChild = MatchingEngine.evaluateSkillMatchItems(
+      [
+        { skillName: 'Jira Administration', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 5 },
+        { skillName: 'Jira Service Management', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 3 },
+        { skillName: 'Confluence', category: SKILL_CATEGORIES.PREVIOUS_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 2 },
+      ],
+      reqSkills
+    );
+    expect(missingMandatoryChild.mandatoryPassed).toBe(false);
+    // totalWeight = 8 (Jira Admin) + 9 (Groovy mandatory child) + 7 (JSM required child) + 7 (Confluence) = 31 (Jira Workflows supporting child excluded)
+    expect(missingMandatoryChild.totalWeight).toBe(31);
+
+    // Candidate missing recommended_mandatory Jira Administration (not confirmed mandatory) -> mandatoryPassed stays true if Groovy matches
+    const missingRecMandatoryOnly = MatchingEngine.evaluateSkillMatchItems(
+      [
+        { skillName: 'Groovy', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 3 },
+        { skillName: 'Jira Service Management', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 3 },
+      ],
+      reqSkills
+    );
+    expect(missingRecMandatoryOnly.mandatoryPassed).toBe(true);
+  });
+
+  it('produces consistent fixed-candidate benchmark ranking order across all 3 saved live Atlassian extractions', () => {
+    const benchmarkPath = 'C:\\Users\\FCI\\.gemini\\antigravity\\brain\\dd1a53b0-5b9a-42f6-80cc-05717ac17f7e\\scratch\\atlassian_reconciled_3run.json';
+    if (!fs.existsSync(benchmarkPath)) return;
+    const runs = JSON.parse(fs.readFileSync(benchmarkPath, 'utf8')) as Array<{
+      run: number;
+      skills: Array<{ skillName: string; priority: string; parentSkill: string | null }>;
+    }>;
+
+    const candidates = {
+      strongFit: [
+        { skillName: 'Atlassian Jira', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 6 },
+        { skillName: 'Jira Administration', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 6 },
+        { skillName: 'Jira Service Management', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 4 },
+        { skillName: 'Confluence', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 4 },
+        { skillName: 'Jira Automation', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 3 },
+        { skillName: 'Groovy', category: SKILL_CATEGORIES.PREVIOUS_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 3 },
+        { skillName: 'ScriptRunner', category: SKILL_CATEGORIES.PREVIOUS_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 3 },
+        { skillName: 'REST API', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 4 },
+        { skillName: 'Scrum', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 5 },
+      ],
+      partialFit: [
+        { skillName: 'Atlassian Jira', category: SKILL_CATEGORIES.PREVIOUS_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.MEDIUM, yearsExperience: 2 },
+        { skillName: 'Confluence', category: SKILL_CATEGORIES.GENERAL_KNOWLEDGE, evidenceStrength: EVIDENCE_STRENGTH.LOW, yearsExperience: 1 },
+        { skillName: 'Scrum', category: SKILL_CATEGORIES.PREVIOUS_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.MEDIUM, yearsExperience: 2 },
+      ],
+      unsuitable: [
+        { skillName: 'Tally Prime', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 5 },
+        { skillName: 'GST Filing', category: SKILL_CATEGORIES.CURRENT_PROJECT, evidenceStrength: EVIDENCE_STRENGTH.HIGH, yearsExperience: 5 },
+      ],
+    };
+
+    for (const r of runs) {
+      const reqSkills = r.skills.map((s) => ({
+        skillName: s.skillName,
+        matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        weight: s.priority === 'recommended_mandatory' ? 8 : s.priority === 'required' ? 7 : 4,
+        parentSkill: s.parentSkill || undefined,
+        recommendedPriority: s.priority,
+      }));
+      const sScore = MatchingEngine.evaluateSkillMatchItems(candidates.strongFit, reqSkills).skillScorePercent;
+      const pScore = MatchingEngine.evaluateSkillMatchItems(candidates.partialFit, reqSkills).skillScorePercent;
+      const uScore = MatchingEngine.evaluateSkillMatchItems(candidates.unsuitable, reqSkills).skillScorePercent;
+      expect(sScore).toBeGreaterThan(pScore);
+      expect(pScore).toBeGreaterThan(uScore);
+    }
+  });
+});
