@@ -104,8 +104,8 @@ describe('Universal Competency Hierarchy, Multi-Source Reconciliation & Anti-Dup
   it('prevents parent-child duplicate scoring while keeping independent modules unfulfilled by general platform skills', () => {
     const reqSkills = [
       { skillName: 'Jira Administration', matchRule: MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS, weight: 9 },
-      { skillName: 'Jira Workflows', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 5, parentSkill: 'Jira Administration' },
-      { skillName: 'Jira Custom Fields', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 5, parentSkill: 'Jira Administration' },
+      { skillName: 'Jira Workflows', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 5, parentSkill: 'Jira Administration', recommendedPriority: 'supporting' },
+      { skillName: 'Jira Custom Fields', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 5, parentSkill: 'Jira Administration', recommendedPriority: 'supporting' },
       { skillName: 'Jira Service Management', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 7 },
       { skillName: 'Groovy', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 7 },
     ];
@@ -184,5 +184,92 @@ describe('Universal Competency Hierarchy, Multi-Source Reconciliation & Anti-Dup
       );
       expect(out[0].recommendedPriority).toBe(d.expected);
     }
+  });
+
+  it('recovers Required Technical Skills deterministically from raw JD text even when LLM omits sections.requirements', () => {
+    const rawJd = `Job Summary
+Seeking an Atlassian Jira Administrator / Developer.
+
+Key Responsibilities
+Administer Jira and Confluence environments.
+
+Required Technical Skills
+Jira Administration: Workflows, custom fields, screens, schemes, and permissions.
+Jira Service Management: Configuration of service desks, SLAs, queues, and request types.
+Confluence: Administration, space management, and integration with Jira.
+Automation: Jira Automation and workflow automation.
+Scripting: Groovy and ScriptRunner experience.
+REST APIs: Jira API integration and customization.
+Agile Methodologies: Scrum, Kanban, and Agile project management.`;
+
+    // Simulate LLM omitting sections.requirements AND tagging everything as Key Responsibilities
+    const emptyLlmSections: JDSectionSegmentation = {
+      summary: 'Seeking an Atlassian Jira Administrator / Developer.',
+      responsibilities: rawJd,
+      requirements: '',
+      preferred: '',
+    };
+
+    const llmSkills: ExtractedSkillItem[] = [
+      {
+        skillName: 'Jira Administration',
+        skillCategory: 'technical',
+        matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        weight: 8,
+        explicitOrInferred: 'explicit',
+        confidence: 'high',
+        section: 'Key Responsibilities',
+        rawSnippet: 'Administer Jira environments',
+      },
+      {
+        skillName: 'Jira Service Management',
+        skillCategory: 'tools_tech',
+        matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        weight: 6,
+        explicitOrInferred: 'explicit',
+        confidence: 'high',
+        section: 'Key Responsibilities',
+        rawSnippet: 'Configure Jira Service Management',
+      },
+      {
+        skillName: 'Confluence Space Management',
+        skillCategory: 'tools_tech',
+        matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        weight: 6,
+        explicitOrInferred: 'explicit',
+        confidence: 'high',
+        section: 'Key Responsibilities',
+        rawSnippet: 'Confluence space management',
+      },
+      {
+        skillName: 'Jira Automation',
+        skillCategory: 'tools_tech',
+        matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+        weight: 6,
+        explicitOrInferred: 'explicit',
+        confidence: 'high',
+        section: 'Key Responsibilities',
+        rawSnippet: 'Develop automation rules',
+      },
+    ];
+
+    const out = JDIntelligenceService.classifyContextualSkillPriorities(
+      llmSkills,
+      'Atlassian Jira Administrator / Developer',
+      rawJd,
+      emptyLlmSections
+    );
+
+    const get = (n: string) => out.find((s) => s.skillName === n);
+    expect(get('Jira Administration')?.recommendedPriority).toBe('recommended_mandatory');
+    expect(get('Jira Service Management')?.recommendedPriority).toBe('required');
+    expect(get('Jira Automation')?.recommendedPriority).toBe('required');
+    // Confluence Space Management must NOT wrongly link to Jira Service Management via generic token "management"
+    expect(get('Confluence Space Management')?.parentSkill).not.toBe('Jira Service Management');
+    // Omitted required skills (e.g. Groovy, ScriptRunner, Scrum, Kanban) recovered deterministically
+    expect(get('Groovy')?.recommendedPriority).toBe('required');
+    expect(get('ScriptRunner')?.recommendedPriority).toBe('required');
+    expect(get('Scrum')?.recommendedPriority).toBe('required');
+    expect(get('Kanban')?.recommendedPriority).toBe('required');
   });
 });

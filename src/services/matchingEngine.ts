@@ -101,6 +101,8 @@ export class MatchingEngine {
       acceptableAlternatives?: string[];
       compositeSkills?: string[];
       parentSkill?: string;
+      recommendedPriority?: string;
+      recruiterConfirmedPriority?: string;
       allowTechnicalEvidenceToSatisfyMandatory?: boolean;
     }>,
     options?: {
@@ -133,11 +135,15 @@ export class MatchingEngine {
       const parentKey = reqSkill.parentSkill
         ? SkillKnowledgeService.normalize(reqSkill.parentSkill)
         : '';
+      const isSupportingChild =
+        !String(reqSkill.matchRule || '').startsWith('mandatory') &&
+        (reqSkill.recruiterConfirmedPriority === 'supporting' ||
+          (!reqSkill.recruiterConfirmedPriority && reqSkill.recommendedPriority === 'supporting'));
       const isGroupedChild =
         Boolean(parentKey) &&
         parentKey !== canonicalKey &&
         reqCanonicalSet.has(parentKey) &&
-        !String(reqSkill.matchRule || '').startsWith('mandatory');
+        isSupportingChild;
       const isDuplicateCanonical = Boolean(canonicalKey) && seenCanonicalSkills.has(canonicalKey);
       if (canonicalKey) seenCanonicalSkills.add(canonicalKey);
 

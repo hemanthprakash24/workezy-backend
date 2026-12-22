@@ -885,9 +885,9 @@ export class JDIntelligenceService {
 
       if (/^(?:key\s+|roles?\s*&\s*)?responsibilities|what\s+you(?:'ll|\s+will)\s+do|duties|job\s+duties/i.test(headerPart)) {
         matchedNewSection = 'responsibilities';
-      } else if (/^(?:mandatory\s+)?(?:qualifications|requirements|must\s+have|what\s+you\s+need|eligibility|key\s+skills|technical\s+skills|professional\s+&\s+technical\s+skills|must\s+have\s+skills?)/i.test(headerPart)) {
+      } else if (/^(?:mandatory\s+|minimum\s+|required\s+|essential\s+|core\s+)?(?:qualifications|requirements|must\s+have(?:\s+skills?)?|what\s+you\s+need|eligibility|key\s+skills|technical\s+skills|required\s+(?:technical\s+|functional\s+)?skills|essential\s+(?:technical\s+)?skills|core\s+(?:technical\s+|functional\s+)?skills|skills\s+required|competencies\s+required|technical\s+requirements|functional\s+requirements|professional\s+&\s+technical\s+skills)/i.test(headerPart)) {
         matchedNewSection = 'requirements';
-      } else if (/^(?:preferred|desired|nice\s+to\s+have|good\s+to\s+have|bonus\s+points|plus|good\s+to\s+have\s+skills?)/i.test(headerPart)) {
+      } else if (/^(?:preferred(?:\s+qualifications|\s+skills)?|desired(?:\s+skills)?|desirable(?:\s+skills)?|nice\s+to\s+have(?:\s+skills?)?|good\s+to\s+have(?:\s+skills?)?|bonus\s+points|optional\s+skills?|plus)/i.test(headerPart)) {
         matchedNewSection = 'preferred';
       } else if (/^(?:education|educational\s+background|academic\s+qualifications|educational\s+qualification|qualification)\b/i.test(headerPart)) {
         matchedNewSection = 'education';
@@ -1757,9 +1757,92 @@ export class JDIntelligenceService {
         .filter((t) => t.length >= 3 && !titleStopWords.has(t))
     );
     const titleNorm = (title || '').toLowerCase();
-    const summaryLower = (sections.summary || jdText.slice(0, 500) || '').toLowerCase();
-    const reqSecLower = (sections.requirements || '').toLowerCase();
-    const prefSecLower = (sections.preferred || '').toLowerCase();
+    // Always merge deterministic source-grounded segmentation so missing/incorrect LLM sections never erase JD evidence
+    const detSections = jdText ? this.segmentJDSections(jdText) : sections;
+    const effectiveSummary = [sections.summary, detSections.summary].filter(Boolean).join('\n');
+    const effectiveRequirements = [sections.requirements, detSections.requirements].filter(Boolean).join('\n');
+    const effectivePreferred = [sections.preferred, detSections.preferred].filter(Boolean).join('\n');
+    const effectiveResponsibilities = [sections.responsibilities, detSections.responsibilities].filter(Boolean).join('\n');
+
+    const summaryLower = (effectiveSummary || jdText.slice(0, 500) || '').toLowerCase();
+    const reqSecLower = effectiveRequirements.toLowerCase();
+    const prefSecLower = effectivePreferred.toLowerCase();
+
+    // Missing Required Competency Recovery from authoritative source Requirements section (zero LLM calls)
+    const recoveredSkills: ExtractedSkillItem[] = [...skills];
+    if (effectiveRequirements.trim().length > 0) {
+      const existingNorm = new Set(
+        recoveredSkills.map((s) => SkillKnowledgeService.normalize(s.skillName || ''))
+      );
+      const existingLower = new Set(
+        recoveredSkills.map((s) => (s.skillName || '').toLowerCase().trim())
+      );
+      const reqLines = effectiveRequirements.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      for (const reqLine of reqLines) {
+        const lineLower = reqLine.toLowerCase();
+        // Skip negated requirement lines
+        if (/\b(not\s+required|no\s+(?:prior\s+)?(?:experience|need)|without\s+requiring)\b/i.test(lineLower)) continue;
+        const phrases = reqLine
+          .split(/[:,;•]|(?:\s+and\s+)/i)
+          .map((p) =>
+            p
+              .replace(/\b(experience|skills?|knowledge|exposure|proficiency|expertise)\b/gi, ' ')
+              .replace(/[.()]+/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+          )
+          .filter((p) => p.length >= 2 && p.length <= 60);
+        const candidatesToResolve = new Set<string>(phrases);
+        for (const p of phrases) {
+          for (const w of p.split(/\s+/)) {
+            if (w.length >= 3) candidatesToResolve.add(w);
+          }
+        }
+        for (const phrase of candidatesToResolve) {
+          const resolved = SkillKnowledgeService.resolveCanonicalSkill(phrase);
+          let canon = resolved?.canonicalName || '';
+          if (!canon) {
+            // Recover unseen technical/functional nouns from explicit "Label: item1, item2" requirement lines
+            const colonIdx = reqLine.indexOf(':');
+            const isAfterColonPhrase =
+              colonIdx !== -1 &&
+              reqLine.slice(colonIdx + 1).toLowerCase().includes(phrase.toLowerCase());
+            const wordCount = phrase.split(/\s+/).length;
+            const noisePhrase =
+              /^(?:administration|configuration|management|automation|scripting|methodologies|development|engineering|support|workflows?|custom\s+fields?|screens?|schemes?|permissions?|slas?|queues?|request\s+types?|service\s+desks?|space\s+management|customization|integration|project\s+management|strong|hands|good|working|knowledge|understanding|ability|including|related|various|multiple|other)$/i.test(
+                phrase
+              );
+            if (isAfterColonPhrase && wordCount <= 2 && phrase.length >= 4 && !noisePhrase && !/^\d+$/.test(phrase)) {
+              canon = phrase;
+            }
+          }
+          if (!canon) continue;
+          const canonNorm = SkillKnowledgeService.normalize(canon);
+          if (existingNorm.has(canonNorm) || existingLower.has(canon.toLowerCase())) continue;
+          const coveredByMoreSpecific = recoveredSkills.some(
+            (ex) => ex.skillName.toLowerCase().includes(canon.toLowerCase())
+          );
+          if (!coveredByMoreSpecific) {
+            existingNorm.add(canonNorm);
+            existingLower.add(canon.toLowerCase());
+            recoveredSkills.push({
+              skillName: canon,
+              normalizedSkillName: canonNorm,
+              skillCategory: 'technical',
+              matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS,
+              minYearsExperience: null,
+              weight: 7,
+              synonyms: SkillKnowledgeService.getSynonyms(canon).slice(0, 8),
+              explicitOrInferred: 'explicit',
+              confidence: 'high',
+              section: 'Required Technical Skills',
+              rawSnippet: reqLine.slice(0, 180),
+              needsReview: true,
+            });
+          }
+        }
+      }
+    }
 
     const childOperationalPattern =
       /\b(troubleshooting|user\s+management|group\s+management|role\s+management|dashboard|filters|reports|upgrades?|migrations?|patching|backups?|monitoring|maintenance|permissions?|reporting|ticketing|helpdesk|documentation|collaboration|coordination|custom\s+fields?|screens?|schemes?|slas?|queues?|request\s+types?|space\s+management|workflows?)\b/i;
@@ -1769,7 +1852,7 @@ export class JDIntelligenceService {
       /\b(administration|admin|workflow\s+configuration|configuration|architecture|development|engineering|accounting|recruitment|marketing|support|analytics)\b/i;
 
     // Pass 1: Section-aware contextual classification (no brand-token flooding)
-    const initial = skills.map((sk) => {
+    const initial = recoveredSkills.map((sk) => {
       const nameLower = (sk.skillName || '').toLowerCase();
       const snippetLower = (sk.rawSnippet || '').toLowerCase();
       const sectionLower = (sk.section || '').toLowerCase();
@@ -1782,12 +1865,15 @@ export class JDIntelligenceService {
         .replace(/\s+/g, ' ')
         .trim();
       const hasDistinctStem = coreStem.length >= 4 && coreStem !== nameLower;
+      const stemTokens = coreStem
+        .split(/\s+/)
+        .filter((t) => t.length >= 3);
       const matchesSectionText = (secText: string): boolean => {
         if (!secText) return false;
         if (secText.includes(nameLower)) return true;
         if (hasDistinctStem) {
           const escaped = coreStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          if (new RegExp(`\\b${escaped}\\b`, 'i').test(secText)) return true;
+          if (new RegExp(`\\b${escaped}s?\\b`, 'i').test(secText)) return true;
         }
         return false;
       };
@@ -1795,15 +1881,22 @@ export class JDIntelligenceService {
       const findMatchingSentence = (secText: string): string => {
         if (!secText) return '';
         const sentences = secText.split(/[\r\n.;•]+/).map((s) => s.trim()).filter(Boolean);
-        return (
-          sentences.find((s) => matchesSectionText(s.toLowerCase())) || ''
-        );
+        const direct = sentences.find((s) => matchesSectionText(s.toLowerCase()));
+        if (direct) return direct;
+        if (stemTokens.length >= 2) {
+          return (
+            sentences.find((s) =>
+              stemTokens.every((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?\\b`, 'i').test(s))
+            ) || ''
+          );
+        }
+        return '';
       };
 
-      const reqMatchedSentence = findMatchingSentence(sections.requirements || '');
-      const prefMatchedSentence = findMatchingSentence(sections.preferred || '');
-      const respMatchedSentence = findMatchingSentence(sections.responsibilities || '');
-      const sumMatchedSentence = findMatchingSentence(sections.summary || '');
+      const reqMatchedSentence = findMatchingSentence(effectiveRequirements);
+      const prefMatchedSentence = findMatchingSentence(effectivePreferred);
+      const respMatchedSentence = findMatchingSentence(effectiveResponsibilities);
+      const sumMatchedSentence = findMatchingSentence(effectiveSummary);
 
       const negatedInReq =
         /\b(not\s+required|no\s+(?:prior\s+)?(?:experience|need)|without\s+requiring)\b/i.test(reqMatchedSentence);
@@ -1818,6 +1911,7 @@ export class JDIntelligenceService {
         (sectionLower.includes('require') ||
           sectionLower.includes('qualif') ||
           sectionLower.includes('skill') ||
+          Boolean(reqMatchedSentence) ||
           matchesSectionText(reqSecLower));
 
       const preferredClause =
@@ -1839,7 +1933,7 @@ export class JDIntelligenceService {
 
       const inResponsibilitiesSection =
         sectionLower.includes('responsib') ||
-        matchesSectionText((sections.responsibilities || '').toLowerCase()) ||
+        matchesSectionText(effectiveResponsibilities.toLowerCase()) ||
         sk.explicitOrInferred === 'inferred';
 
       const reconciledSections: string[] = [];
@@ -1972,7 +2066,16 @@ export class JDIntelligenceService {
       };
     });
 
-    // Pass 2: Universal parent-child & broad-overlap deduplication
+    // Pass 2: Universal parent-child & broad-overlap deduplication (matching distinct domain tokens only)
+    const genericGroupStopWords = new Set([
+      'management', 'administration', 'admin', 'configuration', 'integration', 'automation',
+      'support', 'services', 'service', 'desk', 'optimization', 'skills', 'skill', 'tools',
+      'tool', 'expertise', 'framework', 'methodologies', 'methodology', 'system', 'systems',
+      'space', 'spaces', 'project', 'projects', 'process', 'processes',
+    ]);
+    const getDistinctDomainTokens = (tokens: string[]) =>
+      tokens.filter((t) => !genericGroupStopWords.has(t));
+
     const activeParents = initial.filter(
       (item) => item.priority === 'explicit_mandatory' || item.priority === 'recommended_mandatory'
     );
@@ -1982,16 +2085,18 @@ export class JDIntelligenceService {
       let { priority, roleCategoryLabel, matchRule, weight, needsConfirmation } = item;
       let parentSkill = item.sk.parentSkill;
       let overlapNote = '';
+      const itemDistinctTokens = getDistinctDomainTokens(item.tokens);
 
-      // Link child operational competencies to matching parent competency without copying parent experience
+      // Link child operational competencies to matching parent competency using distinct domain tokens
       if (item.isChildOperational && priority !== 'explicit_mandatory') {
-        const matchedParent = activeParents.find(
-          (p) =>
-            p.sk.skillName !== item.sk.skillName &&
-            (item.tokens.some((t) => p.tokens.includes(t)) ||
-              (item.sk.parentSkill &&
-                p.sk.skillName.toLowerCase() === item.sk.parentSkill.toLowerCase()))
-        );
+        const matchedParent = activeParents.find((p) => {
+          if (p.sk.skillName === item.sk.skillName) return false;
+          if (item.sk.parentSkill && p.sk.skillName.toLowerCase() === item.sk.parentSkill.toLowerCase()) {
+            return true;
+          }
+          const parentDistinctTokens = getDistinctDomainTokens(p.tokens);
+          return itemDistinctTokens.some((t) => parentDistinctTokens.includes(t));
+        });
         if (matchedParent) {
           parentSkill = matchedParent.sk.skillName;
           priority = 'supporting';
