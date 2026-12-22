@@ -5,8 +5,8 @@ import { UNIVERSAL_CANONICAL_CATALOG, ICanonicalSkillDefinition } from './canoni
 import { wrapUntrustedDocument, sanitizeAiJdPayload } from '../utils/aiSecurity.js';
 import { ExtractionCacheService, computeSha256, normalizeTextForHash } from './extractionCacheService.js';
 
-export const JD_INTELLIGENCE_VERSION = '3.2.0-hierarchy-reconciled';
-export const JD_CACHE_SCHEMA_VERSION = '3.2';
+export const JD_INTELLIGENCE_VERSION = '3.2.1-hierarchy-reconciled';
+export const JD_CACHE_SCHEMA_VERSION = '3.2.1';
 
 // ============================================================================
 // STAGE 1: UNIVERSAL MULTI-DOMAIN RECRUITMENT TAXONOMY (11 DOMAINS)
@@ -671,20 +671,6 @@ export class JDIntelligenceService {
       }
 
       finalResult.extractionStatus = finalResult.reliability.requiresRecruiterReview ? 'review_required' : 'verified';
-
-      if (options?.tenantScope) {
-        await ExtractionCacheService.storeVerifiedCache({
-          tenantScope: options.tenantScope,
-          documentType: 'jd',
-          contentHash: jdContentHash,
-          promptVersion: JD_INTELLIGENCE_VERSION,
-          schemaVersion: JD_CACHE_SCHEMA_VERSION,
-          provider: aiExec.providerName || 'ai_provider',
-          modelName: aiExec.modelName || 'unknown',
-          verificationStatus: 'verified',
-          extractedPayload: finalResult as any,
-        }).catch(() => undefined);
-      }
     } else {
       // Honest degraded preview: never masquerade deterministic fallback as successful AI analysis
       console.warn(
@@ -850,6 +836,20 @@ export class JDIntelligenceService {
       ).catch((err) => {
         console.warn('[JDIntelligence] Async skill learning non-fatal warning:', err.message);
       });
+    }
+
+    if (aiResult && options?.tenantScope) {
+      await ExtractionCacheService.storeVerifiedCache({
+        tenantScope: options.tenantScope,
+        documentType: 'jd',
+        contentHash: jdContentHash,
+        promptVersion: JD_INTELLIGENCE_VERSION,
+        schemaVersion: JD_CACHE_SCHEMA_VERSION,
+        provider: aiExec.providerName || 'ai_provider',
+        modelName: aiExec.modelName || 'unknown',
+        verificationStatus: 'verified',
+        extractedPayload: finalResult as any,
+      }).catch(() => undefined);
     }
 
     return finalResult;

@@ -89,9 +89,9 @@ describe('Final Targeted Hierarchy, Equivalence, Mandatory & 3-Run Ranking Accep
     }
   });
 
-  it('uses versioned v3.2 cache keys and defensively re-classifies legacy cached payloads missing recommendedPriority', async () => {
-    expect(JD_INTELLIGENCE_VERSION).toBe('3.2.0-hierarchy-reconciled');
-    expect(JD_CACHE_SCHEMA_VERSION).toBe('3.2');
+  it('uses versioned v3.2.1 cache keys and defensively re-classifies legacy cached payloads missing recommendedPriority', async () => {
+    expect(JD_INTELLIGENCE_VERSION).toBe('3.2.1-hierarchy-reconciled');
+    expect(JD_CACHE_SCHEMA_VERSION).toBe('3.2.1');
 
     const cacheSpy = vi.spyOn(ExtractionCacheService, 'getVerifiedCache').mockResolvedValueOnce({
       provider: 'groq',
@@ -117,8 +117,8 @@ describe('Final Targeted Hierarchy, Equivalence, Mandatory & 3-Run Ranking Accep
 
     expect(cacheSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        promptVersion: '3.2.0-hierarchy-reconciled',
-        schemaVersion: '3.2',
+        promptVersion: '3.2.1-hierarchy-reconciled',
+        schemaVersion: '3.2.1',
       })
     );
     expect(out.extractedSkills.find((s) => s.skillName === 'Jira Administration')?.recommendedPriority).toBe('recommended_mandatory');
