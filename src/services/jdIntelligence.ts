@@ -5,7 +5,8 @@ import { UNIVERSAL_CANONICAL_CATALOG, ICanonicalSkillDefinition } from './canoni
 import { wrapUntrustedDocument, sanitizeAiJdPayload } from '../utils/aiSecurity.js';
 import { ExtractionCacheService, computeSha256, normalizeTextForHash } from './extractionCacheService.js';
 
-export const JD_INTELLIGENCE_VERSION = '3.0.0-llm-first';
+export const JD_INTELLIGENCE_VERSION = '3.2.0-hierarchy-reconciled';
+export const JD_CACHE_SCHEMA_VERSION = '3.2';
 
 // ============================================================================
 // STAGE 1: UNIVERSAL MULTI-DOMAIN RECRUITMENT TAXONOMY (11 DOMAINS)
@@ -536,9 +537,21 @@ export class JDIntelligenceService {
         documentType: 'jd',
         contentHash: jdContentHash,
         promptVersion: JD_INTELLIGENCE_VERSION,
-        schemaVersion: '3.0',
+        schemaVersion: JD_CACHE_SCHEMA_VERSION,
       });
       if (cached?.payload) {
+        const hasMissingPriorityMetadata =
+          Array.isArray(cached.payload.extractedSkills) &&
+          cached.payload.extractedSkills.some((sk) => !sk.recommendedPriority);
+        if (hasMissingPriorityMetadata) {
+          const detSections = this.segmentJDSections(cleanJdText);
+          cached.payload.extractedSkills = this.classifyContextualSkillPriorities(
+            cached.payload.extractedSkills,
+            cached.payload.title || rawInputTitle,
+            cleanJdText,
+            detSections
+          );
+        }
         return cached.payload;
       }
     }
@@ -665,7 +678,7 @@ export class JDIntelligenceService {
           documentType: 'jd',
           contentHash: jdContentHash,
           promptVersion: JD_INTELLIGENCE_VERSION,
-          schemaVersion: '3.0',
+          schemaVersion: JD_CACHE_SCHEMA_VERSION,
           provider: aiExec.providerName || 'ai_provider',
           modelName: aiExec.modelName || 'unknown',
           verificationStatus: 'verified',

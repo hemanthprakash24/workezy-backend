@@ -1,9 +1,14 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import { MATCH_RULES, SKILL_CATEGORIES, EVIDENCE_STRENGTH } from '../config/constants.js';
 import { MatchingEngine } from '../services/matchingEngine.js';
+import { JDIntelligenceService, JD_INTELLIGENCE_VERSION, JD_CACHE_SCHEMA_VERSION } from '../services/jdIntelligence.js';
+import { ExtractionCacheService } from '../services/extractionCacheService.js';
 
 describe('Final Targeted Hierarchy, Equivalence, Mandatory & 3-Run Ranking Acceptance', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it('enforces mandatory child compliance, preserves required child weight, never auto-excludes recommended_mandatory, and stays compatible without parentSkill', () => {
     const reqSkills = [
       { skillName: 'Jira Administration', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 8, recommendedPriority: 'recommended_mandatory' },
@@ -82,5 +87,42 @@ describe('Final Targeted Hierarchy, Equivalence, Mandatory & 3-Run Ranking Accep
       expect(sScore).toBeGreaterThan(pScore);
       expect(pScore).toBeGreaterThan(uScore);
     }
+  });
+
+  it('uses versioned v3.2 cache keys and defensively re-classifies legacy cached payloads missing recommendedPriority', async () => {
+    expect(JD_INTELLIGENCE_VERSION).toBe('3.2.0-hierarchy-reconciled');
+    expect(JD_CACHE_SCHEMA_VERSION).toBe('3.2');
+
+    const cacheSpy = vi.spyOn(ExtractionCacheService, 'getVerifiedCache').mockResolvedValueOnce({
+      provider: 'groq',
+      modelName: 'openai/gpt-oss-20b',
+      payload: {
+        title: 'Atlassian Jira Administrator / Developer',
+        domain: 'it_software',
+        noticePeriodDaysMax: 15,
+        extractedSkills: [
+          { skillName: 'Jira Administration', normalizedSkillName: 'jira administration', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 8, minYearsExperience: null, synonyms: [] },
+          { skillName: 'Jira Service Management', normalizedSkillName: 'jira service management', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 6, minYearsExperience: null, synonyms: [] },
+          { skillName: 'Jira Workflows', normalizedSkillName: 'jira workflows', matchRule: MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS, weight: 5, minYearsExperience: null, synonyms: [] },
+        ],
+        alternateDesignations: [],
+      } as any,
+    });
+
+    const out = await JDIntelligenceService.analyzeJobDescription(
+      'Atlassian Jira Administrator / Developer',
+      'Required Technical Skills\nJira Administration: Workflows\nJira Service Management: SLAs',
+      { preserveManualTitle: true, tenantScope: 'agency:test' }
+    );
+
+    expect(cacheSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        promptVersion: '3.2.0-hierarchy-reconciled',
+        schemaVersion: '3.2',
+      })
+    );
+    expect(out.extractedSkills.find((s) => s.skillName === 'Jira Administration')?.recommendedPriority).toBe('recommended_mandatory');
+    expect(out.extractedSkills.find((s) => s.skillName === 'Jira Service Management')?.recommendedPriority).toBe('required');
+    expect(out.extractedSkills.find((s) => s.skillName === 'Jira Workflows')?.parentSkill).toBe('Jira Administration');
   });
 });
