@@ -15,6 +15,7 @@ export interface IJobRequirementSkill extends Document {
   acceptableAlternatives?: string[];
   compositeSkills?: string[];
   parentTechnology?: string;
+  parentSkill?: string;
   category?: string;
   skillCategory?: string;
   confidence?: 'high' | 'medium' | 'low';
@@ -90,6 +91,10 @@ const JobRequirementSkillSchema = new Schema<IJobRequirementSkill>(
       default: [],
     },
     parentTechnology: {
+      type: String,
+      trim: true,
+    },
+    parentSkill: {
       type: String,
       trim: true,
     },

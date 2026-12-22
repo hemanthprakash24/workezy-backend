@@ -100,6 +100,7 @@ export class MatchingEngine {
       groupId?: string;
       acceptableAlternatives?: string[];
       compositeSkills?: string[];
+      parentSkill?: string;
       allowTechnicalEvidenceToSatisfyMandatory?: boolean;
     }>,
     options?: {
@@ -120,10 +121,30 @@ export class MatchingEngine {
     const skillMatches: ISkillMatchItem[] = [];
     const explanationParts: string[] = [];
 
+    const reqCanonicalSet = new Set(
+      reqSkills.map((rs) => SkillKnowledgeService.normalize(rs.skillName || '')).filter(Boolean)
+    );
+    const seenCanonicalSkills = new Set<string>();
+    const childBoostByParent = new Map<string, number>();
+
     // Evaluate each requirement skill against candidate's project evidence
     for (const reqSkill of reqSkills) {
+      const canonicalKey = SkillKnowledgeService.normalize(reqSkill.skillName || '');
+      const parentKey = reqSkill.parentSkill
+        ? SkillKnowledgeService.normalize(reqSkill.parentSkill)
+        : '';
+      const isGroupedChild =
+        Boolean(parentKey) &&
+        parentKey !== canonicalKey &&
+        reqCanonicalSet.has(parentKey) &&
+        !String(reqSkill.matchRule || '').startsWith('mandatory');
+      const isDuplicateCanonical = Boolean(canonicalKey) && seenCanonicalSkills.has(canonicalKey);
+      if (canonicalKey) seenCanonicalSkills.add(canonicalKey);
+
       const weight = reqSkill.weight || 5;
-      totalWeight += weight;
+      if (!isGroupedChild && !isDuplicateCanonical) {
+        totalWeight += weight;
+      }
 
       const groupType = reqSkill.groupType || (reqSkill.acceptableAlternatives && reqSkill.acceptableAlternatives.length > 0 ? 'or_alternative' : 'single');
       let matchedCandSkill: any = null;
@@ -465,7 +486,22 @@ export class MatchingEngine {
         }
       }
 
-      earnedWeight += contribution;
+      let effectiveContribution = contribution;
+      let effectiveReason = reason;
+      if (isGroupedChild) {
+        if (contribution > 0 && parentKey) {
+          const prevBest = childBoostByParent.get(parentKey) || 0;
+          childBoostByParent.set(parentKey, Math.max(prevBest, contribution));
+        }
+        effectiveContribution = 0;
+        effectiveReason = `${reason} (Grouped under parent competency '${reqSkill.parentSkill}'; no duplicate score inflation.)`;
+      } else if (isDuplicateCanonical) {
+        effectiveContribution = 0;
+        effectiveReason = `${reason} (Equivalent competency already scored; no duplicate score inflation.)`;
+      } else {
+        earnedWeight += contribution;
+      }
+
       skillMatches.push({
         skillName: reqSkill.skillName,
         rule: reqSkill.matchRule,
@@ -474,8 +510,8 @@ export class MatchingEngine {
         evidenceStrength,
         candidateExperienceYears: candExpYears,
         demonstratedResponsibilities,
-        scoreContribution: Math.round(contribution * 10) / 10,
-        reason,
+        scoreContribution: Math.round(effectiveContribution * 10) / 10,
+        reason: effectiveReason,
         matchedAlternative: matchedAlternativeName,
         actualCandidateKeyword: matchedAlternativeName,
         relationshipType,
@@ -483,7 +519,27 @@ export class MatchingEngine {
         groupType,
       });
 
-      explanationParts.push(`${reqSkill.skillName}: ${reason}`);
+      explanationParts.push(`${reqSkill.skillName}: ${effectiveReason}`);
+    }
+
+    // Credit parent competency once (capped at 0.5x parent weight) if parent itself scored 0 but child evidence matched
+    if (childBoostByParent.size > 0) {
+      for (const sm of skillMatches) {
+        const smKey = SkillKnowledgeService.normalize(sm.skillName || '');
+        const bestChild = childBoostByParent.get(smKey);
+        if (bestChild && sm.scoreContribution === 0) {
+          const parentReq = reqSkills.find(
+            (rs) => SkillKnowledgeService.normalize(rs.skillName || '') === smKey
+          );
+          const parentWeight = parentReq?.weight || 5;
+          const boundedBoost = Math.round(Math.min(parentWeight * 0.5, bestChild) * 10) / 10;
+          if (boundedBoost > 0) {
+            sm.scoreContribution = boundedBoost;
+            sm.reason = `${sm.reason} Supported by child-skill evidence (+${boundedBoost} capped).`;
+            earnedWeight += boundedBoost;
+          }
+        }
+      }
     }
 
     const skillScorePercent = totalWeight > 0 ? (earnedWeight / totalWeight) * 100 : 70;

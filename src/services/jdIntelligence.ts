@@ -1762,7 +1762,7 @@ export class JDIntelligenceService {
     const prefSecLower = (sections.preferred || '').toLowerCase();
 
     const childOperationalPattern =
-      /\b(troubleshooting|user\s+management|dashboard|upgrades?|migrations?|patching|backups?|monitoring|maintenance|permissions?|reporting|ticketing|helpdesk|documentation|collaboration|coordination)\b/i;
+      /\b(troubleshooting|user\s+management|group\s+management|role\s+management|dashboard|filters|reports|upgrades?|migrations?|patching|backups?|monitoring|maintenance|permissions?|reporting|ticketing|helpdesk|documentation|collaboration|coordination|custom\s+fields?|screens?|schemes?|slas?|queues?|request\s+types?|space\s+management|workflows?)\b/i;
     const broadUmbrellaPattern =
       /\b(expertise|tools?|suite|ecosystem|fundamentals|concepts|platform\s+knowledge|best\s+practices)\b/i;
     const coreDisciplineNounPattern =
@@ -1774,30 +1774,88 @@ export class JDIntelligenceService {
       const snippetLower = (sk.rawSnippet || '').toLowerCase();
       const sectionLower = (sk.section || '').toLowerCase();
 
+      // Multi-source evidence reconciliation across all JD sections (not just the first section the LLM tagged)
+      const genericRoleSuffixes =
+        /\b(administration|admin|management|configuration|integration|automation|development|engineering|skills?|tools?|expertise|framework|methodologies|methodology|optimization|service)\b/gi;
+      const coreStem = nameLower
+        .replace(genericRoleSuffixes, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const hasDistinctStem = coreStem.length >= 4 && coreStem !== nameLower;
+      const matchesSectionText = (secText: string): boolean => {
+        if (!secText) return false;
+        if (secText.includes(nameLower)) return true;
+        if (hasDistinctStem) {
+          const escaped = coreStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`\\b${escaped}\\b`, 'i').test(secText)) return true;
+        }
+        return false;
+      };
+
+      const findMatchingSentence = (secText: string): string => {
+        if (!secText) return '';
+        const sentences = secText.split(/[\r\n.;•]+/).map((s) => s.trim()).filter(Boolean);
+        return (
+          sentences.find((s) => matchesSectionText(s.toLowerCase())) || ''
+        );
+      };
+
+      const reqMatchedSentence = findMatchingSentence(sections.requirements || '');
+      const prefMatchedSentence = findMatchingSentence(sections.preferred || '');
+      const respMatchedSentence = findMatchingSentence(sections.responsibilities || '');
+      const sumMatchedSentence = findMatchingSentence(sections.summary || '');
+
+      const negatedInReq =
+        /\b(not\s+required|no\s+(?:prior\s+)?(?:experience|need)|without\s+requiring)\b/i.test(reqMatchedSentence);
+      const optionalInReq =
+        /\b(good[\s-]+to[\s-]+have|nice[\s-]+to[\s-]+have|optional|added\s+advantage|preferred|plus|bonus|exposure\s+to|familiarity\s+with)\b/i.test(
+          reqMatchedSentence
+        );
+
+      const inRequirementsSection =
+        !negatedInReq &&
+        !optionalInReq &&
+        (sectionLower.includes('require') ||
+          sectionLower.includes('qualif') ||
+          sectionLower.includes('skill') ||
+          matchesSectionText(reqSecLower));
+
       const preferredClause =
         /\b(good[\s-]+to[\s-]+have|nice[\s-]+to[\s-]+have|added\s+advantage|desirable|preferred|plus|bonus|exposure\s+to|familiarity\s+with|optional)\b/i.test(
           snippetLower
         ) ||
+        optionalInReq ||
         sectionLower.includes('preferred') ||
         sectionLower.includes('good') ||
         sectionLower.includes('optional') ||
-        (prefSecLower.includes(nameLower) && !reqSecLower.includes(nameLower));
+        (matchesSectionText(prefSecLower) && !inRequirementsSection);
 
       const explicitMandatoryTextSignal =
         /\b(must\s+have|mandatory|mandate|essential|compulsory|non[\s-]negotiable|required\s+without\s+exception)\b/i.test(
-          snippetLower
+          `${snippetLower} ${reqMatchedSentence.toLowerCase()}`
         );
       const explicitMandatoryClause =
         explicitMandatoryTextSignal || (sk.matchRule.startsWith('mandatory') && !preferredClause);
 
-      const inRequirementsSection =
-        sectionLower.includes('require') ||
-        sectionLower.includes('qualif') ||
-        sectionLower.includes('skill') ||
-        (reqSecLower.length > 0 && reqSecLower.includes(nameLower));
       const inResponsibilitiesSection =
         sectionLower.includes('responsib') ||
+        matchesSectionText((sections.responsibilities || '').toLowerCase()) ||
         sk.explicitOrInferred === 'inferred';
+
+      const reconciledSections: string[] = [];
+      if (sumMatchedSentence || sectionLower.includes('summary')) reconciledSections.push('Role Summary');
+      if (inRequirementsSection) reconciledSections.push('Required Technical Skills');
+      if (respMatchedSentence || sectionLower.includes('responsib')) reconciledSections.push('Key Responsibilities');
+      if (prefMatchedSentence || sectionLower.includes('preferred')) reconciledSections.push('Preferred Qualifications');
+      const consolidatedSection =
+        reconciledSections.length > 0 ? reconciledSections.join(' + ') : sk.section || 'Job Description';
+      const consolidatedSnippet =
+        (inRequirementsSection && reqMatchedSentence) ||
+        sk.rawSnippet ||
+        sumMatchedSentence ||
+        respMatchedSentence ||
+        prefMatchedSentence ||
+        '';
 
       const skillTokens = nameLower
         .replace(/[^a-z0-9\s]/g, ' ')
@@ -1805,7 +1863,9 @@ export class JDIntelligenceService {
         .filter((t) => t.length >= 3);
       const overlapsPrimaryTitle = skillTokens.some((t) => titleTokens.has(t));
       const isBroadUmbrella = broadUmbrellaPattern.test(nameLower);
-      const isChildOperational = childOperationalPattern.test(nameLower);
+      const isChildOperational =
+        childOperationalPattern.test(nameLower) &&
+        !/\bworkflow\s+(?:configuration|management)\b/i.test(nameLower);
       const isCommunicationOnly = String(sk.skillCategory || '') === 'communication';
       const isProcessMethodology = String(sk.skillCategory || '') === 'process_specific';
 
@@ -1896,7 +1956,11 @@ export class JDIntelligenceService {
       }
 
       return {
-        sk,
+        sk: {
+          ...sk,
+          section: consolidatedSection,
+          rawSnippet: consolidatedSnippet || sk.rawSnippet,
+        },
         priority,
         roleCategoryLabel,
         matchRule,
