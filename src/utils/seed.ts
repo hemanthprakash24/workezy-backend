@@ -18,6 +18,19 @@ export async function seedInitialData() {
   try {
     console.log('[Seed] Beginning complete Workessy UAT dataset initialization...');
 
+    const targetAdminEmail = (process.env.SUPER_ADMIN_EMAIL || 'hr@workezzy.co.in').trim().toLowerCase();
+    let superAdmin = await User.findOne({ email: targetAdminEmail });
+    if (!superAdmin) {
+      const legacyAdmin = await User.findOne({ email: 'admin@workessy.com', role: ROLES.SUPER_ADMIN });
+      if (legacyAdmin) {
+        legacyAdmin.email = targetAdminEmail;
+        legacyAdmin.isVerified = true;
+        await legacyAdmin.save();
+        superAdmin = legacyAdmin;
+        console.log(`[Seed] Super Admin email updated to ${targetAdminEmail}`);
+      }
+    }
+
     // 1. Seed System Settings
     let settings = await SystemSettings.findOne();
     const isProduction = process.env.NODE_ENV === 'production';
@@ -63,28 +76,17 @@ export async function seedInitialData() {
       }
     }
 
-    // 2. Seed / Migrate Super Admin User
-    const targetAdminEmail = (process.env.SUPER_ADMIN_EMAIL || 'hr@workezzy.co.in').trim().toLowerCase();
-    let superAdmin = await User.findOne({ email: targetAdminEmail });
+    // 2. Seed Super Admin User (if not yet created or migrated above)
     if (!superAdmin) {
-      const legacyAdmin = await User.findOne({ email: 'admin@workessy.com', role: ROLES.SUPER_ADMIN });
-      if (legacyAdmin) {
-        legacyAdmin.email = targetAdminEmail;
-        legacyAdmin.isVerified = true;
-        await legacyAdmin.save();
-        superAdmin = legacyAdmin;
-        console.log(`[Seed] Super Admin email updated to ${targetAdminEmail}`);
-      } else {
-        const passwordHash = await bcrypt.hash('WorkessyAdmin#2026', 10);
-        superAdmin = await User.create({
-          email: targetAdminEmail,
-          fullName: 'Workessy Global Administrator',
-          role: ROLES.SUPER_ADMIN,
-          passwordHash,
-          isVerified: true,
-        });
-        console.log(`[Seed] Super Admin created: ${targetAdminEmail}`);
-      }
+      const passwordHash = await bcrypt.hash('WorkessyAdmin#2026', 10);
+      superAdmin = await User.create({
+        email: targetAdminEmail,
+        fullName: 'Workessy Global Administrator',
+        role: ROLES.SUPER_ADMIN,
+        passwordHash,
+        isVerified: true,
+      });
+      console.log(`[Seed] Super Admin created: ${targetAdminEmail}`);
     }
 
     // In production, do NOT seed demo agencies or demo candidate personas into the live database.
