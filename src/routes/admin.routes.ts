@@ -222,8 +222,8 @@ router.get('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
         pauseJobAssistProcessing: false,
         pauseNewPayments: false,
         academyPurchasesEnabled: true,
-        recruitmentPaymentsEnabled: false,
-        paidScreeningEnabled: false,
+        recruitmentPaymentsEnabled: true,
+        paidScreeningEnabled: true,
         requireSlotForRequirement: false,
         freeRequirementsPerDayLimit: 25,
         freeJdsPerDayLimit: 30,
@@ -243,9 +243,6 @@ router.get('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
 router.put('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
   try {
     const { reason, ...updates } = req.body || {};
-    if (updates.recruitmentPaymentsEnabled || updates.paidScreeningEnabled || updates.requireSlotForRequirement) {
-      return res.status(409).json({success:false, message:'New recruitment payments and slot requirements are disabled.'});
-    }
     let settings = await SystemSettings.findOne();
     if (!settings) settings = await SystemSettings.create({});
 
@@ -259,9 +256,9 @@ router.put('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
       pauseJobAssistProcessing: updates.pauseJobAssistProcessing ?? current.pauseJobAssistProcessing ?? false,
       pauseNewPayments: updates.pauseNewPayments ?? current.pauseNewPayments ?? false,
       academyPurchasesEnabled: updates.academyPurchasesEnabled ?? current.academyPurchasesEnabled ?? true,
-      recruitmentPaymentsEnabled: false,
-      paidScreeningEnabled: false,
-      requireSlotForRequirement: false,
+      recruitmentPaymentsEnabled: updates.recruitmentPaymentsEnabled ?? current.recruitmentPaymentsEnabled ?? true,
+      paidScreeningEnabled: updates.paidScreeningEnabled ?? current.paidScreeningEnabled ?? true,
+      requireSlotForRequirement: updates.requireSlotForRequirement ?? current.requireSlotForRequirement ?? false,
       freeRequirementsPerDayLimit: Math.min(500, Math.max(1, Number(updates.freeRequirementsPerDayLimit ?? current.freeRequirementsPerDayLimit ?? 25))),
       freeJdsPerDayLimit: Math.min(500, Math.max(1, Number(updates.freeJdsPerDayLimit ?? current.freeJdsPerDayLimit ?? 30))),
       liveRefundsEnabled: updates.liveRefundsEnabled ?? current.liveRefundsEnabled ?? false,

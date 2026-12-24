@@ -236,20 +236,12 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       return res.status(503).json({ success: false, message: 'Payments are temporarily paused for maintenance.' });
     }
     const pricing = await BillingService.getPricingSettings();
-    const allowTestScreening = process.env.NODE_ENV === 'test' && Boolean((pricing as any)?.launchControls?.paidScreeningEnabled);
-    if (itemType === 'membership' || itemType === 'result_addon' || (itemType === 'screening_package' && !allowTestScreening) ||
-        (['wallet_topup','profile_package','requirement_slots'].includes(itemType) &&
-          (process.env.NODE_ENV !== 'test' || RazorpayService.isLiveGatewayConfigured()))) {
-      return res.status(503).json({success:false, message:'Recruitment checkout is disabled pending approval.'});
-    }
     if (itemType && itemType !== 'academy_course_purchase') {
-      const recruitmentEnabled = launchSettings?.launchControls?.recruitmentPaymentsEnabled;
-      const isLiveGateway = RazorpayService.isLiveGatewayConfigured();
-      const explicitlyPaused = recruitmentEnabled === false && Boolean(launchSettings?.lastUpdatedBy);
-      if ((isLiveGateway && recruitmentEnabled !== true) || explicitlyPaused) {
+      const recruitmentEnabled = pricing.launchControls?.recruitmentPaymentsEnabled ?? launchSettings?.launchControls?.recruitmentPaymentsEnabled;
+      if (recruitmentEnabled === false) {
         return res.status(503).json({
           success: false,
-          message: 'Live payments for recruitment services are currently disabled pending merchant category approval.',
+          message: 'Recruitment payments are currently disabled by Super Admin.',
         });
       }
     }

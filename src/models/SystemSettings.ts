@@ -229,8 +229,8 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
       pauseJobAssistProcessing: { type: Boolean, default: false },
       pauseNewPayments: { type: Boolean, default: false },
       academyPurchasesEnabled: { type: Boolean, default: true },
-      recruitmentPaymentsEnabled: { type: Boolean, default: false },
-      paidScreeningEnabled: { type: Boolean, default: false },
+      recruitmentPaymentsEnabled: { type: Boolean, default: true },
+      paidScreeningEnabled: { type: Boolean, default: true },
       requireSlotForRequirement: { type: Boolean, default: false },
       freeRequirementsPerDayLimit: { type: Number, default: 25 },
       freeJdsPerDayLimit: { type: Number, default: 30 },
@@ -241,7 +241,7 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
     },
     growthConfig: {
       membership: {
-        enabled: { type: Boolean, default: false },
+        enabled: { type: Boolean, default: true },
         freeSeatsPerOrg: { type: Number, default: 1 },
         pricePerAdditionalSeatRupees: { type: Number, default: 449 },
         includedServicesPerPaidSeat: { type: Number, default: 1 },

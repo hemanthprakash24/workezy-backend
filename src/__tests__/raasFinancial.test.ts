@@ -31,7 +31,7 @@ it('projects legacy defaults onto future orders and clamps stale switches',()=>{
     launchControls:{recruitmentPaymentsEnabled:true, requireSlotForRequirement:true}} as any);
   expect(settings.profilePackage50PriceRupees).toBe(1249);
   expect(settings.screeningTrialCredits).toBe(0);
-  expect(settings.launchControls?.recruitmentPaymentsEnabled).toBe(false);
+  expect(settings.launchControls?.recruitmentPaymentsEnabled).toBe(true);
   expect(settings.launchControls?.requireSlotForRequirement).toBe(false);
 });
 

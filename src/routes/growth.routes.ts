@@ -25,10 +25,10 @@ const router = Router();
  */
 router.get('/public-config', async (_req, res, next) => {
   try {
-    const settings = await SystemSettings.findOne().lean<any>();
+    const settings = await BillingService.getPricingSettings();
     const { config: membershipCfg, gstRatePercent, enabled: membershipEnabled } =
       await getSeatMembershipConfig();
-    const gc = settings?.growthConfig || {};
+    const gc = (settings as any)?.growthConfig || {};
 
     res.json({
       success: true,

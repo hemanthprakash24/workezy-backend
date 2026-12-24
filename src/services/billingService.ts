@@ -16,15 +16,17 @@ import { SYSTEM_DEFAULTS } from '../config/constants.js';
 import { UpstashRedisService } from './upstashRedisService.js';
 import { v4 as uuidv4 } from 'uuid';
 
-const PRICING_CACHE_KEY = 'config:system_settings:v2';
+const PRICING_CACHE_KEY = 'config:system_settings:v3';
 
 export class BillingService {
   static applyCommercialPolicy(settings: ISystemSettings) {
     settings.screeningTrialCredits = 0;
     settings.externalAppFreeAllowance = 0;
     settings.launchControls = {
-      ...settings.launchControls, recruitmentPaymentsEnabled: false,
-      paidScreeningEnabled: false, requireSlotForRequirement: false,
+      ...settings.launchControls,
+      recruitmentPaymentsEnabled: settings.launchControls?.recruitmentPaymentsEnabled ?? true,
+      paidScreeningEnabled: settings.launchControls?.paidScreeningEnabled ?? true,
+      requireSlotForRequirement: false,
     } as ISystemSettings['launchControls'];
     if (!settings.raasCatalogVersion) {
       const legacy = [1260,299,499,999,1799,2999];
