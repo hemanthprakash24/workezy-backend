@@ -107,6 +107,20 @@ router.post('/attribute', async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
+router.get('/admin/list', requireRole('super_admin'), async (req, res, next) => {
+  try {
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isInteger(page) || page < 1 || page > 1000000) {
+      return res.status(400).json({ success: false, message: 'Invalid page.' });
+    }
+    const rows = await Partner.find().select('organizationName collegeName referralCode category status')
+      .sort({ _id: -1 }).skip((page - 1) * 20).limit(21).lean();
+    res.json({ partners: rows.slice(0, 20), hasMore: rows.length > 20 });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.patch('/admin/:partnerId/approve', requireRole('super_admin'), async (req: AuthenticatedRequest, res, next) => {
   try {
     const { status } = req.body || {};
