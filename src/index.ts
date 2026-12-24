@@ -22,6 +22,10 @@ import demoRoutes from './routes/demo.routes.js';
 import academyRoutes from './routes/academy.routes.js';
 import supportRoutes from './routes/support.routes.js';
 import privateCvRoutes from './routes/privateCv.routes.js';
+import growthRoutes from './routes/growth.routes.js';
+import candidateGrowthRoutes from './routes/candidateGrowth.routes.js';
+import challengeRoutes from './routes/challenge.routes.js';
+import partnerRoutes from './routes/partner.routes.js';
 import { seedInitialData } from './utils/seed.js';
 import { seedAcademyCatalog } from './services/academySeed.js';
 import { BackgroundProcessingEngine } from './services/queueService.js';
@@ -192,6 +196,10 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/demo', demoRoutes);
 app.use('/api/academy', academyRoutes);
 app.use('/api/support', supportRoutes);
+app.use('/api/growth', growthRoutes);
+app.use('/api/growth/candidate', candidateGrowthRoutes);
+app.use('/api/growth/challenge', challengeRoutes);
+app.use('/api/growth/partners', partnerRoutes);
 
 // Central Error Handler
 app.use(errorHandler);

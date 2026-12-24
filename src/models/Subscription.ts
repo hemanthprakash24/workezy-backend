@@ -4,7 +4,7 @@ export interface ISubscription extends Document {
   _id: mongoose.Types.ObjectId;
   candidateId: mongoose.Types.ObjectId;
   userId: mongoose.Types.ObjectId;
-  planType: 'job_assist_6m';
+  planType: 'job_assist_6m' | 'career_intelligence_4m';
   durationMonths: number;
   pricePaidRupees: number;
   gstPaidRupees: number;
@@ -34,7 +34,7 @@ const SubscriptionSchema = new Schema<ISubscription>(
     },
     planType: {
       type: String,
-      enum: ['job_assist_6m'],
+      enum: ['job_assist_6m', 'career_intelligence_4m'],
       default: 'job_assist_6m',
       required: true,
     },

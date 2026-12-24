@@ -8,7 +8,7 @@ export interface IPayment extends Document {
   userId: mongoose.Types.ObjectId;
   agencyId?: mongoose.Types.ObjectId;
   candidateId?: mongoose.Types.ObjectId;
-  itemType: 'result_addon' | 'membership' | 'requirement_slots' | 'profile_package' | 'screening_package' | 'job_assist' | 'wallet_topup' | 'academy_course_purchase';
+  itemType: 'result_addon' | 'membership' | 'seat_membership' | 'requirement_slots' | 'profile_package' | 'screening_package' | 'job_assist' | 'resume_pro' | 'career_intelligence_apply' | 'resume_pro_upgrade' | 'wallet_topup' | 'academy_course_purchase';
   itemId?: string;
   amountRupees: number;
   gstAmountRupees: number;

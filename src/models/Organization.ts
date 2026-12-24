@@ -11,9 +11,11 @@ const workspace = new Schema({
   agencyId:{type:id, required:true, unique:true},
   owner:{type:id, required:true}, members:[member],
   plan:{type:String, default:'solo'}, version:{type:Number, default:1},
-  seats:{type:Number, default:1}, expiresAt:Date, nextPlan:String,
+  seats:{type:Number, default:1}, paidSeats:{type:Number, default:0}, expiresAt:Date, graceExpiresAt:Date, cancelledAt:Date, nextPlan:String,
   transferTo:id, transferExpiresAt:Date,
   normalizedName:{type:String, index:true}, businessKey:{type:String,index:true},
+  primaryDomain:{type:String, index:true}, verifiedDomains:{type:[String], default:[]},
+  isPublicEmailDomain:{type:Boolean, default:false}, adminExceptionApproved:{type:Boolean, default:false},
   review:{type:String, enum:['pending','verified','rejected','appealed'], default:'pending'},
   revision:{type:Number, default:0}
 }, {timestamps:true, optimisticConcurrency:true});
@@ -37,5 +39,7 @@ export const Assignment = model('OrganizationAssignment',assignment);
 
 export const MembershipPeriod = model('MembershipPeriod',new Schema({
   paymentId:{type:String,unique:true,required:true}, agencyId:{type:id,index:true,required:true},
-  plan:String, version:Number, seats:Number, basePrice:Number, startsAt:Date, expiresAt:Date
+  plan:String, version:Number, seats:Number, paidSeats:{type:Number, default:0},
+  maxPaidSeatsIssuedInPeriod:{type:Number, default:0},
+  basePrice:Number, startsAt:Date, expiresAt:Date, graceExpiresAt:Date, cancelledAt:Date
 },{timestamps:true}));

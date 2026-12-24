@@ -21,7 +21,14 @@ import { v4 as uuidv4 } from 'uuid';
 import { financialSession, financialTransaction } from '../services/financialTransaction.js';
 import { postRefund } from '../services/collectionJournal.js';
 import { grantResultAddon } from '../services/resultAddon.js';
-import { activateMembership, membershipPlans } from '../services/organizationService.js';
+import {
+  activateMembership,
+  activateSeatMembership,
+  calculateSeatMembershipPricing,
+  getSeatMembershipConfig,
+  membershipPlans,
+} from '../services/organizationService.js';
+import { CandidateMonetizationService } from '../services/candidateMonetizationService.js';
 
 const router = Router();
 const inFlightOrders = new Set<string>();
@@ -77,6 +84,18 @@ async function deliverPaidOrder(
     if (!await activateMembership(id,plan,paymentRecord.paymentId,financialSession())) return {alreadyFulfilled:true};
     return BillingService.creditWallet(id,paymentRecord.amountRupees,'membership','Membership '+paymentRecord.orderId);
   }
+  if (itemType === 'seat_membership') {
+    const totalSeats = Number(paymentRecord.metadata?.totalSeats || 0);
+    if (!paymentRecord.paymentId || !paymentRecord.agencyId || totalSeats < 2) {
+      throw new Error('Invalid seat membership terms.');
+    }
+    return activateSeatMembership(
+      paymentRecord.agencyId.toString(),
+      totalSeats,
+      paymentRecord.paymentId,
+      financialSession()
+    );
+  }
 
   if (itemType === 'requirement_slots') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
@@ -118,10 +137,32 @@ async function deliverPaidOrder(
   if (itemType === 'job_assist') {
     const cand = await Candidate.findOne({ userId: paymentRecord.userId || actorUserId });
     if (!cand) throw new Error('Candidate profile not found.');
-    return JobAssistService.subscribeJobAssist(
+    return JobAssistService.subscribeJobAssist(cand._id.toString(), (paymentRecord.userId || actorUserId || '').toString(), {
+      paymentId: paymentRecord.paymentId,
+      orderId: paymentRecord.orderId,
+    });
+  }
+  if (itemType === 'resume_pro') {
+    const cand = await Candidate.findOne({ userId: paymentRecord.userId || actorUserId });
+    if (!cand) throw new Error('Candidate profile not found.');
+    return CandidateMonetizationService.fulfillResumePro(
       cand._id.toString(),
       effectiveUserId,
-      { paymentId: paymentRecord.paymentId, orderId: paymentRecord.orderId }
+      paymentRecord.paymentId || paymentRecord.orderId,
+      financialSession()
+    );
+  }
+  if (itemType === 'career_intelligence_apply' || itemType === 'resume_pro_upgrade') {
+    const cand = await Candidate.findOne({ userId: paymentRecord.userId || actorUserId });
+    if (!cand) throw new Error('Candidate profile not found.');
+    return CandidateMonetizationService.fulfillCareerIntelligenceApply(
+      cand._id.toString(),
+      effectiveUserId,
+      paymentRecord.paymentId || paymentRecord.orderId,
+      paymentRecord.orderId,
+      paymentRecord.amountRupees,
+      paymentRecord.gstAmountRupees || 0,
+      financialSession()
     );
   }
   if (itemType === 'wallet_topup') {
@@ -252,8 +293,48 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
         });
       }
       baseAmount = ScreeningCreditService.resolveScreeningPackageSpec(packageType, pricing).basePrice;
+    } else if (itemType === 'seat_membership') {
+      const { config, gstRatePercent, enabled } = await getSeatMembershipConfig();
+      if (!enabled) {
+        return res.status(503).json({ success: false, message: 'Seat membership is not yet enabled.' });
+      }
+      const seats = Math.floor(Number(req.body?.seats || quantity || 0));
+      if (!Number.isFinite(seats) || seats < 2 || seats > config.maxOrganizationSeats) {
+        return res.status(400).json({
+          success: false,
+          message: `Seats must be between 2 and ${config.maxOrganizationSeats}.`,
+        });
+      }
+      const quote = calculateSeatMembershipPricing(seats, config, gstRatePercent);
+      baseAmount = quote.basePriceRupees;
+    } else if (itemType === 'seat_membership') {
+      const { config, gstRatePercent, enabled } = await getSeatMembershipConfig();
+      if (!enabled) {
+        return res.status(503).json({ success: false, message: 'Seat membership is not yet enabled.' });
+      }
+      const seats = Math.floor(Number(req.body?.seats || quantity || 0));
+      if (!Number.isFinite(seats) || seats < 2 || seats > config.maxOrganizationSeats) {
+        return res.status(400).json({
+          success: false,
+          message: `Seats must be between 2 and ${config.maxOrganizationSeats}.`,
+        });
+      }
+      const quote = calculateSeatMembershipPricing(seats, config, gstRatePercent);
+      baseAmount = quote.basePriceRupees;
     } else if (itemType === 'job_assist') {
       baseAmount = pricing.jobAssistPriceRupees;
+    } else if (itemType === 'resume_pro') {
+      const cfg = await CandidateMonetizationService.getCandidateProductConfig();
+      baseAmount = cfg.resumeProPriceRupees;
+    } else if (itemType === 'career_intelligence_apply') {
+      const cfg = await CandidateMonetizationService.getCandidateProductConfig();
+      baseAmount = cfg.careerIntelligencePriceRupees;
+    } else if (itemType === 'resume_pro_upgrade') {
+      const quote = await CandidateMonetizationService.evaluateUpgradeEligibility(req.user!.userId);
+      if (!quote.eligible) {
+        return res.status(400).json({ success: false, code: quote.reason, message: 'Not eligible for Resume Pro upgrade.' });
+      }
+      baseAmount = quote.upgradePriceRupees;
     } else if (itemType === 'wallet_topup') {
       const topup = Number(amountRupees);
       if (!Number.isFinite(topup) || topup < 100 || topup > 500_000) {

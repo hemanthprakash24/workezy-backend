@@ -49,6 +49,69 @@ export interface ISystemSettings extends Document {
     aiConcurrencyLimit: number;
     agencyQuotaReservedPercent: number;
   };
+  growthConfig?: {
+    membership: {
+      enabled: boolean;
+      freeSeatsPerOrg: number;
+      pricePerAdditionalSeatRupees: number;
+      includedServicesPerPaidSeat: number;
+      eligiblePackageTypes: string[];
+      benefitValidityDays: number;
+      benefitRollover: boolean;
+      benefitPooling: boolean;
+      maxOrganizationSeats: number;
+      billingIntervalDays: number;
+      prorationPolicy: 'none' | 'prorate_days';
+      gracePeriodDays: number;
+    };
+    recruiterCampaigns: {
+      challengeEnabled: boolean;
+      fiveCvTrialEnabled: boolean;
+      challengeShortlistSize: number;
+      fiveCvMaxResumes: number;
+      fiveCvMaxReveals: number;
+      fiveCvTrialValidityDays: number;
+    };
+    candidateProducts: {
+      resumeProPriceRupees: number;
+      resumeProCustomizations: number;
+      resumeProApplications: number;
+      resumeProValidityDays: number;
+      careerIntelligencePriceRupees: number;
+      careerIntelligenceDurationMonths: number;
+      careerIntelligenceDailyLimit: number;
+      careerIntelligenceMonthlyLimit: number;
+      upgradeEnabled: boolean;
+      upgradeEligibilityDays: number;
+      upgradeCreditRupees: number;
+      upgradePriceRupees: number;
+    };
+    candidateCampaign: {
+      enabled: boolean;
+      freeAssessmentsPerCandidate: number;
+      freePreviewsPerCandidate: number;
+      scoringRubricVersion: string;
+      watermarkText: string;
+      dailyPreviewBudget: number;
+    };
+    partnerProgram: {
+      enabled: boolean;
+      b2bCommissionPercent: number;
+      careerCommissionPercent: number;
+      attributionWindowDays: number;
+      minPayoutRupees: number;
+      refundHoldDays: number;
+    };
+    aiCostBudget: {
+      dailyRequestBudget: number;
+      dailyTokenBudget: number;
+      campaignProcessingBudgetUsd: number;
+      maxFreeScreeningsPerDay: number;
+      maxFreeCandidatePreviewsPerDay: number;
+      queueConcurrency: number;
+      maxRetries: number;
+    };
+  };
   lastUpdatedBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -175,6 +238,69 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
       maintenanceMode: { type: Boolean, default: false },
       aiConcurrencyLimit: { type: Number, default: 2 },
       agencyQuotaReservedPercent: { type: Number, default: 20 },
+    },
+    growthConfig: {
+      membership: {
+        enabled: { type: Boolean, default: false },
+        freeSeatsPerOrg: { type: Number, default: 1 },
+        pricePerAdditionalSeatRupees: { type: Number, default: 449 },
+        includedServicesPerPaidSeat: { type: Number, default: 1 },
+        eligiblePackageTypes: { type: [String], default: ['profile_pkg_10', 'screening_50'] },
+        benefitValidityDays: { type: Number, default: 30 },
+        benefitRollover: { type: Boolean, default: false },
+        benefitPooling: { type: Boolean, default: true },
+        maxOrganizationSeats: { type: Number, default: 50 },
+        billingIntervalDays: { type: Number, default: 30 },
+        prorationPolicy: { type: String, enum: ['none', 'prorate_days'], default: 'none' },
+        gracePeriodDays: { type: Number, default: 3 },
+      },
+      recruiterCampaigns: {
+        challengeEnabled: { type: Boolean, default: false },
+        fiveCvTrialEnabled: { type: Boolean, default: false },
+        challengeShortlistSize: { type: Number, default: 3 },
+        fiveCvMaxResumes: { type: Number, default: 5 },
+        fiveCvMaxReveals: { type: Number, default: 2 },
+        fiveCvTrialValidityDays: { type: Number, default: 14 },
+      },
+      candidateProducts: {
+        resumeProPriceRupees: { type: Number, default: 199 },
+        resumeProCustomizations: { type: Number, default: 4 },
+        resumeProApplications: { type: Number, default: 4 },
+        resumeProValidityDays: { type: Number, default: 30 },
+        careerIntelligencePriceRupees: { type: Number, default: 699 },
+        careerIntelligenceDurationMonths: { type: Number, default: 4 },
+        careerIntelligenceDailyLimit: { type: Number, default: 5 },
+        careerIntelligenceMonthlyLimit: { type: Number, default: 60 },
+        upgradeEnabled: { type: Boolean, default: true },
+        upgradeEligibilityDays: { type: Number, default: 7 },
+        upgradeCreditRupees: { type: Number, default: 199 },
+        upgradePriceRupees: { type: Number, default: 500 },
+      },
+      candidateCampaign: {
+        enabled: { type: Boolean, default: false },
+        freeAssessmentsPerCandidate: { type: Number, default: 2 },
+        freePreviewsPerCandidate: { type: Number, default: 2 },
+        scoringRubricVersion: { type: String, default: '2.1.0' },
+        watermarkText: { type: String, default: 'WORKEZZY PREVIEW — UNLOCK CLEAN PDF FOR ₹199' },
+        dailyPreviewBudget: { type: Number, default: 200 },
+      },
+      partnerProgram: {
+        enabled: { type: Boolean, default: false },
+        b2bCommissionPercent: { type: Number, default: 15 },
+        careerCommissionPercent: { type: Number, default: 15 },
+        attributionWindowDays: { type: Number, default: 30 },
+        minPayoutRupees: { type: Number, default: 500 },
+        refundHoldDays: { type: Number, default: 14 },
+      },
+      aiCostBudget: {
+        dailyRequestBudget: { type: Number, default: 1200 },
+        dailyTokenBudget: { type: Number, default: 400000 },
+        campaignProcessingBudgetUsd: { type: Number, default: 5 },
+        maxFreeScreeningsPerDay: { type: Number, default: 50 },
+        maxFreeCandidatePreviewsPerDay: { type: Number, default: 200 },
+        queueConcurrency: { type: Number, default: 2 },
+        maxRetries: { type: Number, default: 1 },
+      },
     },
     lastUpdatedBy: {
       type: Schema.Types.ObjectId,

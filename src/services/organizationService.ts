@@ -3,6 +3,8 @@ import { JobRequirement } from '../models/JobRequirement.js';
 import { Organization, MembershipPeriod } from '../models/Organization.js';
 import { Agency } from '../models/Agency.js';
 import { User } from '../models/User.js';
+import { SystemSettings } from '../models/SystemSettings.js';
+import { EntitlementLedgerService } from './entitlementLedgerService.js';
 
 export const membershipPlans = {
   solo:{seats:1,basePrice:0}, starter:{seats:2,basePrice:999},
@@ -91,4 +93,169 @@ export async function activateMembership(agencyId:string,plan:Plan,paymentId:str
   for(const member of org.members.filter(m=>m.active).slice(terms.seats-1)) member.active=false;
   await org.save({session});
   return true;
+}
+
+export interface SeatMembershipConfig {
+  freeSeatsPerOrg: number;
+  pricePerAdditionalSeatRupees: number;
+  includedServicesPerPaidSeat: number;
+  eligiblePackageTypes: string[];
+  benefitValidityDays: number;
+  benefitRollover: boolean;
+  maxOrganizationSeats: number;
+  billingIntervalDays: number;
+  gracePeriodDays: number;
+}
+
+export async function getSeatMembershipConfig(): Promise<{ config: SeatMembershipConfig; gstRatePercent: number; enabled: boolean }> {
+  const settings = await SystemSettings.findOne().select('gstRatePercent growthConfig.membership').lean<any>();
+  const m = settings?.growthConfig?.membership;
+  return {
+    enabled: Boolean(m?.enabled),
+    gstRatePercent: Number(settings?.gstRatePercent ?? 18),
+    config: {
+      freeSeatsPerOrg: Number(m?.freeSeatsPerOrg ?? 1),
+      pricePerAdditionalSeatRupees: Number(m?.pricePerAdditionalSeatRupees ?? 449),
+      includedServicesPerPaidSeat: Number(m?.includedServicesPerPaidSeat ?? 1),
+      eligiblePackageTypes: Array.isArray(m?.eligiblePackageTypes) && m.eligiblePackageTypes.length > 0
+        ? m.eligiblePackageTypes
+        : ['profile_pkg_10', 'screening_50'],
+      benefitValidityDays: Number(m?.benefitValidityDays ?? 30),
+      benefitRollover: Boolean(m?.benefitRollover ?? false),
+      maxOrganizationSeats: Number(m?.maxOrganizationSeats ?? 50),
+      billingIntervalDays: Number(m?.billingIntervalDays ?? 30),
+      gracePeriodDays: Number(m?.gracePeriodDays ?? 3),
+    },
+  };
+}
+
+export function calculateSeatMembershipPricing(
+  totalSeats: number,
+  config: SeatMembershipConfig,
+  gstRatePercent = 18
+) {
+  const normalizedSeats = Math.max(1, Math.min(config.maxOrganizationSeats, Math.floor(totalSeats)));
+  const paidSeats = Math.max(0, normalizedSeats - config.freeSeatsPerOrg);
+  const includedServices = paidSeats * config.includedServicesPerPaidSeat;
+  const basePriceRupees = paidSeats * config.pricePerAdditionalSeatRupees;
+  const gstAmountRupees = Math.round(basePriceRupees * (gstRatePercent / 100) * 100) / 100;
+  const totalPayableRupees = Math.round((basePriceRupees + gstAmountRupees) * 100) / 100;
+  return {
+    totalSeats: normalizedSeats,
+    freeSeats: Math.min(normalizedSeats, config.freeSeatsPerOrg),
+    paidSeats,
+    includedServices,
+    pricePerSeatRupees: config.pricePerAdditionalSeatRupees,
+    basePriceRupees,
+    gstRatePercent,
+    gstAmountRupees,
+    totalPayableRupees,
+  };
+}
+
+/**
+ * Activate or renew seat-based recruiter membership and atomically issue monthly
+ * pooled intelligence benefits into EntitlementLedger (idempotent per paymentId).
+ * Removing and re-adding the same paid seat within an active billing period
+ * never issues duplicate full monthly benefits because maxPaidSeatsIssuedInPeriod
+ * tracks the high-water mark for that period.
+ */
+export async function activateSeatMembership(
+  agencyId: string,
+  totalSeats: number,
+  paymentId: string,
+  session: ClientSession
+) {
+  if (!session.inTransaction() || !paymentId) {
+    throw new Error('Valid payment transaction required');
+  }
+  const { config } = await getSeatMembershipConfig();
+  const pricing = calculateSeatMembershipPricing(totalSeats, config);
+  if (pricing.paidSeats < 1) {
+    throw new Error('At least 1 paid seat is required for paid membership activation');
+  }
+
+  const prior = await MembershipPeriod.findOne({ paymentId }).session(session);
+  if (prior) {
+    if (String(prior.agencyId) !== agencyId) throw new Error('Membership payment scope mismatch');
+    return { alreadyFulfilled: true, pricing };
+  }
+
+  const org = await Organization.findOne({ agencyId }).session(session);
+  if (!org) throw new Error('Organization workspace not found');
+
+  const now = new Date();
+  const activePeriod = org.expiresAt && org.expiresAt > now;
+  const startsAt = activePeriod ? org.expiresAt! : now;
+  const expiresAt = new Date(startsAt.getTime() + config.billingIntervalDays * 86400000);
+  const graceExpiresAt = new Date(expiresAt.getTime() + config.gracePeriodDays * 86400000);
+  const benefitExpiresAt = new Date(now.getTime() + config.benefitValidityDays * 86400000);
+
+  // Anti-abuse high-water mark if extending seats inside an active period vs new renewal
+  const existingPeriod = activePeriod
+    ? await MembershipPeriod.findOne({ agencyId, expiresAt: org.expiresAt }).session(session)
+    : null;
+  const priorIssued = existingPeriod?.maxPaidSeatsIssuedInPeriod ?? 0;
+  const incrementalPaidSeats = activePeriod
+    ? Math.max(0, pricing.paidSeats - priorIssued)
+    : pricing.paidSeats;
+  const benefitsToIssue = incrementalPaidSeats * config.includedServicesPerPaidSeat;
+
+  await MembershipPeriod.create(
+    [
+      {
+        agencyId,
+        paymentId,
+        plan: `seats_${pricing.totalSeats}`,
+        version: 2,
+        seats: pricing.totalSeats,
+        paidSeats: pricing.paidSeats,
+        maxPaidSeatsIssuedInPeriod: Math.max(priorIssued, pricing.paidSeats),
+        basePrice: pricing.basePriceRupees,
+        startsAt,
+        expiresAt,
+        graceExpiresAt,
+      },
+    ],
+    { session }
+  );
+
+  Object.assign(org, {
+    plan: `seats_${pricing.totalSeats}`,
+    version: 2,
+    seats: pricing.totalSeats,
+    paidSeats: pricing.paidSeats,
+    expiresAt,
+    graceExpiresAt,
+    cancelledAt: undefined,
+    nextPlan: undefined,
+  });
+  await org.save({ session });
+
+  if (benefitsToIssue > 0) {
+    await EntitlementLedgerService.grantEntitlement(
+      {
+        productCode: 'recruiter_membership_monthly_benefit',
+        category: 'membership_benefit',
+        ownerType: 'organization',
+        ownerId: agencyId,
+        organizationId: agencyId,
+        purchaseRef: paymentId,
+        grantIdempotencyKey: `membership_benefit:${agencyId}:${paymentId}`,
+        entitlementType: 'monthly_eligible_intelligence_service',
+        quantity: benefitsToIssue,
+        validFrom: now,
+        expiresAt: benefitExpiresAt,
+        rolloverAllowed: config.benefitRollover,
+        metadata: {
+          totalSeats: pricing.totalSeats,
+          paidSeats: pricing.paidSeats,
+          eligiblePackageTypes: config.eligiblePackageTypes,
+        },
+      },
+      session
+    );
+  }
+
+  return { alreadyFulfilled: false, pricing, benefitsIssued: benefitsToIssue, expiresAt };
 }
