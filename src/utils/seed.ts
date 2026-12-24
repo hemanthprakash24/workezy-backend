@@ -77,16 +77,20 @@ export async function seedInitialData() {
     }
 
     // 2. Seed Super Admin User (if not yet created or migrated above)
+    // SECURITY: Never hardcode a default production administrator password or overwrite existing admin passwords.
     if (!superAdmin) {
-      const passwordHash = await bcrypt.hash('WorkessyAdmin#2026', 10);
+      const envInitialPass = process.env.INITIAL_SUPER_ADMIN_PASSWORD?.trim();
+      const passwordHash = envInitialPass ? await bcrypt.hash(envInitialPass, 12) : undefined;
       superAdmin = await User.create({
         email: targetAdminEmail,
         fullName: 'Workessy Global Administrator',
         role: ROLES.SUPER_ADMIN,
-        passwordHash,
+        ...(passwordHash ? { passwordHash } : {}),
         isVerified: true,
       });
-      console.log(`[Seed] Super Admin created: ${targetAdminEmail}`);
+      console.log(
+        `[Seed] Super Admin record initialized for ${targetAdminEmail} (${passwordHash ? 'env password configured' : 'pending first-time OTP activation'}).`
+      );
     }
 
     // In production, do NOT seed demo agencies or demo candidate personas into the live database.

@@ -18,6 +18,9 @@ export interface IUser extends Document {
   resetTokenExpiresAt?: Date;
   resetTokenAttempts?: number;
   resetLastSentAt?: Date;
+  resetAuthTokenHash?: string;
+  resetAuthExpiresAt?: Date;
+  resetAuthPurpose?: string;
   status: 'active' | 'suspended';
   tokenVersion: number;
   failedLoginAttempts: number;
@@ -94,6 +97,15 @@ const UserSchema = new Schema<IUser>(
     },
     resetLastSentAt: {
       type: Date,
+    },
+    resetAuthTokenHash: {
+      type: String,
+    },
+    resetAuthExpiresAt: {
+      type: Date,
+    },
+    resetAuthPurpose: {
+      type: String,
     },
     status: {
       type: String,

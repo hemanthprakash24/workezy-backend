@@ -24,7 +24,22 @@ const MAX_OTP_ATTEMPTS = 5;
 const MAX_FAILED_PASSWORD_ATTEMPTS = 5;
 const PASSWORD_LOCK_MS = 15 * 60 * 1000; // 15 minutes progressive cooldown
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const RESET_AUTH_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const getResendCooldownMs = () => Number(process.env.OTP_RESEND_COOLDOWN_MS ?? 60_000);
+
+function generateSecureOtp(): string {
+  return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+}
+
+function hashResetAuthToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function extractResetAuthCookie(cookieHeader?: string): string | undefined {
+  if (!cookieHeader) return undefined;
+  const match = cookieHeader.match(/(?:^|;\s*)workezzy_reset_auth=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : undefined;
+}
 
 async function isAccountLoginLocked(user: any): Promise<number | null> {
   const now = Date.now();
@@ -58,10 +73,6 @@ async function clearFailedPasswordAttempts(user: any): Promise<void> {
   user.failedLoginAttempts = 0;
   user.loginLockUntil = undefined;
   await UpstashRedisService.del(`auth:login_fail:${userKey}`, `auth:login_lock:${userKey}`);
-}
-
-function generateSecureOtp(): string {
-  return crypto.randomInt(100000, 1000000).toString();
 }
 
 function hashOtp(code: string): string {
@@ -153,7 +164,7 @@ router.post('/send-otp', async (req, res, next) => {
   }
 });
 
-// 1b. Forgot Password (Generate hashed reset OTP with throttling, anti-enumeration, real delivery)
+// 1b. Forgot Password — Step 1: Request 6-digit verification OTP
 router.post('/forgot-password', async (req, res, next) => {
   try {
     const { email } = req.body;
@@ -167,16 +178,18 @@ router.post('/forgot-password', async (req, res, next) => {
     if (!user) {
       return res.json({
         success: true,
-        message: 'If an account exists for this email, a password reset code has been sent.',
+        message: 'If an account exists for this email, a verification code has been sent.',
       });
     }
 
-    // Resend throttling
+    // Resend throttling (Redis + DB fallback)
     const cooldownMs = getResendCooldownMs();
-    if (user.resetLastSentAt && Date.now() - user.resetLastSentAt.getTime() < cooldownMs) {
+    const cooldownKey = `auth:cooldown:reset:${user._id.toString()}`;
+    const redisCooldown = await UpstashRedisService.get<number>(cooldownKey);
+    if (redisCooldown || (user.resetLastSentAt && Date.now() - user.resetLastSentAt.getTime() < cooldownMs)) {
       return res.status(429).json({
         success: false,
-        message: 'Please wait before requesting another password reset code.',
+        message: 'Please wait 60 seconds before requesting another verification code.',
       });
     }
 
@@ -195,53 +208,51 @@ router.post('/forgot-password', async (req, res, next) => {
       if (deliveryErr instanceof DeliveryProviderError) {
         return res.status(deliveryErr.statusCode).json({
           success: false,
-          message: 'Unable to deliver password reset code right now. Please try again later.',
+          message: 'Unable to deliver verification code right now. Please try again later.',
         });
       }
       throw deliveryErr;
     }
 
+    // Invalidate any previous OTP and any prior reset authorization token
     user.resetTokenHash = resetHash;
     user.resetTokenExpiresAt = expiresAt;
     user.resetTokenAttempts = 0;
     user.resetLastSentAt = new Date();
+    user.resetAuthTokenHash = undefined;
+    user.resetAuthExpiresAt = undefined;
+    user.resetAuthPurpose = undefined;
     await user.save();
-
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`[AUTH] Password reset code dispatched for ${cleanEmail}`);
-    }
+    await UpstashRedisService.set(cooldownKey, 1, Math.max(1, Math.ceil(cooldownMs / 1000)));
 
     res.json({
       success: true,
-      message: 'If an account exists for this email, a password reset code has been sent.',
-      otpCode: process.env.NODE_ENV !== 'production' ? otpCode : undefined,
+      message: 'If an account exists for this email, a verification code has been sent.',
+      expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+      cooldownSeconds: Math.ceil(cooldownMs / 1000),
+      ...(process.env.NODE_ENV !== 'production' ? { otpCode } : {}),
     });
   } catch (err) {
     next(err);
   }
 });
 
-// 1c. Reset Password using OTP code (max attempts, expiry, single-use invalidation)
-router.post('/reset-password', async (req, res, next) => {
+// 1c. Verify Reset OTP — Step 2: Verify 6-digit OTP and issue 5-min single-use reset authorization
+router.post('/verify-reset-otp', async (req, res, next) => {
   try {
-    const { email, otpCode, newPassword } = req.body;
-    if (!email || !otpCode || !newPassword) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email, reset code, and new password are required.',
-      });
+    const { email, otpCode } = req.body;
+    if (!email || !otpCode) {
+      return res.status(400).json({ success: false, message: 'Email and 6-digit verification code are required.' });
     }
-    if (String(newPassword).length < 6) {
-      return res.status(400).json({
-        success: false,
-        message: 'New password must be at least 6 characters long.',
-      });
+    const cleanOtp = String(otpCode).trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ success: false, message: 'Verification code must be a valid 6-digit number.' });
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
     const user = await User.findOne({ email: cleanEmail });
     if (!user || !user.resetTokenHash) {
-      return res.status(400).json({ success: false, message: 'Invalid or expired reset code.' });
+      return res.status(400).json({ success: false, message: 'Invalid or expired verification code.' });
     }
 
     if (user.resetTokenExpiresAt && user.resetTokenExpiresAt < new Date()) {
@@ -249,7 +260,7 @@ router.post('/reset-password', async (req, res, next) => {
       user.resetTokenExpiresAt = undefined;
       user.resetTokenAttempts = 0;
       await user.save();
-      return res.status(400).json({ success: false, message: 'Reset code has expired. Please request a new one.' });
+      return res.status(400).json({ success: false, message: 'Verification code has expired. Please request a new one.' });
     }
 
     if ((user.resetTokenAttempts || 0) >= MAX_OTP_ATTEMPTS) {
@@ -258,36 +269,174 @@ router.post('/reset-password', async (req, res, next) => {
       await user.save();
       return res.status(429).json({
         success: false,
-        message: 'Too many invalid reset attempts. Please request a new reset code.',
+        message: 'Too many invalid verification attempts. Please request a new code.',
       });
     }
 
-    if (!verifyOtpHash(String(otpCode), user.resetTokenHash)) {
+    if (!verifyOtpHash(cleanOtp, user.resetTokenHash)) {
       user.resetTokenAttempts = (user.resetTokenAttempts || 0) + 1;
       if (user.resetTokenAttempts >= MAX_OTP_ATTEMPTS) {
         user.resetTokenHash = undefined;
         user.resetTokenExpiresAt = undefined;
       }
       await user.save();
-      return res.status(400).json({ success: false, message: 'Invalid reset code.' });
+      return res.status(400).json({ success: false, message: 'Invalid verification code.' });
     }
 
-    user.passwordHash = await bcrypt.hash(String(newPassword), 10);
-    user.tokenVersion = (user.tokenVersion || 0) + 1;
-    user.failedLoginAttempts = 0;
-    user.loginLockUntil = undefined;
-    // Invalidate reset token immediately after use
-    user.resetTokenHash = undefined;
-    user.resetTokenExpiresAt = undefined;
-    user.resetTokenAttempts = 0;
-    user.otpCode = undefined;
-    user.otpExpiresAt = undefined;
-    user.otpAttempts = 0;
-    await user.save();
+    const resetAuthToken = crypto.randomBytes(32).toString('hex');
+    const resetAuthExpiresAt = new Date(Date.now() + RESET_AUTH_TTL_MS);
+
+    // Atomically consume OTP and issue single-use 5-minute reset authorization
+    const updated = await User.findOneAndUpdate(
+      { _id: user._id, resetTokenHash: user.resetTokenHash },
+      {
+        $unset: { resetTokenHash: 1, resetTokenExpiresAt: 1, resetTokenAttempts: 1 },
+        $set: {
+          resetAuthTokenHash: hashResetAuthToken(resetAuthToken),
+          resetAuthExpiresAt,
+          resetAuthPurpose: 'password_reset',
+        },
+      },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(409).json({ success: false, message: 'Verification code already used. Please request a new one.' });
+    }
+
+    res.cookie('workezzy_reset_auth', resetAuthToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+      maxAge: RESET_AUTH_TTL_MS,
+      path: '/api/auth/reset-password',
+    });
 
     res.json({
       success: true,
-      message: 'Password reset successfully. You can now sign in with your new password.',
+      message: 'Email verified. You may now create your new password.',
+      resetAuthToken,
+      expiresInSeconds: Math.floor(RESET_AUTH_TTL_MS / 1000),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 1d. Reset Password — Step 3: Atomically consume verified reset authorization and update password
+router.post('/reset-password', async (req, res, next) => {
+  try {
+    const { email, newPassword, confirmPassword, resetAuthToken: bodyToken } = req.body;
+    const rawAuthToken = String(bodyToken || extractResetAuthCookie(req.headers.cookie) || '').trim();
+
+    if (!email || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email and new password are required.',
+      });
+    }
+    if (!rawAuthToken) {
+      return res.status(401).json({
+        success: false,
+        message: 'OTP verification is required before resetting your password.',
+      });
+    }
+
+    const passwordStr = String(newPassword);
+    if (passwordStr.length < 12) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be at least 12 characters long.',
+      });
+    }
+    if (Buffer.byteLength(passwordStr, 'utf8') > 72) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password exceeds the maximum 72-byte limit. Please use a shorter passphrase.',
+      });
+    }
+    if (confirmPassword !== undefined && String(confirmPassword) !== passwordStr) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password confirmation does not match.',
+      });
+    }
+
+    const cleanEmail = String(email).trim().toLowerCase();
+    const authHash = hashResetAuthToken(rawAuthToken);
+    const existing = await User.findOne({ email: cleanEmail }).select('passwordHash resetAuthTokenHash resetAuthExpiresAt resetAuthPurpose').lean();
+
+    if (!existing || !existing.resetAuthTokenHash || existing.resetAuthTokenHash !== authHash || existing.resetAuthPurpose !== 'password_reset') {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid or expired password reset authorization. Please verify your email again.',
+      });
+    }
+    if (!existing.resetAuthExpiresAt || new Date(existing.resetAuthExpiresAt) <= new Date()) {
+      return res.status(401).json({
+        success: false,
+        message: 'Password reset authorization has expired. Please verify your email again.',
+      });
+    }
+    if (existing.passwordHash && (await bcrypt.compare(passwordStr, existing.passwordHash))) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be different from your current password.',
+      });
+    }
+
+    const nextHash = await bcrypt.hash(passwordStr, 12);
+    const now = new Date();
+    const updatedUser = await User.findOneAndUpdate(
+      {
+        email: cleanEmail,
+        resetAuthTokenHash: authHash,
+        resetAuthPurpose: 'password_reset',
+        resetAuthExpiresAt: { $gt: now },
+      },
+      {
+        $set: {
+          passwordHash: nextHash,
+          failedLoginAttempts: 0,
+        },
+        $inc: { tokenVersion: 1 },
+        $unset: {
+          loginLockUntil: 1,
+          resetTokenHash: 1,
+          resetTokenExpiresAt: 1,
+          resetTokenAttempts: 1,
+          resetAuthTokenHash: 1,
+          resetAuthExpiresAt: 1,
+          resetAuthPurpose: 1,
+          otpCode: 1,
+          otpExpiresAt: 1,
+          otpAttempts: 1,
+        },
+      },
+      { new: true }
+    );
+
+    if (!updatedUser) {
+      return res.status(409).json({
+        success: false,
+        message: 'Password reset authorization was already used or expired. Please start again.',
+      });
+    }
+
+    await revokeUserTokens(updatedUser._id.toString()).catch(() => undefined);
+
+    res.clearCookie('workezzy_reset_auth', { path: '/api/auth/reset-password' });
+
+    NotificationDeliveryService.sendEmail({
+      to: cleanEmail,
+      subject: 'Workezzy Security Alert: Your Password Was Changed',
+      purpose: 'password_changed',
+      text: 'Your Workezzy account password was just changed. All active sessions have been signed out. If you did not make this change, contact Workezzy security immediately.',
+      html: `<div style="font-family:Arial,sans-serif;padding:24px;background:#0f172a;color:#e2e8f0;"><div style="max-width:480px;margin:0 auto;background:#020617;border:1px solid #1e293b;border-radius:16px;padding:24px;"><h2 style="margin:0 0 12px;color:#fff;">Password Changed</h2><p style="font-size:14px;color:#cbd5e1;">Your Workezzy account password was updated and all previous sessions were signed out.</p><p style="font-size:12px;color:#fbbf24;">If you did not perform this change, contact Workezzy support immediately.</p></div></div>`,
+    }).catch(() => undefined);
+
+    res.json({
+      success: true,
+      message: 'Password updated successfully. Please sign in with your new password.',
     });
   } catch (err) {
     next(err);

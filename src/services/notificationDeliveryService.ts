@@ -169,7 +169,7 @@ export class NotificationDeliveryService {
     email?: string;
     phone?: string;
     code: string;
-    purpose: 'login' | 'password_reset';
+    purpose: 'login' | 'password_reset' | 'mfa';
     expiresMinutes?: number;
   }): Promise<DeliveryResult> {
     const { email, phone, code, purpose, expiresMinutes = 10 } = params;
@@ -189,16 +189,43 @@ export class NotificationDeliveryService {
       }
     }
 
-    const fromAddress = process.env.EMAIL_FROM?.trim() || process.env.SMTP_USER?.trim() || 'Workezzy Security <no-reply@workezzy.co.in>';
+    const fromAddress = process.env.EMAIL_FROM?.trim() || process.env.SMTP_USER?.trim() || 'Workezzy <noreply@mail.workezzy.co.in>';
     const baseSubject =
       purpose === 'password_reset'
         ? 'Workezzy Password Reset Verification Code'
+        : purpose === 'mfa'
+        ? 'Workezzy Admin MFA Verification Code'
         : 'Workezzy One-Time Sign-In Code';
     const subject = isStaging ? `[STAGING] ${baseSubject}` : baseSubject;
     const textBody =
       purpose === 'password_reset'
-        ? `Your Workezzy password reset code is ${code}. It expires in ${expiresMinutes} minutes. If you did not request this, ignore this email.`
-        : `Your Workezzy sign-in verification code is ${code}. It expires in ${expiresMinutes} minutes. Do not share this code with anyone.`;
+        ? `Your Workezzy password reset verification code is ${code}. It expires in ${expiresMinutes} minutes. Never share this code with anyone. If you did not request this, ignore this email.`
+        : `Your Workezzy verification code is ${code}. It expires in ${expiresMinutes} minutes. Do not share this code with anyone.`;
+    const htmlBody = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px;background:#0f172a;font-family:Arial,Helvetica,sans-serif;color:#e2e8f0;">
+  <div style="max-width:480px;margin:0 auto;background:#020617;border:1px solid #1e293b;border-radius:16px;padding:28px;">
+    <div style="font-size:18px;font-weight:700;color:#ffffff;margin-bottom:8px;">Workezzy Security</div>
+    <p style="margin:0 0 16px;font-size:14px;color:#cbd5e1;">
+      ${purpose === 'password_reset' ? 'Use the verification code below to verify your email and reset your password:' : 'Use the one-time verification code below to continue:'}
+    </p>
+    <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:18px;text-align:center;margin:16px 0;">
+      <span style="font-family:monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#2dd4bf;">${code}</span>
+    </div>
+    <p style="margin:0 0 12px;font-size:13px;color:#94a3b8;">
+      This code expires in <strong>${expiresMinutes} minutes</strong>.
+    </p>
+    <p style="margin:0 0 12px;font-size:12px;color:#fbbf24;">
+      Security warning: Workezzy will never ask for this code over phone or chat. Do not share this OTP with anyone.
+    </p>
+    <p style="margin:0;font-size:12px;color:#64748b;">
+      If you did not request this verification, you can safely ignore this email or contact support.
+    </p>
+  </div>
+</body>
+</html>`.trim();
 
     if (email) {
       const resendKey = process.env.RESEND_API_KEY?.trim();
@@ -220,6 +247,7 @@ export class NotificationDeliveryService {
             to: [email],
             subject,
             text: textBody,
+            html: htmlBody,
           }),
         });
         if (!res.ok) {
