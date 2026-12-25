@@ -5,6 +5,9 @@ import { SystemSettings } from '../models/SystemSettings.js';
 import { Organization } from '../models/Organization.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { BillingService } from '../services/billingService.js';
+import { financialTransaction, financialSession } from '../services/financialTransaction.js';
+import { resolveOrganizationAccess } from '../services/organizationService.js';
+import { JobRequirement } from '../models/JobRequirement.js';
 import { ScreeningCreditService } from '../services/screeningCreditService.js';
 import { EntitlementLedgerService } from '../services/entitlementLedgerService.js';
 import { CostMonitorService } from '../services/costMonitorService.js';
@@ -151,8 +154,11 @@ router.post('/membership/redeem-benefit', requireAuth, async (req: Authenticated
       return res.status(403).json({ success: false, message: 'Organization scope required.' });
     }
     const { packageType, requirementId, idempotencyKey } = req.body || {};
-    const { config } = await getSeatMembershipConfig();
-    if (!packageType || !config.eligiblePackageTypes.includes(String(packageType))) {
+    const { config, enabled } = await getSeatMembershipConfig();
+    const access = await resolveOrganizationAccess(agencyId, userId);
+    if (!enabled || !access?.permissions.includes('spend') || !access.permissions.includes('recruit'))
+      return res.status(403).json({success:false,message:'Membership and spending access required.'});
+    if (!['profile_pkg_10','screening_50'].includes(packageType) || !config.eligiblePackageTypes.includes(String(packageType))) {
       return res.status(400).json({
         success: false,
         message: `Package "${packageType}" is not eligible for monthly membership benefit redemption.`,
@@ -171,6 +177,9 @@ router.post('/membership/redeem-benefit', requireAuth, async (req: Authenticated
         ? idempotencyKey.trim()
         : `redeem:${agencyId}:${packageType}:${requirementId || 'pool'}:${Date.now()}`;
 
+    const result = await financialTransaction(async () => {
+    if (requirementId && !await JobRequirement.exists({_id:requirementId, agencyId, status:'active',postingType:{$ne:'free_job_posting'}}))
+      throw Object.assign(new Error('Active requirement required.'), {statusCode:403});
     const consumeResult = await EntitlementLedgerService.consumeEntitlement({
       ownerType: 'organization',
       ownerId: agencyId,
@@ -181,22 +190,22 @@ router.post('/membership/redeem-benefit', requireAuth, async (req: Authenticated
       action: `redeem_${packageType}`,
       resourceId: requirementId ? String(requirementId) : undefined,
       actorUserId: userId,
-    });
+    }, financialSession());
 
     if (!consumeResult.consumed) {
-      return res.status(402).json({
+      return {
         success: false,
         code: 'NO_MEMBERSHIP_BENEFIT',
         message: 'No active monthly membership benefits remaining for this organization.',
-      });
+      };
     }
 
     if (consumeResult.idempotentReplay) {
-      return res.json({
+      return {
         success: true,
         idempotentReplay: true,
         remainingBenefits: consumeResult.ledger?.remainingQuantity ?? 0,
-      });
+      };
     }
 
     let granted: any = null;
@@ -212,12 +221,14 @@ router.post('/membership/redeem-benefit', requireAuth, async (req: Authenticated
       });
     }
 
-    res.json({
+    return {
       success: true,
       redeemedPackageType: packageType,
       remainingBenefits: consumeResult.ledger?.remainingQuantity ?? 0,
       granted,
+    };
     });
+    res.status(result.success ? 200 : 402).json(result);
   } catch (err) {
     next(err);
   }

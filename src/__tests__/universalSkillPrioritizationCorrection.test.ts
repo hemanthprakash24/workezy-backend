@@ -6,6 +6,7 @@ import { ROLES, MATCH_RULES } from '../config/constants.js';
 import { SystemSettings } from '../models/SystemSettings.js';
 import { AuditLog } from '../models/AuditLog.js';
 import * as access from '../services/premiumAccess.js';
+import * as organization from '../services/organizationService.js';
 import {
   JDIntelligenceService,
   type ExtractedSkillItem,
@@ -306,7 +307,8 @@ describe('Universal Contextual Skill Prioritization & Commercial Protection', ()
     expect(out.find((s) => s.skillName === 'Zoho Books')?.recommendedPriority).toBe('preferred');
   });
 
-  it('blocks ordinary agency accounts from unpaid /analyze-jd (402) even when recruitmentPaymentsEnabled is false, while permitting audited super_admin review', async () => {
+  it('allows recruiter drafts within quota, preserves paid review and audits admin overrides', async () => {
+    const membership = vi.spyOn(organization, 'resolveOrganizationAccess').mockResolvedValue({role:'owner', permissions:['recruit']});
     vi.spyOn(SystemSettings, 'findOne').mockReturnValue({
       select: () => ({
         lean: async () => ({ launchControls: { recruitmentPaymentsEnabled: false } }),
@@ -339,8 +341,16 @@ describe('Universal Contextual Skill Prioritization & Commercial Protection', ()
         preserveManualTitle: true,
       });
 
-    expect(agencyRes.status).toBe(402);
-    expect(agencyRes.body.code).toBe('SERVICE_REQUIRED');
+    expect(agencyRes.status).toBe(200);
+    expect(access.admit).toHaveBeenCalledWith('507f1f77bcf86cd799439012', 'jd', expect.any(Number));
+    const analyze = (requirementId = '') => request(app).post('/api/requirements/analyze-jd')
+      .set('Authorization', `Bearer ${agencyToken}`)
+      .send({ title:'Jira', description:'Jira administration', requirementId });
+    expect((await analyze('507f1f77bcf86cd799439013')).status).toBe(402);
+    membership.mockResolvedValueOnce(null);
+    expect((await analyze()).status).toBe(403);
+    vi.mocked(access.admit).mockResolvedValueOnce(false);
+    expect((await analyze()).status).toBe(429);
 
     const adminToken = generateToken({
       userId: '507f1f77bcf86cd799439099',

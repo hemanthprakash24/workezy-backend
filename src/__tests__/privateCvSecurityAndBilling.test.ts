@@ -182,21 +182,30 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     expect(trialRes.body.code).toBe('FREE_TRIAL_DISABLED');
   });
 
+  it.each([0, -1, 1.5, 101, '2'])('rejects invalid package count %s before gateway creation', async quantity => {
+    const gateway = vi.spyOn(RazorpayService, 'createGatewayOrder');
+    vi.spyOn(BillingService, 'getPricingSettings').mockResolvedValue({ launchControls: { recruitmentPaymentsEnabled: true } } as any);
+    await request(app).post('/api/payments/create-order').set('Authorization', 'Bearer ' + signAgencyToken(String(new mongoose.Types.ObjectId())))
+      .send({ itemType: 'profile_package', packageType: 'pkg_10', quantity }).expect(400);
+    expect(gateway).not.toHaveBeenCalled();
+  });
+
   it.each(['pkg_10', 'pkg_30', 'pkg_50', 'pkg_100'])('creates prepaid %s without a job', async packageType => {
     const agencyId = new mongoose.Types.ObjectId().toString();
     vi.spyOn(BillingService, 'getPricingSettings').mockResolvedValue({
-      gstRatePercent: 18, launchControls: { recruitmentPaymentsEnabled: true },
+      gstRatePercent: 18, profilePackage10PriceRupees: 399, launchControls: { recruitmentPaymentsEnabled: true },
     } as any);
     vi.spyOn(RazorpayService, 'createGatewayOrder').mockResolvedValue({ id: 'order_reveal' } as any);
     const create = vi.spyOn(Payment, 'create').mockResolvedValue({ orderId: 'order_reveal' } as any);
     await request(app).post('/api/payments/create-order').set('Authorization', 'Bearer ' + signAgencyToken(agencyId))
-      .send({ itemType: 'profile_package', packageType }).expect(200);
+      .send({ itemType: 'profile_package', packageType, quantity: 2 }).expect(200);
+    if (packageType === 'pkg_10') expect(RazorpayService.createGatewayOrder).toHaveBeenCalledWith(expect.objectContaining({ amountPaise: 94164 }));
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
-      agencyId, itemId: undefined, metadata: expect.objectContaining({ packageType }),
+      agencyId, itemId: undefined, metadata: expect.objectContaining({ packageType, paidPackageCount: 2 }),
     }));
   });
 
-  it('completes screening_package Razorpay order, GST, verification, and credit allocation when paidScreeningEnabled=true', async () => {
+  it.each([true, false])('checks screening order GST and grants only paid packages (legacy verification: %s)', async (legacy) => {
     const agencyId = new mongoose.Types.ObjectId().toString();
     const userId = new mongoose.Types.ObjectId().toString();
     const token = signAgencyToken(agencyId, userId);
@@ -211,24 +220,24 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     const paymentCreateSpy = vi.spyOn(Payment, 'create').mockResolvedValue({
       orderId: 'order_screen_50',
       invoiceNumber: 'INV-SCREEN-50',
-      amountRupees: 299,
-      gstAmountRupees: 53.82,
-      totalAmountRupees: 352.82,
+      amountRupees: 598,
+      gstAmountRupees: 107.64,
+      totalAmountRupees: 705.64,
     } as any);
 
     const orderRes = await request(app)
       .post('/api/payments/create-order')
       .set('Authorization', `Bearer ${token}`)
-      .send({ itemType: 'screening_package', packageType: 'screen_50', scopeSource: 'private_cv', policyAccepted: true, policyVersion: 'v1.0' });
+      .send({ itemType: 'screening_package', packageType: 'screen_50', quantity: 2, scopeSource: 'private_cv', policyAccepted: true, policyVersion: 'v1.0' });
 
     expect(orderRes.status).toBe(200);
     expect(paymentCreateSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         itemType: 'screening_package',
-        metadata: expect.objectContaining({ scopeSource: 'private_cv' }),
-        amountRupees: 299,
-        gstAmountRupees: 53.82,
-        totalAmountRupees: 352.82,
+        metadata: expect.objectContaining({ scopeSource: 'private_cv', paidPackageCount: 2 }),
+        amountRupees: 598,
+        gstAmountRupees: 107.64,
+        totalAmountRupees: 705.64,
       })
     );
 
@@ -241,12 +250,12 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
       userId,
       agencyId,
       itemType: 'screening_package',
-      amountRupees: 299,
-      gstAmountRupees: 53.82,
-      totalAmountRupees: 352.82,
+      amountRupees: 598,
+      gstAmountRupees: 107.64,
+      totalAmountRupees: 705.64,
       status: 'created',
       expiresAt: new Date(Date.now() + 600_000),
-      metadata: { packageType: 'screen_50' },
+      metadata: { packageType: 'screen_50', quantity: 2, ...(legacy ? {} : { paidPackageCount: 2 }) },
     } as any);
     vi.spyOn(RazorpayService, 'verifyCheckoutSignature').mockReturnValue(true);
     vi.spyOn(Payment, 'findOneAndUpdate').mockResolvedValue({
@@ -256,12 +265,12 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
       userId,
       agencyId,
       itemType: 'screening_package',
-      amountRupees: 299,
-      gstAmountRupees: 53.82,
-      totalAmountRupees: 352.82,
+      amountRupees: 598,
+      gstAmountRupees: 107.64,
+      totalAmountRupees: 705.64,
       status: 'paid',
       invoiceNumber: 'INV-SCREEN-50',
-      metadata: { packageType: 'screen_50' },
+      metadata: { packageType: 'screen_50', quantity: 2, ...(legacy ? {} : { paidPackageCount: 2 }) },
     } as any);
     const allocSpy = vi.spyOn(ScreeningCreditService, 'purchaseScreeningPackage').mockResolvedValue({
       lot: { _id: new mongoose.Types.ObjectId(), totalCredits: 50, remainingCredits: 50 } as any,
@@ -281,6 +290,7 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
 
     expect(verifyRes.status).toBe(200);
     expect(verifyRes.body.success).toBe(true);
+    expect(allocSpy).toHaveBeenCalledTimes(legacy ? 1 : 2);
     expect(allocSpy).toHaveBeenCalledWith(agencyId, 'screen_50', userId, expect.any(Object));
   });
 

@@ -888,7 +888,7 @@ export class MatchingEngine {
    */
   static async runMatchingForRequirement(
     requirementId: string,
-    options: { batchSize?: number } = {}
+    options: { batchSize?: number; countsOnly?: boolean } = {}
   ): Promise<{
     totalEvaluated: number;
     distribution: {
@@ -1029,6 +1029,7 @@ export class MatchingEngine {
           else if (evaluation.scoreCategory === '50_to_69') tier50To69++;
           else tierBelow50++;
 
+          if (options.countsOnly) continue;
           bulkOps.push({
             updateOne: {
               filter: { requirementId: requirement._id, candidateId: candidate._id },

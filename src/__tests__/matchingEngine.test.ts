@@ -208,6 +208,9 @@ describe('Project-to-Requirement Intelligence Matching Engine', () => {
     expect(candidateSkillQueryCount).toBe(3);
     expect(bulkWriteOpsCount).toBe(3);
     expect(totalBulkOpsCommited).toBe(250);
+    const preview = await MatchingEngine.runMatchingForRequirement('req_batch_123', {batchSize:100, countsOnly:true});
+    expect(preview.distribution).toEqual(result.distribution);
+    expect(bulkWriteOpsCount).toBe(3);
 
     // Ultra fast: 250 candidates evaluated in under 200ms
     expect(duration).toBeLessThan(1000);

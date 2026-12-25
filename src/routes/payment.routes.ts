@@ -38,9 +38,28 @@ import { CandidateMonetizationService } from '../services/candidateMonetizationS
 const router = Router();
 const inFlightOrders = new Set<string>();
 const ORDER_TTL_MS = 30 * 60 * 1000;
+const MAX_PACKAGES = 100;
+
+async function deliverPackages(...args: Parameters<typeof deliverPaidOrder>) {
+  const [order] = args;
+  // Legacy package orders stored a quantity even though they only charged for one.
+  const count = order.metadata?.paidPackageCount ?? 1;
+  if (count === 1 || !['profile_package', 'screening_package'].includes(order.itemType)) {
+    return deliverPaidOrder(...args);
+  }
+  if (!Number.isSafeInteger(count) || count < 1 || count > MAX_PACKAGES) {
+    throw new Error('Invalid stored package count.');
+  }
+  const packageIds = [];
+  for (let i = 0; i < count; i++) {
+    const result = await deliverPaidOrder(...args);
+    packageIds.push((result.profilePackage ?? result.lot)._id);
+  }
+  return { packageIds, count };
+}
 
 async function fulfillPaymentOrder(...args: Parameters<typeof deliverPaidOrder>) {
-  if (mongoose.connection.readyState === 0 && (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true')) return deliverPaidOrder(...args);
+  if (mongoose.connection.readyState === 0 && (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true')) return deliverPackages(...args);
   return financialTransaction(async () => {
     // The paid claim may already exist after a worker crash. Commit delivery and
     // the fulfillment marker together so a retry can never grant the order twice.
@@ -54,7 +73,7 @@ async function fulfillPaymentOrder(...args: Parameters<typeof deliverPaidOrder>)
         return {alreadyFulfilled:true};
       throw new Error('Paid order required.');
     }
-    return deliverPaidOrder(order);
+    return deliverPackages(order);
   });
 }
 
@@ -255,6 +274,10 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
 
     let baseAmount = 0;
     let effectiveGstRate = pricing.gstRatePercent;
+    const isPackage = itemType === 'screening_package' || itemType === 'profile_package';
+    if (isPackage && (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_PACKAGES)) {
+      return res.status(400).json({ success: false, message: 'Choose between 1 and 100 whole packages.' });
+    }
     const scopeSource = itemType === 'screening_package' ? req.body.scopeSource ?? 'external_app' : undefined;
     if (itemType === 'screening_package' &&
         !['external_app', 'private_cv', 'inbound_email'].includes(scopeSource)) {
@@ -279,7 +302,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       if (!['pkg_10', 'pkg_30', 'pkg_50', 'pkg_100'].includes(packageType)) {
         return res.status(400).json({ success: false, message: 'Invalid packageType. Must be pkg_10, pkg_30, pkg_50, or pkg_100.' });
       }
-      baseAmount = BillingService.resolveProfilePackageSpec(packageType, pricing).basePrice;
+      baseAmount = BillingService.resolveProfilePackageSpec(packageType, pricing).basePrice * quantity;
     } else if (itemType === 'screening_package') {
       if (!pricing.launchControls?.paidScreeningEnabled) {
         return res.status(503).json({
@@ -293,7 +316,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
           message: 'Invalid screening packageType. Must be screen_50, screen_100, screen_250, screen_500, or screen_1000.',
         });
       }
-      baseAmount = ScreeningCreditService.resolveScreeningPackageSpec(packageType, pricing).basePrice;
+      baseAmount = ScreeningCreditService.resolveScreeningPackageSpec(packageType, pricing).basePrice * quantity;
     } else if (itemType === 'seat_membership') {
       const { config, gstRatePercent, enabled } = await getSeatMembershipConfig();
       if (!enabled) {
@@ -398,7 +421,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       ...(acceptedPolicyVersion
         ? { acceptedPolicyVersion: String(acceptedPolicyVersion).slice(0, 60), acceptedPoliciesAt: new Date() }
         : {}),
-      metadata: { quantity, packageType, requirementId, scopeSource, gatewayMode: gatewayOrder.mode },
+      metadata: { quantity, ...(isPackage ? { paidPackageCount: quantity } : {}), packageType, requirementId, scopeSource, gatewayMode: gatewayOrder.mode },
     });
 
     res.json({
@@ -1002,7 +1025,9 @@ router.get('/:orderId/receipt', requireAuth, async (req: AuthenticatedRequest, r
     } else if (payment.itemType === 'requirement_slots') {
       productTitle = `Agency Requirement Slot(s) x${payment.metadata?.quantity || 1}`;
     } else if (payment.itemType === 'profile_package') {
-      productTitle = `Profile Package (${payment.metadata?.packageType || 'pkg_30'})`;
+      productTitle = `Profile Package (${payment.metadata?.packageType || 'pkg_30'}) × ${payment.metadata?.paidPackageCount ?? 1}`;
+    } else if (payment.itemType === 'screening_package') {
+      productTitle = `Screening Package (${payment.metadata?.packageType || 'screen_50'}) × ${payment.metadata?.paidPackageCount ?? 1}`;
     } else if (payment.itemType === 'wallet_topup') {
       productTitle = 'Agency Platform Wallet Top-up';
     }

@@ -32,7 +32,7 @@ import { NotificationDeliveryService } from '../services/notificationDeliverySer
 import { parseBooleanQuery, evaluateBooleanAst } from '../services/booleanQueryParser.js';
 import { ScreeningCreditService } from '../services/screeningCreditService.js';
 import { premiumAccess, admit, safeDistribution, safeDistributionWithSuppression, versionScope } from '../services/premiumAccess.js';
-import { createWithinCapacity } from '../services/organizationService.js';
+import { createWithinCapacity, resolveOrganizationAccess } from '../services/organizationService.js';
 import { ScreeningCreditLot } from '../models/ScreeningCredit.js';
 import { financialTransaction } from '../services/financialTransaction.js';
 import { screeningResults, recordResult } from '../services/screeningResults.js';
@@ -649,7 +649,12 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
 
     let requirement: any = null;
     let version = 1;
-    if (!isAuthorizedAdminOverride) {
+    if (!isAuthorizedAdminOverride && !req.body.requirementId) {
+      const access = actor.agencyId && await resolveOrganizationAccess(actor.agencyId, actor.userId);
+      if (!access || !access.permissions.includes('recruit')) {
+        return res.status(403).json({ success: false, message: 'Recruiter access required.' });
+      }
+    } else if (!isAuthorizedAdminOverride) {
       const access = await premiumAccess(actor.agencyId!, actor.userId, req.body.requirementId, 'jd');
       if (!access) return res.status(402).json(premiumRequired);
       requirement = access.requirement;
@@ -681,8 +686,9 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
     if (!await admit(actor.agencyId!, 'jd', jdLimit))
       return res.status(429).json({ success: false, message: 'Daily analysis capacity reached.' });
     const agencyScope = actor.agencyId ? 'agency:' + actor.agencyId : 'admin:' + actor.userId;
-    if (req.query.async === 'true' || req.headers['x-async-processing'] === 'true') {
-      const docId = requirement ? String(requirement._id) : 'draft';
+    // Drafts have no persisted requirement for the paid analysis worker to authorize.
+    if (requirement && (req.query.async === 'true' || req.headers['x-async-processing'] === 'true')) {
+      const docId = String(requirement._id);
       const job = await ExtractionQueueService.enqueueJob({
         ownerId: actor.userId, tenantScope: agencyScope,
         documentId: docId, documentVersion: version,
@@ -1413,6 +1419,7 @@ router.get('/:id', requireAuth, enforceAgencyIsolation, async (req: Authenticate
       skills,
       activePackage,
       distribution: {...safeDistribution(distribution),revealedCount:distribution.revealedCount},
+      suppressedCategories: safeDistributionWithSuppression(distribution).suppressedCategories.filter(k=>k!=='revealedCount'),
     });
   } catch (err: any) {
     if (
@@ -1584,8 +1591,13 @@ router.post('/:id/match', requireAuth, enforceAgencyIsolation, matchScoringLimit
       });
     }
 
-    const hasTalentEntitlement = await premiumAccess(req.user!.agencyId!,req.user!.userId,reqId,'talent');
-    if (!hasTalentEntitlement) {
+    const preview = req.body?.countsOnly === true;
+    if (preview) {
+      const access = req.user!.agencyId && await resolveOrganizationAccess(req.user!.agencyId, req.user!.userId);
+      if (!access || !access.permissions.includes('recruit') || requirement.status !== 'active') {
+        return res.status(403).json({success:false,message:'Preview requires recruiter access and an active requirement.'});
+      }
+    } else if (!await premiumAccess(req.user!.agencyId!,req.user!.userId,reqId,'talent')) {
       return res.status(402).json({
         success: false,
         code: 'TALENT_SEARCH_ENTITLEMENT_REQUIRED',
@@ -1595,7 +1607,7 @@ router.post('/:id/match', requireAuth, enforceAgencyIsolation, matchScoringLimit
 
     if (!await admit(req.user!.agencyId!,'match',Number(process.env.MATCH_DAILY_LIMIT ?? 20)))
       return res.status(429).json({success:false,message:'Daily matching limit reached.'});
-    const result = await MatchingEngine.runMatchingForRequirement(reqId);
+    const result = await MatchingEngine.runMatchingForRequirement(reqId, { countsOnly: preview });
     const distSummary = safeDistributionWithSuppression(result.distribution);
     res.json({
       success: true,
