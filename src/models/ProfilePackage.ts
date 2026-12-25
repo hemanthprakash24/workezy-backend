@@ -4,7 +4,8 @@ export interface IProfilePackage extends Document {
   requirementVersion?: number;
   _id: mongoose.Types.ObjectId;
   agencyId: mongoose.Types.ObjectId;
-  requirementId: mongoose.Types.ObjectId;
+  requirementId?: mongoose.Types.ObjectId;
+  pendingAssignment?: boolean;
   packageType: 'pkg_10' | 'pkg_30' | 'pkg_50' | 'pkg_100' | 'custom';
   profileAllowance: number;
   profilesRevealedCount: number;
@@ -25,10 +26,11 @@ const ProfilePackageSchema = new Schema<IProfilePackage>(
       required: true,
       index: true,
     },
+    pendingAssignment: Boolean,
     requirementId: {
       type: Schema.Types.ObjectId,
       ref: 'JobRequirement',
-      required: true,
+      required: function () { return !this.pendingAssignment; },
       index: true,
     },
     packageType: {

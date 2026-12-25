@@ -13,6 +13,7 @@ export interface IScreeningCreditLot extends Document {
   _id: mongoose.Types.ObjectId;
   agencyId: mongoose.Types.ObjectId;
   source: ScreeningPackageType;
+  pendingAssignment?: boolean;
   requirementId?: mongoose.Types.ObjectId;
   requirementVersion?: number;
   scopeSource?: 'private_cv' | 'external_app' | 'inbound_email';
@@ -39,6 +40,7 @@ const ScreeningCreditLotSchema = new Schema<IScreeningCreditLot>(
       enum: ['trial_10', 'screen_50', 'screen_100', 'screen_250', 'screen_500', 'screen_1000', 'admin_grant'],
       required: true,
     },
+    pendingAssignment: Boolean,
     requirementId: { type: Schema.Types.ObjectId, ref: 'JobRequirement' },
     requirementVersion: Number,
     scopeSource: { type: String, enum: ['private_cv', 'external_app', 'inbound_email'] },

@@ -206,7 +206,7 @@ export class BillingService {
    */
   static async purchaseProfilePackage(
     agencyId: string,
-    requirementId: string,
+    requirementId: string | undefined,
     packageType: 'pkg_10' | 'pkg_30' | 'pkg_50' | 'pkg_100',
     userId: string,
     options?: { paymentMethod?: 'razorpay' | 'wallet' | 'admin_grant'; skipLedger?: boolean }
@@ -224,12 +224,12 @@ export class BillingService {
         await this.debitWallet(agencyId, bill.totalAmountRupees, `Purchase of ${packageType} profile package`);
       }
 
-      const requirement = await JobRequirement.findOne({ _id: requirementId, agencyId });
-      if (!requirement) throw new Error('Requirement not found or access denied.');
+      const requirement = requirementId ? await JobRequirement.findOne({ _id: requirementId, agencyId }) : null;
+      if (!requirement && (requirementId || options?.paymentMethod !== 'razorpay')) throw new Error('Requirement not found or access denied.');
       const profilePackage = await ProfilePackage.create({
-        requirementVersion: requirement.intelligenceVersion ?? 1,
+        requirementVersion: requirement?.intelligenceVersion ?? 1,
         agencyId: agency._id,
-        requirementId: new mongoose.Types.ObjectId(requirementId),
+        ...(requirementId ? { requirementId: new mongoose.Types.ObjectId(requirementId) } : { pendingAssignment: true }),
         packageType,
         profileAllowance,
         profilesRevealedCount: 0,

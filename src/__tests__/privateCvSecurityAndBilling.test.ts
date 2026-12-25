@@ -182,6 +182,20 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     expect(trialRes.body.code).toBe('FREE_TRIAL_DISABLED');
   });
 
+  it.each(['pkg_10', 'pkg_30', 'pkg_50', 'pkg_100'])('creates prepaid %s without a job', async packageType => {
+    const agencyId = new mongoose.Types.ObjectId().toString();
+    vi.spyOn(BillingService, 'getPricingSettings').mockResolvedValue({
+      gstRatePercent: 18, launchControls: { recruitmentPaymentsEnabled: true },
+    } as any);
+    vi.spyOn(RazorpayService, 'createGatewayOrder').mockResolvedValue({ id: 'order_reveal' } as any);
+    const create = vi.spyOn(Payment, 'create').mockResolvedValue({ orderId: 'order_reveal' } as any);
+    await request(app).post('/api/payments/create-order').set('Authorization', 'Bearer ' + signAgencyToken(agencyId))
+      .send({ itemType: 'profile_package', packageType }).expect(200);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      agencyId, itemId: undefined, metadata: expect.objectContaining({ packageType }),
+    }));
+  });
+
   it('completes screening_package Razorpay order, GST, verification, and credit allocation when paidScreeningEnabled=true', async () => {
     const agencyId = new mongoose.Types.ObjectId().toString();
     const userId = new mongoose.Types.ObjectId().toString();
@@ -205,12 +219,13 @@ describe('Private CV Security, Screening Credits & Billing Acceptance Suite', ()
     const orderRes = await request(app)
       .post('/api/payments/create-order')
       .set('Authorization', `Bearer ${token}`)
-      .send({ itemType: 'screening_package', packageType: 'screen_50', policyAccepted: true, policyVersion: 'v1.0' });
+      .send({ itemType: 'screening_package', packageType: 'screen_50', scopeSource: 'private_cv', policyAccepted: true, policyVersion: 'v1.0' });
 
     expect(orderRes.status).toBe(200);
     expect(paymentCreateSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         itemType: 'screening_package',
+        metadata: expect.objectContaining({ scopeSource: 'private_cv' }),
         amountRupees: 299,
         gstAmountRupees: 53.82,
         totalAmountRupees: 352.82,

@@ -75,7 +75,7 @@ async function deliverPaidOrder(
   const itemType = paymentRecord.itemType || overrides?.itemType;
   const quantity = paymentRecord.metadata?.quantity ?? overrides?.quantity ?? 1;
   const packageType = (paymentRecord.metadata?.packageType || overrides?.packageType || 'pkg_30') as 'pkg_10' | 'pkg_30' | 'pkg_50' | 'pkg_100';
-  const requirementId = paymentRecord.itemId || paymentRecord.metadata?.requirementId || overrides?.requirementId;
+  const requirementId = paymentRecord.itemId || paymentRecord.metadata?.requirementId;
   const effectiveUserId = (paymentRecord.userId || actorUserId || '').toString();
   if (itemType === 'result_addon') return grantResultAddon(paymentRecord.orderId);
   if (itemType === 'membership') {
@@ -114,7 +114,7 @@ async function deliverPaidOrder(
   }
   if (itemType === 'profile_package') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
-    if (!targetAgencyId || !requirementId) throw new Error('Agency ID and Requirement ID required.');
+    if (!targetAgencyId) throw new Error('Agency ID required.');
     const pkgResult = await BillingService.purchaseProfilePackage(
       targetAgencyId,
       requirementId,
@@ -122,7 +122,7 @@ async function deliverPaidOrder(
       effectiveUserId,
       { paymentMethod: 'razorpay', skipLedger: true }
     );
-    await JobRequirement.findByIdAndUpdate(requirementId, {
+    if (requirementId) await JobRequirement.findByIdAndUpdate(requirementId, {
       activePackageId: pkgResult.profilePackage._id,
     });
     return pkgResult;
@@ -137,7 +137,7 @@ async function deliverPaidOrder(
       | 'screen_1000';
     if (!targetAgencyId) throw new Error('Agency ID required for screening package fulfillment.');
     return ScreeningCreditService.purchaseScreeningPackage(targetAgencyId, screeningPkg, effectiveUserId,
-      { requirementId, scopeSource: paymentRecord.metadata?.scopeSource });
+      { requirementId, pendingAssignment: !requirementId, scopeSource: paymentRecord.metadata?.scopeSource });
   }
   if (itemType === 'job_assist') {
     const cand = await Candidate.findOne({ userId: paymentRecord.userId || actorUserId });
@@ -255,6 +255,19 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
 
     let baseAmount = 0;
     let effectiveGstRate = pricing.gstRatePercent;
+    const scopeSource = itemType === 'screening_package' ? req.body.scopeSource ?? 'external_app' : undefined;
+    if (itemType === 'screening_package' &&
+        !['external_app', 'private_cv', 'inbound_email'].includes(scopeSource)) {
+      return res.status(400).json({ success: false, message: 'Choose a valid screening source.' });
+    }
+    if (['profile_package', 'screening_package'].includes(itemType) && requirementId != null) {
+      if (typeof requirementId !== 'string' || !mongoose.isValidObjectId(requirementId)) {
+        return res.status(400).json({ success: false, message: 'Invalid requirement.' });
+      }
+      if (!await JobRequirement.exists({ _id: requirementId, agencyId: req.user?.agencyId })) {
+        return res.status(403).json({ success: false, message: 'Requirement unavailable for this agency.' });
+      }
+    }
     let resolvedItemId: string | undefined = requirementId;
     if (itemType === 'requirement_slots') {
       const qty = Math.floor(Number(quantity));
@@ -265,15 +278,6 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
     } else if (itemType === 'profile_package') {
       if (!['pkg_10', 'pkg_30', 'pkg_50', 'pkg_100'].includes(packageType)) {
         return res.status(400).json({ success: false, message: 'Invalid packageType. Must be pkg_10, pkg_30, pkg_50, or pkg_100.' });
-      }
-      if (!requirementId || !mongoose.isValidObjectId(requirementId)) {
-        return res.status(400).json({ success: false, message: 'Valid requirementId is required for profile package orders.' });
-      }
-      if (mongoose.connection.readyState === 1 && req.user?.role !== ROLES.SUPER_ADMIN) {
-        const ownsReq = await JobRequirement.exists({ _id: requirementId, agencyId: req.user?.agencyId });
-        if (!ownsReq) {
-          return res.status(403).json({ success: false, message: 'Forbidden: Requirement does not belong to your agency.' });
-        }
       }
       baseAmount = BillingService.resolveProfilePackageSpec(packageType, pricing).basePrice;
     } else if (itemType === 'screening_package') {
@@ -394,7 +398,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       ...(acceptedPolicyVersion
         ? { acceptedPolicyVersion: String(acceptedPolicyVersion).slice(0, 60), acceptedPoliciesAt: new Date() }
         : {}),
-      metadata: { quantity, packageType, requirementId, gatewayMode: gatewayOrder.mode },
+      metadata: { quantity, packageType, requirementId, scopeSource, gatewayMode: gatewayOrder.mode },
     });
 
     res.json({

@@ -64,7 +64,7 @@ export class ScreeningCreditService {
     agencyId: string,
     packageType: Exclude<ScreeningPackageType, 'trial_10' | 'admin_grant'>,
     userId: string,
-    options?: { isAdminGrant?: boolean; requirementId?: string; scopeSource?: 'private_cv'|'external_app'|'inbound_email' }
+    options?: { isAdminGrant?: boolean; pendingAssignment?: boolean; requirementId?: string; scopeSource?: 'private_cv'|'external_app'|'inbound_email' }
   ) {
     const pricing = await BillingService.getPricingSettings();
     if (!options?.isAdminGrant && !pricing.launchControls?.paidScreeningEnabled) {
@@ -73,9 +73,10 @@ export class ScreeningCreditService {
 
     const { credits, basePrice } = this.resolveScreeningPackageSpec(packageType, pricing);
     const scopeSource = options?.scopeSource;
-    if (!options?.requirementId || !scopeSource) throw new Error('Requirement and source required for screening.');
-    const job = await JobRequirement.findOne({ _id: options.requirementId, agencyId });
-    if (!job) throw new Error('Requirement not found or access denied.');
+    const deferred = options?.pendingAssignment && !options.requirementId;
+    if (!deferred && (!options?.requirementId || !scopeSource)) throw new Error('Requirement and source required for screening.');
+    const job = deferred ? null : await JobRequirement.findOne({ _id: options?.requirementId, agencyId });
+    if (!deferred && !job) throw new Error('Requirement not found or access denied.');
     const resultAllowance = (pricing.screeningResultLimits ?? [15,15,25,40,75])[[50,100,250,500,1000].indexOf(credits)];
     if (!Number.isSafeInteger(resultAllowance) || resultAllowance <= 0 || resultAllowance > credits)
       throw new Error('Invalid screening result allowance.');
@@ -83,7 +84,8 @@ export class ScreeningCreditService {
 
     const lot = await ScreeningCreditLot.create({
       agencyId,
-      requirementId:job._id, requirementVersion:job.intelligenceVersion ?? 1, scopeSource,
+      ...(job ? { requirementId:job._id, requirementVersion:job.intelligenceVersion ?? 1 } : { pendingAssignment: true }),
+      scopeSource,
       resultAllowance, remainingResults: resultAllowance, resultExpiresAt: new Date(Date.now()+30*86400000),
       source: options?.isAdminGrant ? 'admin_grant' : packageType,
       totalCredits: credits,

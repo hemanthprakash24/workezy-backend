@@ -13,7 +13,9 @@ import { CandidateMatch } from '../models/CandidateMatch.js';
 import { PrivateAgencyCandidate } from '../models/PrivateAgencyCandidate.js';
 import { Payment } from '../models/Payment.js';
 import { RefundRequest } from '../models/RefundRequest.js';
-import { ScreeningCreditReservation } from '../models/ScreeningCredit.js';
+import { ScreeningCreditLot, ScreeningCreditReservation } from '../models/ScreeningCredit.js';
+import { financialTransaction } from '../services/financialTransaction.js';
+import { isObjectIdOrHexString } from 'mongoose';
 import { ScreeningCreditService } from '../services/screeningCreditService.js';
 import { requireAuth, AuthenticatedRequest, enforceAgencyIsolation, requireRole } from '../middleware/auth.js';
 import { BillingService } from '../services/billingService.js';
@@ -172,6 +174,36 @@ router.get('/dashboard-stats', requireAuth, enforceAgencyIsolation, async (req: 
 });
 
 // 2B. Centralized Credits & Billing Summary
+router.post('/assign-package', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const agencyId = req.user?.agencyId;
+    if (!agencyId || !req.organization?.permissions.includes('spend')) return res.sendStatus(403);
+    const { kind, packageId, requirementId } = req.body || {};
+    if (!['reveal', 'screening'].includes(kind) || !isObjectIdOrHexString(packageId) || !isObjectIdOrHexString(requirementId)) {
+      return res.status(400).json({ message: 'Choose a package and a requirement.' });
+    }
+    const assigned = await financialTransaction(async () => {
+      const job = await JobRequirement.findOne({ _id: requirementId, agencyId, status: 'active', postingType: { $ne: 'free_job_posting' } });
+      if (!job) return false;
+      const filter = { _id: packageId, agencyId, pendingAssignment: true, requirementId: null, status: 'active' };
+      const update = { $set: { requirementId: job._id, requirementVersion: job.intelligenceVersion ?? 1 }, $unset: { pendingAssignment: 1 } };
+      if (kind === 'screening') {
+        const result = await ScreeningCreditLot.updateOne({
+          ...filter, remainingCredits: { $gt: 0 }, resultExpiresAt: { $gt: new Date() },
+          scopeSource: { $in: ['external_app', 'private_cv', 'inbound_email'] },
+        }, update);
+        return result.modifiedCount === 1;
+      }
+      const result = await ProfilePackage.updateOne({ ...filter, profilesRevealedCount: 0 }, update);
+      if (!result.modifiedCount) return false;
+      await JobRequirement.updateOne({ _id: job._id, agencyId }, { $set: { activePackageId: packageId } });
+      return true;
+    });
+    if (!assigned) return res.status(409).json({ message: 'Package or requirement unavailable. Refresh and choose an active requirement.' });
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
 router.get('/credits-summary', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {
     const agencyId = req.user!.agencyId!;
