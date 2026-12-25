@@ -787,6 +787,52 @@ router.post('/grant-entitlement', async (req: AuthenticatedRequest, res, next) =
   }
 });
 
+// Super Admin: correct an agency's officialEmail and its matching agency_admin User email
+router.patch('/agencies/:agencyId/email', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const newEmail = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+      return res.status(400).json({ success: false, message: 'Valid email address is required.' });
+    }
+    const agency = await Agency.findById(req.params.agencyId);
+    if (!agency) {
+      return res.status(404).json({ success: false, message: 'Agency not found.' });
+    }
+    const oldEmail = agency.officialEmail;
+    if (oldEmail === newEmail) {
+      return res.json({ success: true, agency, message: 'Email is already set to this address.' });
+    }
+    const [existingAgency, existingUser] = await Promise.all([
+      Agency.exists({ officialEmail: newEmail, _id: { $ne: agency._id } }),
+      User.exists({ email: newEmail, agencyId: { $ne: agency._id } }),
+    ]);
+    if (existingAgency || existingUser) {
+      return res.status(409).json({ success: false, message: 'This email is already in use by another account.' });
+    }
+
+    agency.officialEmail = newEmail;
+    await agency.save();
+
+    await User.updateMany(
+      { agencyId: agency._id, email: oldEmail },
+      { $set: { email: newEmail }, $inc: { tokenVersion: 1 } }
+    );
+
+    await AuditLog.create({
+      userId: req.user?.userId,
+      userRole: req.user?.role,
+      action: 'ADMIN_AGENCY_EMAIL_UPDATED',
+      entityType: 'Agency',
+      entityId: agency._id,
+      details: { oldEmail, newEmail },
+    });
+
+    res.json({ success: true, agency, message: `Updated agency email from ${oldEmail} to ${newEmail}.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Operational & Security Monitoring Snapshot
 router.get('/system-metrics', async (_req: AuthenticatedRequest, res) => {
   res.json({
