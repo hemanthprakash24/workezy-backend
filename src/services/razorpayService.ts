@@ -1,5 +1,31 @@
 import crypto from 'crypto';
+import Razorpay from 'razorpay';
 import { getRazorpayKeyId, getRazorpayKeySecret, getRazorpayWebhookSecret, getTargetEnvironment } from '../config/secrets.js';
+
+export class RazorpayIntegrationError extends Error {
+  statusCode: number;
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.name = 'RazorpayIntegrationError';
+    this.statusCode = statusCode;
+  }
+}
+
+export class RazorpayBadRequestError extends Error {
+  statusCode = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = 'RazorpayBadRequestError';
+  }
+}
+
+export class RazorpayUnavailableError extends Error {
+  statusCode = 503;
+  constructor(message: string) {
+    super(message);
+    this.name = 'RazorpayUnavailableError';
+  }
+}
 
 export interface GatewayOrderResult {
   id: string;
@@ -25,6 +51,57 @@ export class RazorpayService {
     );
   }
 
+  private static createSdkClient(): { client: InstanceType<typeof Razorpay>; keyId: string } {
+    const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    const missing: string[] = [];
+    if (!keyId) missing.push('RAZORPAY_KEY_ID');
+    if (!keySecret) missing.push('RAZORPAY_KEY_SECRET');
+    if (missing.length > 0) {
+      console.error(`[Razorpay] Missing required environment variable(s): ${missing.join(', ')}`);
+      throw new RazorpayIntegrationError(500, 'payment provider misconfigured');
+    }
+    return {
+      client: new Razorpay({ key_id: keyId!, key_secret: keySecret! }),
+      keyId: keyId!,
+    };
+  }
+
+  private static async withRetry<T>(fn: () => Promise<T>): Promise<T> {
+    const maxRetries = 2;
+    let lastErr: any;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        return await fn();
+      } catch (err: any) {
+        lastErr = err;
+        const status = Number(err?.statusCode ?? err?.status ?? 0);
+        const code = err?.error?.code || err?.code || 'RAZORPAY_ERROR';
+        const desc = err?.error?.description || err?.message || 'Razorpay request failed';
+
+        if (status === 401) {
+          console.error(`[Razorpay] Configuration error (401 Unauthorized): ${code}`);
+          throw new RazorpayIntegrationError(500, 'payment provider misconfigured');
+        }
+        if (status === 400) {
+          console.warn(`[Razorpay] Bad request (${code}): ${desc}`);
+          throw new RazorpayBadRequestError(desc);
+        }
+        if (status >= 400 && status < 500) {
+          throw new RazorpayBadRequestError(desc);
+        }
+        // Retry only on network timeout / 5xx
+        if (attempt < maxRetries) {
+          await new Promise((r) => setTimeout(r, 150 * Math.pow(2, attempt)));
+          continue;
+        }
+        console.error(`[Razorpay] Gateway unavailable after ${maxRetries + 1} attempts (${code}): ${desc}`);
+        throw new RazorpayUnavailableError('Payment gateway temporarily unavailable. Please retry.');
+      }
+    }
+    throw lastErr;
+  }
+
   static async createGatewayOrder(params: {
     amountPaise: number;
     currency?: string;
@@ -32,49 +109,57 @@ export class RazorpayService {
     notes?: Record<string, string>;
   }): Promise<GatewayOrderResult> {
     const currency = (params.currency || 'INR').toUpperCase();
-    const amount = Math.round(params.amountPaise);
-
-    if (amount <= 0) {
-      throw new Error('Order amount must be greater than zero.');
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      throw new RazorpayBadRequestError('currency must be a valid 3-letter ISO 4217 code.');
     }
+    const amount = Math.round(params.amountPaise);
+    if (!Number.isInteger(amount) || amount < 100) {
+      throw new RazorpayBadRequestError('Order amount must be an integer >= 100 subunits.');
+    }
+    const receipt = String(params.receipt || '').slice(0, 40);
 
     if (this.isLiveGatewayConfigured()) {
-      const keyId = getRazorpayKeyId();
+      const { keyId } = this.createSdkClient();
       const keySecret = getRazorpayKeySecret();
       const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-
-      const response = await fetch('https://api.razorpay.com/v1/orders', {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${authHeader}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          amount,
-          currency,
-          receipt: params.receipt,
-          notes: params.notes || {},
-        }),
-        signal: AbortSignal.timeout(10_000),
+      const data: any = await this.withRetry(async () => {
+        const response = await fetch('https://api.razorpay.com/v1/orders', {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${authHeader}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            amount,
+            currency,
+            receipt,
+            notes: params.notes || {},
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        const body: any = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw { statusCode: response.status, error: body?.error || { description: `Razorpay HTTP ${response.status}` } };
+        }
+        return body;
       });
 
-      const data: any = await response.json().catch(() => ({}));
-      if (!response.ok || !data?.id) {
-        const msg = data?.error?.description || `Razorpay order creation failed (${response.status}).`;
-        throw new Error(msg);
+      if (!data?.id) {
+        console.error('[Razorpay] Order response contract mismatch: missing id');
+        throw new RazorpayIntegrationError(502, 'Invalid order response from payment provider.');
       }
 
       return {
         id: data.id,
-        amount: data.amount,
+        amount: Number(data.amount ?? amount),
         currency: data.currency || currency,
-        receipt: data.receipt || params.receipt,
+        receipt: data.receipt || receipt,
         status: data.status || 'created',
         mode: keyId.startsWith('rzp_live_') ? 'razorpay_live_mode' : 'razorpay_test_mode',
       };
     }
 
-    // In production/staging, getRazorpayKeyId() already enforces real credentials
+    // In production/staging, getRazorpayKeyId() enforces real credentials
     const env = getTargetEnvironment();
     if (env === 'production' || env === 'staging') {
       getRazorpayKeyId();
@@ -86,10 +171,20 @@ export class RazorpayService {
       id: `order_${Date.now()}_${randomSuffix}`,
       amount,
       currency,
-      receipt: params.receipt,
+      receipt,
       status: 'created',
       mode: 'dummy_test_mode',
     };
+  }
+
+  static async fetchOrderPayments(orderId: string): Promise<any[]> {
+    if (!orderId) throw new RazorpayBadRequestError('order_id is required.');
+    if (!this.isLiveGatewayConfigured()) {
+      return [];
+    }
+    const { client } = this.createSdkClient();
+    const res: any = await this.withRetry(() => client.orders.fetchPayments(orderId));
+    return Array.isArray(res?.items) ? res.items : [];
   }
 
   static verifyCheckoutSignature(orderId: string, paymentId: string, signature: string): boolean {

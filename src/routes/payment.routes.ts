@@ -5,7 +5,12 @@ import { requireAuth, requireRole, AuthenticatedRequest } from '../middleware/au
 import { BillingService } from '../services/billingService.js';
 import { ScreeningCreditService } from '../services/screeningCreditService.js';
 import { JobAssistService } from '../services/jobAssistService.js';
-import { RazorpayService } from '../services/razorpayService.js';
+import {
+  RazorpayService,
+  RazorpayIntegrationError,
+  RazorpayBadRequestError,
+  RazorpayUnavailableError,
+} from '../services/razorpayService.js';
 import { Payment, IPayment } from '../models/Payment.js';
 import { Candidate } from '../models/Candidate.js';
 import { JobRequirement } from '../models/JobRequirement.js';
@@ -394,6 +399,10 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
 
     res.json({
       success: true,
+      order_id: orderId,
+      amount: gatewayOrder.amount,
+      currency: 'INR',
+      key_id: getRazorpayKeyId(),
       order: {
         id: orderId,
         amount: gatewayOrder.amount, // in paise for Razorpay
@@ -406,22 +415,34 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
         expiresAt,
       },
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (err instanceof RazorpayBadRequestError) {
+      return res.status(400).json({ success: false, error: err.message, message: err.message });
+    }
+    if (err instanceof RazorpayIntegrationError) {
+      return res.status(err.statusCode).json({ success: false, error: err.message, message: err.message });
+    }
+    if (err instanceof RazorpayUnavailableError) {
+      return res.status(503).json({ success: false, error: err.message, message: err.message });
+    }
     next(err);
   }
 });
 
 // 2. Verify Razorpay Payment Signature and Fulfill Service
-router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+router.post(['/verify', '/verify-payment'], requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     if (!req.user?.userId) {
       return res.status(401).json({ success: false, message: 'Authentication required.' });
     }
 
     const {
-      orderId,
-      paymentId,
-      signature,
+      orderId: camelOrderId,
+      paymentId: camelPaymentId,
+      signature: camelSignature,
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
       itemType: bodyItemType,
       quantity: bodyQuantity,
       packageType: bodyPackageType,
@@ -430,8 +451,12 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next)
       currency: bodyCurrency,
     } = req.body;
 
-    if (!orderId || !paymentId) {
-      return res.status(400).json({ success: false, message: 'Order ID and Payment ID are required.' });
+    const orderId = camelOrderId || razorpay_order_id;
+    const paymentId = camelPaymentId || razorpay_payment_id;
+    const signature = camelSignature || razorpay_signature;
+
+    if (!orderId || !paymentId || !signature) {
+      return res.status(400).json({ success: false, message: 'Order ID, Payment ID, and signature are required.' });
     }
 
     if (bodyCurrency && String(bodyCurrency).toUpperCase() !== 'INR') {
@@ -453,6 +478,12 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next)
       (!ownerAgencyId || ownerAgencyId !== req.user.agencyId)
     ) {
       return res.status(403).json({ success: false, message: 'Forbidden: You do not own this payment order.' });
+    }
+
+    // Validate cryptographic signature BEFORE any already-paid short-circuit
+    const isValidSignature = RazorpayService.verifyCheckoutSignature(orderId, paymentId, signature);
+    if (!isValidSignature) {
+      return res.status(400).json({ success: false, message: 'Invalid Razorpay payment signature.' });
     }
 
     // Idempotency Protection: If already marked paid and fulfilled, return without repeating fulfillment
@@ -511,15 +542,7 @@ router.post('/verify', requireAuth, async (req: AuthenticatedRequest, res, next)
       });
     }
 
-    // Enforce mandatory cryptographic signature verification for unfulfilled orders
-    if (!signature) {
-      return res.status(400).json({ success: false, message: 'Razorpay payment signature is required.' });
-    }
-
-    const isValid = RazorpayService.verifyCheckoutSignature(orderId, paymentId, signature);
-    if (!isValid) {
-      return res.status(400).json({ success: false, message: 'Invalid Razorpay payment signature.' });
-    }
+    // Signature already verified above before any idempotent short-circuit
 
     if (RazorpayService.isLiveGatewayConfigured() && existingPayment.status !== 'paid') {
       // Checkout authenticates the order/payment pair. Only a signed capture confirms settlement.
@@ -1345,5 +1368,48 @@ router.post(
     }
   }
 );
+
+// 4. Payment Status Fallback (fetches Razorpay payments for an existing order)
+router.get('/order-status/:order_id', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const orderId = String(req.params.order_id || '').trim();
+    if (!orderId) {
+      return res.status(400).json({ success: false, message: 'order_id is required.' });
+    }
+    const existingPayment = await Payment.findOne({ orderId }).lean();
+    if (!existingPayment) {
+      return res.status(404).json({ success: false, message: 'Payment order record not found.' });
+    }
+    const ownerUserId = existingPayment.userId?.toString();
+    const ownerAgencyId = existingPayment.agencyId?.toString();
+    if (
+      req.user?.role !== ROLES.SUPER_ADMIN &&
+      ownerUserId &&
+      ownerUserId !== req.user?.userId &&
+      (!ownerAgencyId || ownerAgencyId !== req.user?.agencyId)
+    ) {
+      return res.status(403).json({ success: false, message: 'Forbidden: You do not own this payment order.' });
+    }
+    const payments = await RazorpayService.fetchOrderPayments(orderId);
+    res.json({
+      success: true,
+      order_id: orderId,
+      internalStatus: existingPayment.status,
+      fulfillmentStatus: existingPayment.fulfillmentStatus,
+      payments,
+    });
+  } catch (err: any) {
+    if (err instanceof RazorpayBadRequestError) {
+      return res.status(400).json({ success: false, error: err.message, message: err.message });
+    }
+    if (err instanceof RazorpayIntegrationError) {
+      return res.status(err.statusCode).json({ success: false, error: err.message, message: err.message });
+    }
+    if (err instanceof RazorpayUnavailableError) {
+      return res.status(503).json({ success: false, error: err.message, message: err.message });
+    }
+    next(err);
+  }
+});
 
 export default router;
