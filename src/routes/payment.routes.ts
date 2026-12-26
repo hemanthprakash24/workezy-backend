@@ -77,7 +77,7 @@ async function fulfillPaymentOrder(...args: Parameters<typeof deliverPaidOrder>)
   });
 }
 
-async function deliverPaidOrder(
+export async function deliverPaidOrder(
   paymentRecord: IPayment,
   actorUserId?: string,
   overrides?: {
@@ -134,17 +134,23 @@ async function deliverPaidOrder(
   if (itemType === 'profile_package') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
     if (!targetAgencyId) throw new Error('Agency ID required.');
-    const pkgResult = await BillingService.purchaseProfilePackage(
-      targetAgencyId,
-      requirementId,
-      packageType,
-      effectiveUserId,
-      { paymentMethod: 'razorpay', skipLedger: true }
-    );
-    if (requirementId) await JobRequirement.findByIdAndUpdate(requirementId, {
-      activePackageId: pkgResult.profilePackage._id,
-    });
-    return pkgResult;
+    const lots = [];
+    for (let i = 0; i < quantity; i++) {
+      const pkgResult = await BillingService.purchaseProfilePackage(
+        targetAgencyId,
+        requirementId,
+        packageType,
+        effectiveUserId,
+        { paymentMethod: 'razorpay', skipLedger: true }
+      );
+      lots.push(pkgResult);
+    }
+    if (requirementId && lots.length > 0) {
+      await JobRequirement.findByIdAndUpdate(requirementId, {
+        activePackageId: lots[lots.length - 1].profilePackage._id,
+      });
+    }
+    return lots.length === 1 ? lots[0] : { profilePackage: lots[0].profilePackage, lots, quantity };
   }
   if (itemType === 'screening_package') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
@@ -155,8 +161,12 @@ async function deliverPaidOrder(
       | 'screen_500'
       | 'screen_1000';
     if (!targetAgencyId) throw new Error('Agency ID required for screening package fulfillment.');
-    return ScreeningCreditService.purchaseScreeningPackage(targetAgencyId, screeningPkg, effectiveUserId,
-      { requirementId, pendingAssignment: !requirementId, scopeSource: paymentRecord.metadata?.scopeSource });
+    const lots = [];
+    for (let i = 0; i < quantity; i++) {
+      lots.push(await ScreeningCreditService.purchaseScreeningPackage(targetAgencyId, screeningPkg, effectiveUserId,
+        { requirementId, pendingAssignment: !requirementId, scopeSource: paymentRecord.metadata?.scopeSource }));
+    }
+    return lots.length === 1 ? lots[0] : { lot: lots[0].lot || lots[0], lots, quantity };
   }
   if (itemType === 'job_assist') {
     const cand = await Candidate.findOne({ userId: paymentRecord.userId || actorUserId });
@@ -242,8 +252,12 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       acceptedPolicyVersion,
     } = req.body;
 
-    if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup'].includes(itemType)) {
-      if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.RECRUITER, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
+    if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup', 'seat_membership'].includes(itemType)) {
+      const allowedRoles =
+        itemType === 'seat_membership'
+          ? [ROLES.AGENCY_ADMIN, ROLES.SUPER_ADMIN]
+          : [ROLES.AGENCY_ADMIN, ROLES.RECRUITER, ROLES.SUPER_ADMIN];
+      if (!req.user?.agencyId || !allowedRoles.includes(req.user.role as any)) {
         return res.status(403).json({ success: false, message: 'Forbidden: Agency authorization required for this order type.' });
       }
     } else if (itemType === 'job_assist') {
@@ -292,6 +306,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       }
     }
     let resolvedItemId: string | undefined = requirementId;
+    let resolvedTotalSeats: number | undefined;
     if (itemType === 'requirement_slots') {
       const qty = Math.floor(Number(quantity));
       if (!Number.isFinite(qty) || qty < 1 || qty > 100) {
@@ -345,6 +360,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       }
       const quote = calculateSeatMembershipPricing(seats, config, gstRatePercent);
       baseAmount = quote.basePriceRupees;
+      resolvedTotalSeats = quote.totalSeats;
     } else if (itemType === 'job_assist') {
       baseAmount = pricing.jobAssistPriceRupees;
     } else if (itemType === 'resume_pro') {
@@ -421,7 +437,15 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       ...(acceptedPolicyVersion
         ? { acceptedPolicyVersion: String(acceptedPolicyVersion).slice(0, 60), acceptedPoliciesAt: new Date() }
         : {}),
-      metadata: { quantity, ...(isPackage ? { paidPackageCount: quantity } : {}), packageType, requirementId, scopeSource, gatewayMode: gatewayOrder.mode },
+      metadata: {
+        quantity,
+        ...(isPackage ? { paidPackageCount: quantity } : {}),
+        ...(resolvedTotalSeats ? { totalSeats: resolvedTotalSeats } : {}),
+        packageType,
+        requirementId,
+        scopeSource,
+        gatewayMode: gatewayOrder.mode,
+      },
     });
 
     res.json({
