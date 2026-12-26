@@ -55,6 +55,10 @@ async function isAccountLoginLocked(user: any): Promise<number | null> {
 
 async function recordFailedPasswordAttempt(user: any): Promise<boolean> {
   const userKey = user._id.toString();
+  if (user.loginLockUntil && user.loginLockUntil.getTime() <= Date.now()) {
+    user.failedLoginAttempts = 0;
+    user.loginLockUntil = undefined;
+  }
   user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
   const redisCount = await UpstashRedisService.incr(`auth:login_fail:${userKey}`, Math.ceil(PASSWORD_LOCK_MS / 1000));
   const attempts = Math.max(user.failedLoginAttempts, redisCount || 0);
@@ -423,6 +427,10 @@ router.post('/reset-password', async (req, res, next) => {
     }
 
     await revokeUserTokens(updatedUser._id.toString()).catch(() => undefined);
+    await UpstashRedisService.del(
+      `auth:login_fail:${updatedUser._id.toString()}`,
+      `auth:login_lock:${updatedUser._id.toString()}`
+    ).catch(() => undefined);
 
     res.clearCookie('workezzy_reset_auth', { path: '/api/auth/reset-password' });
 
@@ -678,10 +686,12 @@ router.post('/login', async (req, res, next) => {
           if (!consumed) {
             return res.status(401).json({ success: false, message: 'Invalid or expired MFA code.' });
           }
+          await clearFailedPasswordAttempts(consumed);
         } else {
           user.otpCode = undefined;
           user.otpExpiresAt = undefined;
           user.otpAttempts = 0;
+          await clearFailedPasswordAttempts(user);
           await user.save();
         }
       } finally {
