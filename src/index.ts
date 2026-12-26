@@ -26,6 +26,9 @@ import growthRoutes from './routes/growth.routes.js';
 import candidateGrowthRoutes from './routes/candidateGrowth.routes.js';
 import challengeRoutes from './routes/challenge.routes.js';
 import partnerRoutes from './routes/partner.routes.js';
+import exchangeRoutes from './routes/exchange.routes.js';
+import aiCeoRoutes from './routes/aiCeo.routes.js';
+import careerAgentRoutes from './routes/careerAgent.routes.js';
 import { seedInitialData } from './utils/seed.js';
 import { seedAcademyCatalog } from './services/academySeed.js';
 import { BackgroundProcessingEngine } from './services/queueService.js';
@@ -203,6 +206,9 @@ app.use('/api/growth', growthRoutes);
 app.use('/api/growth/candidate', candidateGrowthRoutes);
 app.use('/api/growth/challenge', challengeRoutes);
 app.use('/api/growth/partners', partnerRoutes);
+app.use('/api/exchange', exchangeRoutes);
+app.use('/api/ai-ceo', aiCeoRoutes);
+app.use('/api/career-agent', careerAgentRoutes);
 
 // Central Error Handler
 app.use(errorHandler);

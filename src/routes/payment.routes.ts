@@ -34,6 +34,8 @@ import {
   membershipPlans,
 } from '../services/organizationService.js';
 import { CandidateMonetizationService } from '../services/candidateMonetizationService.js';
+import { ExchangeService } from '../services/exchangeService.js';
+import { ExchangePlanId } from '../models/Exchange.js';
 
 const router = Router();
 const inFlightOrders = new Set<string>();
@@ -117,6 +119,19 @@ export async function deliverPaidOrder(
       paymentRecord.agencyId.toString(),
       totalSeats,
       paymentRecord.paymentId,
+      financialSession()
+    );
+  }
+  if (itemType === 'exchange_subscription') {
+    const plan = String(paymentRecord.metadata?.packageType || overrides?.packageType || '') as ExchangePlanId;
+    if (!paymentRecord.paymentId || !paymentRecord.agencyId || !['exchange_starter', 'exchange_pro', 'exchange_business'].includes(plan)) {
+      throw new Error('Invalid Exchange subscription terms.');
+    }
+    return ExchangeService.activateSubscription(
+      paymentRecord.agencyId.toString(),
+      plan,
+      paymentRecord.paymentId,
+      paymentRecord.orderId,
       financialSession()
     );
   }
@@ -252,9 +267,9 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       acceptedPolicyVersion,
     } = req.body;
 
-    if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup', 'seat_membership'].includes(itemType)) {
+    if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup', 'seat_membership', 'exchange_subscription'].includes(itemType)) {
       const allowedRoles =
-        itemType === 'seat_membership'
+        ['seat_membership', 'exchange_subscription'].includes(itemType)
           ? [ROLES.AGENCY_ADMIN, ROLES.SUPER_ADMIN]
           : [ROLES.AGENCY_ADMIN, ROLES.RECRUITER, ROLES.SUPER_ADMIN];
       if (!req.user?.agencyId || !allowedRoles.includes(req.user.role as any)) {
@@ -346,21 +361,21 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       }
       const quote = calculateSeatMembershipPricing(seats, config, gstRatePercent);
       baseAmount = quote.basePriceRupees;
-    } else if (itemType === 'seat_membership') {
-      const { config, gstRatePercent, enabled } = await getSeatMembershipConfig();
-      if (!enabled) {
-        return res.status(503).json({ success: false, message: 'Seat membership is not yet enabled.' });
-      }
-      const seats = Math.floor(Number(req.body?.seats || quantity || 0));
-      if (!Number.isFinite(seats) || seats < 2 || seats > config.maxOrganizationSeats) {
-        return res.status(400).json({
-          success: false,
-          message: `Seats must be between 2 and ${config.maxOrganizationSeats}.`,
-        });
-      }
-      const quote = calculateSeatMembershipPricing(seats, config, gstRatePercent);
-      baseAmount = quote.basePriceRupees;
       resolvedTotalSeats = quote.totalSeats;
+    } else if (itemType === 'exchange_subscription') {
+      const cfg = await ExchangeService.getWorkezzy3Config();
+      if (!cfg.flags.exchangeEnabled) {
+        return res.status(503).json({ success: false, message: 'Workezzy Exchange is currently disabled.' });
+      }
+      const planId = String(packageType || '') as ExchangePlanId;
+      if (!['exchange_starter', 'exchange_pro', 'exchange_business'].includes(planId)) {
+        return res.status(400).json({ success: false, message: 'Invalid Exchange plan. Must be exchange_starter, exchange_pro, or exchange_business.' });
+      }
+      const planSpec = cfg.plans[planId];
+      if (!planSpec.enabled) {
+        return res.status(503).json({ success: false, message: `${planSpec.name} is currently disabled.` });
+      }
+      baseAmount = planSpec.monthlyPriceRupees;
     } else if (itemType === 'job_assist') {
       baseAmount = pricing.jobAssistPriceRupees;
     } else if (itemType === 'resume_pro') {
