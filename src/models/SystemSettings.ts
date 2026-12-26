@@ -112,6 +112,30 @@ export interface ISystemSettings extends Document {
       maxRetries: number;
     };
   };
+  workezzy3?: {
+    exchangeEnabled: boolean;
+    exchangeDiscoveryEnabled: boolean;
+    exchangeRequestsEnabled: boolean;
+    exchangeMessagingEnabled: boolean;
+    exchangeAutoShareEnabled: boolean;
+    exchangeCommissionsEnabled: boolean;
+    exchangeSuccessFeesEnabled: boolean;
+    aiCeoEnabled: boolean;
+    aiCeoAutonomousActionsEnabled: boolean;
+    careerAgentEnabled: boolean;
+    careerAgentAutoApplyEnabled: boolean;
+    careerAgentReverseRecruitmentEnabled: boolean;
+    exchangePlans: {
+      exchange_starter: { name: string; monthlyPriceRupees: number; outgoingRequestsLimit: number; gstRatePercent: number; enabled: boolean };
+      exchange_pro: { name: string; monthlyPriceRupees: number; outgoingRequestsLimit: number; gstRatePercent: number; enabled: boolean };
+      exchange_business: { name: string; monthlyPriceRupees: number; outgoingRequestsLimit: number; gstRatePercent: number; enabled: boolean };
+    };
+    exchangeSettings: {
+      requestExpiryHours: number;
+      billingIntervalDays: number;
+      allowAnonymousClientOnly: boolean;
+    };
+  };
   lastUpdatedBy?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -300,6 +324,48 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
         maxFreeCandidatePreviewsPerDay: { type: Number, default: 200 },
         queueConcurrency: { type: Number, default: 2 },
         maxRetries: { type: Number, default: 1 },
+      },
+    },
+    workezzy3: {
+      exchangeEnabled: { type: Boolean, default: false },
+      exchangeDiscoveryEnabled: { type: Boolean, default: false },
+      exchangeRequestsEnabled: { type: Boolean, default: false },
+      exchangeMessagingEnabled: { type: Boolean, default: false },
+      exchangeAutoShareEnabled: { type: Boolean, default: false },
+      exchangeCommissionsEnabled: { type: Boolean, default: false },
+      exchangeSuccessFeesEnabled: { type: Boolean, default: false },
+      aiCeoEnabled: { type: Boolean, default: false },
+      aiCeoAutonomousActionsEnabled: { type: Boolean, default: false },
+      careerAgentEnabled: { type: Boolean, default: false },
+      careerAgentAutoApplyEnabled: { type: Boolean, default: false },
+      careerAgentReverseRecruitmentEnabled: { type: Boolean, default: false },
+      exchangePlans: {
+        exchange_starter: {
+          name: { type: String, default: 'Exchange Starter' },
+          monthlyPriceRupees: { type: Number, default: 499 },
+          outgoingRequestsLimit: { type: Number, default: 5 },
+          gstRatePercent: { type: Number, default: 18 },
+          enabled: { type: Boolean, default: true },
+        },
+        exchange_pro: {
+          name: { type: String, default: 'Exchange Pro' },
+          monthlyPriceRupees: { type: Number, default: 999 },
+          outgoingRequestsLimit: { type: Number, default: 25 },
+          gstRatePercent: { type: Number, default: 18 },
+          enabled: { type: Boolean, default: true },
+        },
+        exchange_business: {
+          name: { type: String, default: 'Exchange Business' },
+          monthlyPriceRupees: { type: Number, default: 2499 },
+          outgoingRequestsLimit: { type: Number, default: 100 },
+          gstRatePercent: { type: Number, default: 18 },
+          enabled: { type: Boolean, default: true },
+        },
+      },
+      exchangeSettings: {
+        requestExpiryHours: { type: Number, default: 72 },
+        billingIntervalDays: { type: Number, default: 30 },
+        allowAnonymousClientOnly: { type: Boolean, default: true },
       },
     },
     lastUpdatedBy: {
