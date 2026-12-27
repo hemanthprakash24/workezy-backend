@@ -1,5 +1,5 @@
 export const CANONICAL_SCHEMA_VERSION = '2.0.0';
-export const EXTRACTION_PROMPT_VERSION = '2.0.0';
+export const EXTRACTION_PROMPT_VERSION = '2.0.1';
 export const AUDITOR_PROMPT_VERSION = '2.0.0';
 
 export type DatePrecision = 'day' | 'month' | 'year' | 'unknown';

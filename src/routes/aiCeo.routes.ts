@@ -3,8 +3,11 @@ import { AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
 import { ROLES } from '../config/constants.js';
 import { AiCeoError, AiCeoService } from '../services/aiCeoService.js';
 
-import {checkIn,dailyTeam} from '../services/teamGoals.js';
+import {User} from '../models/User.js';
+import {AiCeoEmployeeProfile,AiCeoManagerAssignment,AiCeoDailyStandup} from '../models/AiCeo.js';
+import {todayIST,checkIn,dailyTeam} from '../services/teamGoals.js';
 import {Organization} from '../models/Organization.js';
+import {track,ensureDays,history,openRequirements,fields} from '../services/companyDay.js';
 const router = Router();
 
 function handleError(res: any, err: unknown, next: any) {
@@ -19,8 +22,36 @@ router.route('/my-checkin').all(requireAuth,async(req:AuthenticatedRequest,res,n
     const u=req.user;
     if(!u?.agencyId || !['agency_admin','recruiter'].includes(u.role)) return res.sendStatus(403);
     await AiCeoService.assertEnabled();
-    if(req.method==='POST') await checkIn(u.agencyId,u.userId,req.body);
-    return res.json({goal:(await dailyTeam(u.agencyId,u.userId))[0]||null});
+    const agencyId=u.agencyId;
+    const user=await User.findOne({_id:u.userId,agencyId,status:'active',isVerified:true}).select('email fullName').lean();
+    if(!user) return res.sendStatus(403);
+    const day=todayIST();
+    const employee=await AiCeoEmployeeProfile.findOne({agencyId,email:user.email.toLowerCase(),active:true})
+      .select(fields+' agencyId').lean();
+    const members=employee?await AiCeoEmployeeProfile.find({agencyId,active:true,managerId:employee._id}).select(fields).lean():[];
+    if(employee)await ensureDays(agencyId,String(employee._id));
+    const manager=members.length>0;
+    if(req.method==='POST'&&req.body.action==='track'){
+      if(!employee)return res.sendStatus(403);
+      await track(employee,req.body);
+    }else
+    if(req.method==='POST' && req.body.action==='assign'){
+      if(!members.some(m=>String(m._id)===req.body.employeeId)) return res.sendStatus(403);
+      await AiCeoService.createManagerAssignment(agencyId,{managerName:user.fullName,assigneeEmployeeId:req.body.employeeId,requirementId:req.body.requirementId,assignmentTitle:req.body.title});
+    }else if(req.method==='POST' && req.body.action==='report'){
+      if(!employee) return res.sendStatus(403);
+      await AiCeoService.submitEmployeeStandup(agencyId,{...req.body,employeeId:String(employee._id)});
+    }else if(req.method==='POST' && req.body.action==='reply'){
+      const report=employee&&await AiCeoDailyStandup.findOne({agencyId,standupDate:String(req.body.day||day),employeeId:employee._id});
+      if(!report)return res.sendStatus(404);
+      await AiCeoService.replyToCeoStandup(agencyId,String(report._id),req.body.message);
+    }else if(req.method==='POST') await checkIn(u.agencyId,u.userId,req.body);
+    return res.json({goal:(await dailyTeam(agencyId,u.userId))[0]||null,employee,
+      members,requirements:manager?await openRequirements(agencyId):[],
+      history:employee?await history(agencyId,[String(employee._id)]):[],
+      team:manager?await history(agencyId,members.map(m=>String(m._id))):[],
+      work:employee?await AiCeoManagerAssignment.find({agencyId,assignedDate:day,assigneeEmployeeId:employee._id}).select('assignmentTitle managerName status').lean():[],
+      report:employee?await AiCeoDailyStandup.findOne({agencyId,employeeId:employee._id,standupDate:day}).lean():null});
   } catch(e){return handleError(res,e,next)}
 });
 router.use(requireAuth,async(req:AuthenticatedRequest,res,next)=>{

@@ -476,7 +476,7 @@ async function handleCandidateApply(req: AuthenticatedRequest, res: any, next: a
     // Submission does not spend an agency's credits.
     const screeningStatus = 'pending_screening';
     const matchScore = 0;
-    const matchExplanation = '';
+    const matchExplanation = 'Awaiting recruiter screening.';
     const isEligible = false;
 
     const application = await JobApplication.create({

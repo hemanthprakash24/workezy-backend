@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import app, { isOriginAllowed } from '../index.js';
 import { validateProductionConfig, getJwtSecret } from '../config/secrets.js';
 import { generateToken } from '../utils/jwt.js';
@@ -351,7 +352,9 @@ describe('Workezzy Production Blocker Remediation & Security Verification Suite'
       expect(res.body.success).toBe(false);
     });
 
-    it('enforces resend throttling (429), max attempts (429), expiry, and single-use password reset invalidation', async () => {
+    it('enforces resend throttling, OTP attempt limits, expiry and single-use reset authorization', async ({onTestFinished}) => {
+      await mongoose.connect(isolatedDatabase('resetWorkflow'));
+      onTestFinished(async () => { vi.unstubAllGlobals(); await mongoose.disconnect(); });
       process.env.NODE_ENV = 'production';
       process.env.JWT_SECRET = 'prod_9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c';
       process.env.RESEND_API_KEY = 're_test_mock_key';
@@ -360,19 +363,17 @@ describe('Workezzy Production Blocker Remediation & Security Verification Suite'
       let sentResetOtp = '';
       vi.stubGlobal('fetch', vi.fn().mockImplementation(async (_url: any, init: any) => {
         const body = JSON.parse(init.body);
-        sentResetOtp = body.text.match(/\b(\d{6})\b/)[1];
+        sentResetOtp = body.text.match(/\b(\d{6})\b/)?.[1] ?? sentResetOtp;
         return { ok: true, status: 200, json: async () => ({ id: 'msg_2' }) };
       }));
 
-      const userDoc: any = {
-        _id: new mongoose.Types.ObjectId(),
+      const userDoc = await User.create({
+        fullName: 'Reset Test',
         email: 'reset@workezzy.com',
         role: ROLES.CANDIDATE,
         status: 'active',
         resetTokenAttempts: 0,
-        save: vi.fn().mockResolvedValue(true),
-      };
-      vi.spyOn(User, 'findOne').mockResolvedValue(userDoc);
+      });
 
       // 1. First forgot-password succeeds
       const first = await request(app).post('/api/auth/forgot-password').send({ email: 'reset@workezzy.com' });
@@ -384,14 +385,13 @@ describe('Workezzy Production Blocker Remediation & Security Verification Suite'
 
       // 3. Invalid code increments attempts until locked (429)
       for (let i = 0; i < 5; i++) {
-        const bad = await request(app).post('/api/auth/reset-password').send({
+        const bad = await request(app).post('/api/auth/verify-reset-otp').send({
           email: 'reset@workezzy.com',
-          otpCode: '000000',
-          newPassword: 'NewPassword123',
+          otpCode: sentResetOtp === '000000' ? '000001' : '000000',
         });
         expect(bad.status).toBe(400);
       }
-      const locked = await request(app).post('/api/auth/reset-password').send({
+      const locked = await request(app).post('/api/auth/verify-reset-otp').send({
         email: 'reset@workezzy.com',
         otpCode: sentResetOtp,
         newPassword: 'NewPassword123',
@@ -399,24 +399,34 @@ describe('Workezzy Production Blocker Remediation & Security Verification Suite'
       expect(locked.status).toBe(400); // resetTokenHash was cleared after 5 attempts
 
       // 4. Re-issue fresh reset token (bypass cooldown for test) and reset password successfully
-      userDoc.resetLastSentAt = new Date(Date.now() - 120_000);
-      await request(app).post('/api/auth/forgot-password').send({ email: 'reset@workezzy.com' });
+      const issue = async () => {
+        await User.updateOne({_id:userDoc._id}, {$set:{resetLastSentAt:new Date(Date.now()-120000)}});
+        await request(app).post('/api/auth/forgot-password').send({email:userDoc.email}).expect(200);
+      };
+      await issue();
+      await User.updateOne({_id:userDoc._id}, {$set:{resetTokenExpiresAt:new Date(Date.now()-1000)}});
+      const verify = () => request(app).post('/api/auth/verify-reset-otp').send({email:userDoc.email,otpCode:sentResetOtp});
+      await verify().expect(400);
+      await issue();
+      const {body:{resetAuthToken}} = await verify().expect(200);
 
       const okReset = await request(app).post('/api/auth/reset-password').send({
         email: 'reset@workezzy.com',
-        otpCode: sentResetOtp,
+        resetAuthToken,
+        confirmPassword: 'NewStrongPassword123',
         newPassword: 'NewStrongPassword123',
       });
       expect(okReset.status).toBe(200);
-      expect(userDoc.resetTokenHash).toBeUndefined();
+      expect((await User.findById(userDoc._id))?.resetTokenHash).toBeUndefined();
 
       // 5. Reusing the same reset token fails
       const reuse = await request(app).post('/api/auth/reset-password').send({
         email: 'reset@workezzy.com',
-        otpCode: sentResetOtp,
+        resetAuthToken,
+        confirmPassword: 'AnotherPassword123',
         newPassword: 'AnotherPassword123',
       });
-      expect(reuse.status).toBe(400);
+      expect(reuse.status).toBe(401);
     });
 
     it('requires password + MFA step-up for Super Admin login in production', async () => {

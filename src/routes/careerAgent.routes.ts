@@ -7,6 +7,7 @@ import { CareerAgentError, CareerAgentService } from '../services/careerAgentSer
 import {Agency} from '../models/Agency.js';
 import {CandidateMatch} from '../models/CandidateMatch.js';
 import {JobRequirement} from '../models/JobRequirement.js';
+import {practise} from '../services/careerCoach.js';
 const router = Router();
 
 function handleError(res: any, err: unknown, next: any) {
@@ -107,6 +108,15 @@ router.post('/matches/:id/invite',requireAuth,async(req:AuthenticatedRequest,res
   }catch(e){return handleError(res,e,next)}
 });
 
+router.post('/practice',requireAuth,async(req:AuthenticatedRequest,res,next)=>{
+  try{
+    if(req.user?.role!==ROLES.CANDIDATE)return res.sendStatus(403);
+    const candidateId=await resolveCandidateId(req.user.userId);
+    if(!candidateId)return res.sendStatus(404);
+    await CareerAgentService.assertEnabled();
+    return res.json({result:await practise(candidateId,req.body)});
+  }catch(err){return handleError(res,err,next)}
+});
 router.get('/interview-prep/:requirementId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     const candidateId = await resolveCandidateId(req.user?.userId);

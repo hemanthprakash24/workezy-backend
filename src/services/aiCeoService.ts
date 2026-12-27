@@ -1,4 +1,7 @@
+import {staffCoach} from './staffCoach.js';
+import {monthsFrom,monthlyPlan,localMonth} from './revenuePlan.js';
 import {AgencyCollection,AgencyInvoice} from '../models/AgencyIntelligence.js';
+import {validateParent,history,ensureDays,openRequirements,WorkDay,dayKey} from './companyDay.js';
 import {validateTeam,roster,dailyTeam,todayIST,remainingDays} from './teamGoals.js';
 import mongoose from 'mongoose';
 import { SystemSettings } from '../models/SystemSettings.js';
@@ -72,7 +75,7 @@ export class AiCeoService {
       averageFeePerPlacementRupees: number;
       offerToPlacementRatePercent: number;
       interviewToOfferRatePercent: number;
-      workdays?:number; team?:Array<{id:string;role:string;contacts:number}>; approve?: boolean;
+      endMonth?:string; workdays?:number; team?:Array<{id:string;role:string;contacts:number}>; approve?: boolean;
     }
   ) {
     await this.assertEnabled();
@@ -83,6 +86,14 @@ export class AiCeoService {
       || !Number.isSafeInteger(achieved)||achieved<0
       || ![input.offerToPlacementRatePercent,input.interviewToOfferRatePercent].every(v=>Number.isFinite(v)&&v>=1&&v<=100))
       throw new AiCeoError('Check revenue, average fee and conversion rates (1-100%).');
+    const previous=await AiCeoGoalPlan.findOne({agencyId}).lean();
+    const now=new Date();
+    const priorEnd=previous?.approvedAt?(previous.endMonth||monthsFrom(previous.approvedAt)[11]):'';
+    const continuing=!!previous?.approvedAt && localMonth(now)<=priorEnd;
+    const approvedAt=continuing?previous!.approvedAt!:now;
+    const choices=monthsFrom(approvedAt);
+    const endMonth=input.endMonth||(continuing?priorEnd:choices[11]);
+    if(!choices.includes(endMonth)||endMonth<localMonth(now))throw new AiCeoError('Choose an end month within the plan year.');
     const calc = calculateBackwardGoalPlan({
       annualRevenueTargetRupees: Number(input.annualRevenueTargetRupees),
       achievedRevenueRupees: achieved,
@@ -92,9 +103,16 @@ export class AiCeoService {
     });
 
     if(input.approve!==true) return {...calc,team,workdays,approvedByOwner:false};
+    let archive;
+    if(previous?.approvedAt&&!continuing){
+      const ids=await AgencyInvoice.distinct('_id',{agencyId,status:{$ne:'reversed'}});
+      const receipts=await AgencyCollection.find({agencyId,invoiceId:{$in:ids},collectedAt:{$gt:previous.approvedAt}}).select('amountRupees collectedAt').lean();
+      archive=monthlyPlan(previous.approvedAt,priorEnd,previous.annualRevenueTargetRupees,previous.achievedRevenueRupees,receipts,now);
+    }
     return AiCeoGoalPlan.findOneAndUpdate(
       { agencyId: new mongoose.Types.ObjectId(agencyId) },
       {
+        ...(archive?{$push:{pastPlans:archive}}:{}),
         $set: {
           annualRevenueTargetRupees: Number(input.annualRevenueTargetRupees),
           achievedRevenueRupees: achieved,
@@ -103,7 +121,7 @@ export class AiCeoService {
           interviewToOfferRatePercent: Number(input.interviewToOfferRatePercent),
           ...calc, team, workdays,
           approvedByOwner: Boolean(input.approve),
-          ...(input.approve ? { approvedAt: new Date() } : {}),
+          approvedAt,endMonth,
         },
       },
       { upsert: true, new: true }
@@ -114,6 +132,7 @@ export class AiCeoService {
     await this.assertEnabled();
     const agencyObjId = new mongoose.Types.ObjectId(agencyId);
     const today = todayIST();
+    await ensureDays(agencyId);
 
     const [goalPlan, activeReqs, pipelineItems, tasks, outreachDrafts, employees, assignments, standups] = await Promise.all([
       AiCeoGoalPlan.findOne({ agencyId: agencyObjId }).lean(),
@@ -192,11 +211,19 @@ export class AiCeoService {
       const now=new Date();
       const invoices=await AgencyInvoice.distinct('_id',{agencyId:agencyObjId,status:{$ne:'reversed'}});
       const receipts=await AgencyCollection.find({agencyId:agencyObjId,invoiceId:{$in:invoices},
-        collectedAt:{$gt:goalPlan.approvedAt,$lte:now}}).select('amountRupees').lean();
-      const received=receipts.reduce((sum,r)=>sum+r.amountRupees,0);
-      const gap=Math.max(0,goalPlan.annualRevenueTargetRupees-goalPlan.achievedRevenueRupees-received);
-      const remaining=remainingDays(goalPlan.approvedAt,goalPlan.workdays||250);
-      progress={received,gap,remaining,daily:remaining?Math.ceil(gap/remaining):null};
+        collectedAt:{$gt:goalPlan.approvedAt,$lte:now}}).select('amountRupees collectedAt').lean();
+      const monthly=monthlyPlan(goalPlan.approvedAt,goalPlan.endMonth||monthsFrom(goalPlan.approvedAt)[11],goalPlan.annualRevenueTargetRupees,goalPlan.achievedRevenueRupees,receipts,now);
+      const {received,gap}=monthly;
+      const remaining=monthly.closed?0:remainingDays(goalPlan.approvedAt,goalPlan.workdays||250);
+      const elapsed=(goalPlan.workdays||250)-remaining;
+      const forecast=elapsed?Math.round(goalPlan.achievedRevenueRupees+received+received*remaining/elapsed):null;
+      const placements=Math.ceil(gap/goalPlan.averageFeePerPlacementRupees);
+      const guidance=!gap?'Revenue goal reached. Reconcile receipts and review retention.':
+        !remaining?'Plan period ended. Review unpaid invoices and set the next goal.':
+        forecast===null?'Forecast begins after one working day. Confirm opening revenue and fee assumptions.':
+        'Projected revenue at the current collection pace: INR '+forecast.toLocaleString('en-IN')+'. '+
+        (forecast<goalPlan.annualRevenueTargetRupees?'Below plan. Review overdue invoices and joining risks. Remaining revenue equals about '+placements+' average placement fees.':'On pace. Confirm joining dates and invoice due dates.');
+      progress={monthly,received,gap,remaining,forecast,guidance,daily:remaining?Math.ceil(gap/remaining):null};
     }
     const refreshedTasks = await AiCeoDailyTask.find({ agencyId: agencyObjId, scheduledForDate: today }).lean();
     const totalMonthlyPayrollRupees = employees.reduce((sum, e) => sum + Number(e.monthlySalaryRupees || 0), 0);
@@ -212,6 +239,7 @@ export class AiCeoService {
       revenueRescue,
       joiningRisks: joiningRisks.slice(0, 15),
       outreachDrafts,
+      history:await history(agencyId),requirements:await openRequirements(agencyId),
       companyPulse: {
         headcount: employees.length,
         totalMonthlyPayrollRupees,
@@ -242,6 +270,7 @@ export class AiCeoService {
       department: AiCeoDepartment;
       roleTitle: string;
       responsibilities?: string;
+      managerId?:string;
       reportingManagerName?: string;
       monthlySalaryRupees?: number;
       dailyTargetMetric?: string;
@@ -249,10 +278,17 @@ export class AiCeoService {
     }
   ) {
     await this.assertEnabled();
+    if(!Number.isFinite(input.monthlySalaryRupees??0)||(input.monthlySalaryRupees??0)<0 ||
+      !Number.isSafeInteger(input.dailyTargetCount??1)||(input.dailyTargetCount??1)<1) throw new AiCeoError('Check salary and target.');
     const cleanEmail = String(input.email || '').trim().toLowerCase();
     if (!cleanEmail || !input.fullName?.trim() || !input.roleTitle?.trim()) {
       throw new AiCeoError('Employee fullName, email, and roleTitle are required.', 400, 'INVALID_EMPLOYEE');
     }
+    const rows=await AiCeoEmployeeProfile.find({agencyId,active:true}).select('email fullName managerId').lean();
+    const self=rows.find(r=>r.email===cleanEmail);
+    const managerId=input.managerId===undefined?self?.managerId?.toString():String(input.managerId||'');
+    validateParent(rows,String(self?._id),managerId);
+    const manager=rows.find(r=>String(r._id)===managerId);
     return AiCeoEmployeeProfile.findOneAndUpdate(
       { agencyId: new mongoose.Types.ObjectId(agencyId), email: cleanEmail },
       {
@@ -261,7 +297,7 @@ export class AiCeoService {
           department: input.department,
           roleTitle: input.roleTitle.trim(),
           responsibilities: String(input.responsibilities || '').trim(),
-          reportingManagerName: String(input.reportingManagerName || 'Founder / CEO').trim(),
+          managerId:manager?._id||null,reportingManagerName:manager?.fullName||'Director',
           monthlySalaryRupees: Math.max(0, Number(input.monthlySalaryRupees || 0)),
           dailyTargetMetric: String(input.dailyTargetMetric || 'Daily Deliverables').trim(),
           dailyTargetCount: Math.max(1, Number(input.dailyTargetCount || 1)),
@@ -291,6 +327,9 @@ export class AiCeoService {
     if (!emp) throw new AiCeoError('Assigned employee not found.', 404, 'EMPLOYEE_NOT_FOUND');
 
     const today = todayIST();
+    if(input.requirementId && !await JobRequirement.exists({_id:input.requirementId,agencyId,status:'active'}))
+      throw new AiCeoError('Select an active agency requirement.');
+    if(!input.assignmentTitle?.trim()) throw new AiCeoError('Enter the assignment.');
     return AiCeoManagerAssignment.create({
       agencyId: new mongoose.Types.ObjectId(agencyId),
       assignedDate: today,
@@ -308,6 +347,7 @@ export class AiCeoService {
     agencyId: string,
     input: {
       employeeId: string;
+      day?:string;
       completedSummary: string;
       achievedCount: number;
       leadsBroughtCount?: number;
@@ -323,28 +363,41 @@ export class AiCeoService {
     }).lean();
     if (!emp) throw new AiCeoError('Employee not found.', 404, 'EMPLOYEE_NOT_FOUND');
 
+    if(!String(input.completedSummary||'').trim() || ![input.achievedCount,input.leadsBroughtCount??0,input.submissionsCount??0].every(n=>Number.isSafeInteger(n)&&n>=0))
+      throw new AiCeoError('Enter a summary and non-negative whole counts.');
     const achieved = Math.max(0, Number(input.achievedCount || 0));
-    const target = Math.max(1, Number(emp.dailyTargetCount || 1));
+    const today=String(input.day||todayIST());
+    const previous=today!==todayIST();
+    const saved=await WorkDay.findOne(dayKey(emp,today)).lean();
+    if(previous && (!saved || today>todayIST() || await AiCeoDailyStandup.exists({agencyId,employeeId:emp._id,standupDate:today})))
+      throw new AiCeoError('This reporting date is unavailable.');
+    const target=saved?.target??emp.dailyTargetCount;
+    const metric=saved?.metric||emp.dailyTargetMetric;
 
-    let ceoEvaluation: 'exceeded' | 'met' | 'missed' = 'met';
+    let ceoEvaluation: 'exceeded' | 'met' | 'missed' | 'review' = 'met';
     let ceoFeedbackType: 'appreciation' | 'question' | 'on_track' = 'on_track';
     let ceoMessage = '';
 
     if (achieved > target) {
       ceoEvaluation = 'exceeded';
       ceoFeedbackType = 'appreciation';
-      ceoMessage = `Excellent work, ${emp.fullName}! You delivered ${achieved}/${target} ${emp.dailyTargetMetric} today in ${emp.department.toUpperCase()}, exceeding your target.`;
+      ceoMessage = `Excellent work, ${emp.fullName}! You delivered ${achieved}/${target} ${metric} today in ${emp.department.toUpperCase()}, exceeding your target.`;
     } else if (achieved === target) {
       ceoEvaluation = 'met';
       ceoFeedbackType = 'appreciation';
-      ceoMessage = `Well done, ${emp.fullName}. Target met (${achieved}/${target} ${emp.dailyTargetMetric}). Keep up the consistency!`;
+      ceoMessage = `Well done, ${emp.fullName}. Target met (${achieved}/${target} ${metric}). Keep up the consistency!`;
     } else {
       ceoEvaluation = 'missed';
       ceoFeedbackType = 'question';
-      ceoMessage = `AI CEO Follow-Up for ${emp.fullName} (${emp.roleTitle}): You logged ${achieved}/${target} ${emp.dailyTargetMetric} today. What blocked the remaining ${target - achieved}, and what support do you need from ${emp.reportingManagerName} tomorrow?`;
+      ceoMessage = `AI CEO Follow-Up for ${emp.fullName} (${emp.roleTitle}): You logged ${achieved}/${target} ${metric} today. What blocked the remaining ${target - achieved}, and what support do you need from ${emp.reportingManagerName} tomorrow?`;
     }
 
-    const today = todayIST();
+    const {evidence,mismatch,tip}=await staffCoach(emp,today,metric,achieved,target);
+    if(mismatch){
+      ceoEvaluation='review';
+      ceoFeedbackType='question';
+      ceoMessage='Thanks for your update. Can we check the recorded activity together before assessing the target?';
+    }
     return AiCeoDailyStandup.findOneAndUpdate(
       { agencyId: new mongoose.Types.ObjectId(agencyId), standupDate: today, employeeId: emp._id },
       {
@@ -358,7 +411,7 @@ export class AiCeoService {
           blockers: input.blockers ? String(input.blockers).trim() : undefined,
           ceoEvaluation,
           ceoFeedbackType,
-          ceoMessage,
+          ceoMessage,evidence,tip,employeeReply:'',closedAt:mismatch||ceoEvaluation==='missed'?null:new Date(),
         },
       },
       { upsert: true, new: true }
@@ -367,9 +420,10 @@ export class AiCeoService {
 
   static async replyToCeoStandup(agencyId: string, standupId: string, employeeReply: string) {
     await this.assertEnabled();
+    if(!employeeReply?.trim())throw new AiCeoError('Enter a reply.');
     const updated = await AiCeoDailyStandup.findOneAndUpdate(
       { _id: standupId, agencyId: new mongoose.Types.ObjectId(agencyId) },
-      { $set: { employeeReply: String(employeeReply || '').trim().slice(0, 1500) } },
+      { $set: { closedAt:new Date(),employeeReply: String(employeeReply || '').trim().slice(0, 1500) } },
       { new: true }
     );
     if (!updated) throw new AiCeoError('Standup entry not found.', 404, 'STANDUP_NOT_FOUND');

@@ -247,6 +247,10 @@ async function startServer() {
   }
 
   const stopQualityWorker = startQualityWorker();
+  const tick=()=>import('./services/companyDay.js').then(m=>m.runCompanyClock()).catch(()=>console.warn('Company review will retry next cycle.'));
+  void tick();
+  const reviews=setInterval(tick,15*60*1000);
+  reviews.unref();
   const server = app.listen(PORT, HOST, () => {
     console.log(`[Workessy Server] Server running on http://${HOST}:${PORT}`);
     console.log(`[Workessy Server] Health endpoint: http://${HOST}:${PORT}/api/health`);
@@ -278,6 +282,7 @@ async function startServer() {
     stopQualityWorker();
     BackgroundProcessingEngine.stop();
     UpstashRedisService.shutdown();
+    clearInterval(reviews);
     server.close(() => {
       mongoose.connection.close(false).finally(() => process.exit(0));
     });

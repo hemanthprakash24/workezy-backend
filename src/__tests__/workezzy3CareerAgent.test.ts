@@ -1,3 +1,5 @@
+import {JobApplication} from '../models/JobApplication.js';
+import {practise,weekly,safeLink} from '../services/careerCoach.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -61,6 +63,25 @@ describe('Workezzy 3.0 Phase 4 — AI Career Agent for Candidates', () => {
     await JobRequirementSkill.create({requirementId:reqDoc._id,skillName:'Node.js',normalizedSkillName:'node.js',matchRule:'mandatory_current_or_previous'});
     return { userId: userId.toString(), cand, reqDoc };
   }
+
+  it('delivers an explicitly authorized matching job once and preserves the candidate',async()=>{
+    await SystemSettings.create({workezzy3:{careerAgentEnabled:true,careerAgentAutoApplyEnabled:true}});
+    const {userId,cand,reqDoc}=await seedCandidateAndJob();
+    const cid=String(cand._id),job=String(reqDoc._id);
+    await Candidate.updateOne({_id:cid},{$set:{hasActiveJobAssist:true,jobAssistExpiresAt:new Date(Date.now()+86400000),isProfileConfirmed:true,'consent.allowInternalAutoApply':true}});
+    await CandidateSkill.updateOne({candidateId:cid},{$set:{evidenceStrength:'strong',yearsExperience:5,responsibilityEvidence:['Implemented Node.js APIs.']}});
+    await CareerAgentService.updateProfile(cid,userId,{targetRole:'Node.js',consents:{autoApplyEnabled:true,allowInterviewPrep:true}});
+    const before=await Candidate.findById(cid).lean();
+    const answer='My team needed a service. I chose Node.js because of performance and improved response times.';
+    expect((await practise(cid,{requirementId:job,question:'Describe your project',answer})).score).toBe(100);
+    expect(safeLink('javascript:alert(1)')).toBe('');
+    const app=await CareerAgentService.queueApplication(cid,userId,job,'auto_apply');
+    expect(app.mode).toBe('auto_apply');
+    await expect(CareerAgentService.queueApplication(cid,userId,job,'auto_apply')).rejects.toThrow();
+    expect(await JobApplication.countDocuments({candidateId:cid})).toBe(1);
+    expect((await weekly(cid)).count).toBe(1);
+    expect(await Candidate.findById(cid).lean()).toEqual(before);
+  });
 
   it('enforces review_first when autoApply consent is off or revoked, and deduplicates applications', async () => {
     await SystemSettings.create({

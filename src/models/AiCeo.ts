@@ -13,6 +13,8 @@ export interface IAiCeoGoalPlan extends Document {
   requiredInterviews: number;
   formulaSummary: string;
   approvedByOwner: boolean;
+  pastPlans?:any[];
+  endMonth?:string;
   workdays:number;
   team:Array<{id:string;role:string;contacts:number}>;
   approvedAt?: Date;
@@ -34,6 +36,8 @@ const AiCeoGoalPlanSchema = new Schema<IAiCeoGoalPlan>(
     requiredInterviews: { type: Number, required: true },
     formulaSummary: { type: String, required: true },
     approvedByOwner: { type: Boolean, default: false },
+    pastPlans:[Schema.Types.Mixed],
+    endMonth:String,
     workdays:{type:Number,default:250},
     team:[{_id:false,id:{type:String,required:true},role:{type:String,required:true},contacts:{type:Number,default:0}}],
     approvedAt: { type: Date },
@@ -136,6 +140,7 @@ export interface IAiCeoEmployeeProfile extends Document {
   department: AiCeoDepartment;
   roleTitle: string;
   responsibilities: string;
+  managerId?: mongoose.Types.ObjectId|null;
   reportingManagerName: string;
   monthlySalaryRupees: number;
   dailyTargetMetric: string;
@@ -158,6 +163,7 @@ const AiCeoEmployeeProfileSchema = new Schema<IAiCeoEmployeeProfile>(
     },
     roleTitle: { type: String, required: true, trim: true },
     responsibilities: { type: String, default: '' },
+    managerId:{type:Schema.Types.ObjectId,ref:'AiCeoEmployeeProfile',default:null},
     reportingManagerName: { type: String, default: 'Founder / CEO' },
     monthlySalaryRupees: { type: Number, default: 0, min: 0 },
     dailyTargetMetric: { type: String, default: 'Daily Deliverables' },
@@ -217,9 +223,12 @@ export interface IAiCeoDailyStandup extends Document {
   leadsBroughtCount: number;
   submissionsCount: number;
   blockers?: string;
-  ceoEvaluation: 'exceeded' | 'met' | 'missed';
+  ceoEvaluation: 'exceeded' | 'met' | 'missed' | 'review';
   ceoFeedbackType: 'appreciation' | 'question' | 'on_track';
+  evidence?:string;
+  tip?:string;
   ceoMessage: string;
+  closedAt?: Date;
   employeeReply?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -241,9 +250,11 @@ const AiCeoDailyStandupSchema = new Schema<IAiCeoDailyStandup>(
     leadsBroughtCount: { type: Number, default: 0, min: 0 },
     submissionsCount: { type: Number, default: 0, min: 0 },
     blockers: { type: String },
-    ceoEvaluation: { type: String, enum: ['exceeded', 'met', 'missed'], required: true },
+    ceoEvaluation: { type: String, enum: ['exceeded', 'met', 'missed','review'], required: true },
     ceoFeedbackType: { type: String, enum: ['appreciation', 'question', 'on_track'], required: true },
+    evidence:String,tip:String,
     ceoMessage: { type: String, required: true },
+    closedAt:Date,
     employeeReply: { type: String },
   },
   { timestamps: true }

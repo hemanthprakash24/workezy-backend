@@ -552,7 +552,14 @@ export function groundResume(
   const jobs = entries.filter(
     (e) => e.employment && !['internship', 'academic', 'personal', 'training'].includes(e.type),
   );
-  const total = professionalMonths(jobs);
+  const elapsedMonths = professionalMonths(jobs);
+  // Month-only end dates can mean the last month worked. Count that month only
+  // when an explicit career total corroborates it, merging overlapping ranges.
+  const statedYears = raw.match(/(?:^|\n)\s*total\s+(?:work\s+|professional\s+)?experience\s*[:\-]?\s*(\d{1,2})\s*(?:yrs?|years?)\b(?:\s*(?:and\s*)?(\d{1,2})\s*months?)?/i);
+  const statedMonths = statedYears ? Number(statedYears[1])*12+Number(statedYears[2]||0) : 0;
+  const inclusive = professionalMonths(jobs.map(j=>j.interval && j.end ?
+    {...j,interval:[j.interval[0],j.interval[1]+1]} : j));
+  const total = statedMonths === inclusive ? inclusive : elapsedMonths;
   const missingWork = sources.some(s=>s.section==='work') && !entries.some(e=>e.employment);
   if(missingWork) issues.add('Work history could not be linked to employers. Review your experience before confirming.');
   diagnostics.overlap = Number(jobs.length > 1 && jobs.some((e) => !e.interval));
@@ -786,7 +793,8 @@ export function groundResume(
   const data: ExtractedResumeData = {
     fullName,
     email,
-    phone: find(fallback.phone) || find(ai?.phone),
+    phone: find(fallback.phone) || find(ai?.phone) ||
+      (raw.split(/\r?\n/).slice(0,15).map(line=>line.match(/(?:^|\b(?:phone|mobile|contact|tel)\s*[:.-]?)\s*((?:\+91[ -]?)?[6-9](?:[ -]?\d){9})(?=\s*(?:$|[|,]))/i)?.[1]).find(Boolean) || ''),
     currentTitle,
     currentCity: find(ai?.currentCity) || find(fallback.currentCity),
     linkedinUrl: find(fallback.linkedinUrl),

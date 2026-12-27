@@ -89,8 +89,8 @@ describe('Final Targeted Hierarchy, Equivalence, Mandatory & 3-Run Ranking Accep
     }
   });
 
-  it('uses versioned v3.2.1 cache keys and defensively re-classifies legacy cached payloads missing recommendedPriority', async () => {
-    expect(JD_INTELLIGENCE_VERSION).toBe('3.2.1-hierarchy-reconciled');
+  it('uses versioned v3.2.2 cache keys and defensively re-classifies legacy cached payloads missing recommendedPriority', async () => {
+    expect(JD_INTELLIGENCE_VERSION).toBe('3.2.2-skill-boundaries');
     expect(JD_CACHE_SCHEMA_VERSION).toBe('3.2.1');
 
     const cacheSpy = vi.spyOn(ExtractionCacheService, 'getVerifiedCache').mockResolvedValueOnce({
@@ -117,7 +117,7 @@ describe('Final Targeted Hierarchy, Equivalence, Mandatory & 3-Run Ranking Accep
 
     expect(cacheSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        promptVersion: '3.2.1-hierarchy-reconciled',
+        promptVersion: '3.2.2-skill-boundaries',
         schemaVersion: '3.2.1',
       })
     );

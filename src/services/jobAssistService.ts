@@ -1,3 +1,5 @@
+import {CareerAgentProfile} from '../models/CareerAgent.js';
+import {CareerAgentService} from './careerAgentService.js';
 import { Candidate, ICandidate } from '../models/Candidate.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
@@ -60,7 +62,7 @@ export class JobAssistService {
     newApplicationsSubmitted: number;
     summary: Array<{ candidateName: string; requirementTitle: string; matchScore: number }>;
   }> {
-    const settings = await SystemSettings.findOne().select('launchControls').lean<any>();
+    const settings = await SystemSettings.findOne().select('launchControls workezzy3').lean<any>();
     if (settings?.launchControls?.maintenanceMode || settings?.launchControls?.pauseJobAssistProcessing) {
       return { candidatesProcessed: 0, newApplicationsSubmitted: 0, summary: [] };
     }
@@ -74,7 +76,7 @@ export class JobAssistService {
     if (candidateId) query._id = candidateId;
 
     const activeRequirements = await JobRequirement.find({
-      status: 'active',
+      status: 'active', isPublic:true, externalApplyUrl:{$in:[null,'']},
       expiresAt: { $gt: new Date() },
     }).lean();
 
@@ -129,12 +131,17 @@ export class JobAssistService {
         existingApps.map((a: any) => `${a.candidateId.toString()}:${a.requirementId.toString()}`)
       );
 
+      const agents=await CareerAgentProfile.find({candidateId:{$in:candIds}}).lean();
       for (const cand of candidates) {
+        const agent=agents.find(p=>String(p.candidateId)===String(cand._id));
+        if(agent && (!settings?.workezzy3?.careerAgentEnabled || !settings.workezzy3.careerAgentAutoApplyEnabled ||
+          !agent.consents.autoApplyEnabled || !cand.isProfileConfirmed)) continue;
         const cKey = cand._id.toString();
         const candSkills = skillsByCand.get(cKey) || [];
         const candProjects = projectsByCand.get(cKey) || [];
 
         for (const req of activeRequirements) {
+          if(agent && !CareerAgentService.fits(agent,req)) continue;
           const rKey = req._id.toString();
           if (appliedSet.has(`${cKey}:${rKey}`)) continue;
 
@@ -149,7 +156,10 @@ export class JobAssistService {
 
           if (evaluation.mandatoryPassed && evaluation.overallScore >= 65) {
             try {
-              await JobApplication.create({
+              if(agent){
+                const queued=await CareerAgentService.queueApplication(cKey,String(cand.userId),rKey,'auto_apply');
+                if(queued.status!=='submitted') continue;
+              } else await JobApplication.create({
                 requirementId: req._id,
                 candidateId: cand._id,
                 source: 'job_assist_auto',

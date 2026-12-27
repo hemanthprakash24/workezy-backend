@@ -139,9 +139,14 @@ describe('Security Remediation Regression Suite (SEC-01 to SEC-06)', () => {
       });
       const oldToken = loginRes.body.token;
 
-      const resetRes = await request(app).post('/api/auth/reset-password').send({
+      const verification = await request(app).post('/api/auth/verify-reset-otp').send({
         email: user.email,
         otpCode: resetCode,
+      }).expect(200);
+      const resetRes = await request(app).post('/api/auth/reset-password').send({
+        email: user.email,
+        resetAuthToken: verification.body.resetAuthToken,
+        confirmPassword: 'NewStrongPass123!',
         newPassword: 'NewStrongPass123!',
       });
       expect(resetRes.status).toBe(200);

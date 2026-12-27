@@ -5,9 +5,57 @@ import { SystemSettings } from '../models/SystemSettings.js';
 import { AiCeoDailyTask, AiCeoGoalPlan, AiCeoOutreachDraft } from '../models/AiCeo.js';
 import { AiCeoService, calculateBackwardGoalPlan } from '../services/aiCeoService.js';
 
+import {User} from '../models/User.js';
+import {OutcomeEvent} from '../models/RecruitmentPipeline.js';
+import {ensureDays,history,track,WorkDay} from '../services/companyDay.js';
+import {todayIST} from '../services/teamGoals.js';
 let mongoServer: MongoMemoryServer;
 
 describe('Workezzy 3.0 Phase 3 — AI CEO for Agency Owners', () => {
+  it('asks about discrepancies and counts repeated submissions once',async()=>{
+    await SystemSettings.create({workezzy3:{aiCeoEnabled:true}});
+    const agencyId=new mongoose.Types.ObjectId(),changedBy=new mongoose.Types.ObjectId();
+    const email='member@example.com';
+    await User.collection.insertOne({_id:changedBy,agencyId,email,status:'active',isVerified:true} as any);
+    const employee=await AiCeoService.upsertEmployee(String(agencyId),{email,fullName:'Team member',department:'recruitment',roleTitle:'Consultant',dailyTargetMetric:'CVs submitted',dailyTargetCount:1});
+    const event={agencyId,changedBy,semanticCategory:'submitted',candidateAssociationId:'one',requirementId:new mongoose.Types.ObjectId(),occurredAt:new Date()};
+    await OutcomeEvent.collection.insertMany([{...event},{...event}] as any);
+    const submit=(achievedCount:number)=>AiCeoService.submitEmployeeStandup(String(agencyId),{employeeId:String(employee._id),completedSummary:'Submitted',achievedCount});
+    const check=await submit(2);
+    expect(check.ceoFeedbackType).toBe('question');
+    expect(check.closedAt).toBeFalsy();
+    const verified=await submit(1);
+    expect(verified.evidence).toContain('Counts agree');
+    expect(verified.ceoFeedbackType).toBe('appreciation');
+  });
+
+  it('tracks switches and keeps the prior review separate across midnight',async()=>{
+    await SystemSettings.create({workezzy3:{aiCeoEnabled:true}});
+    const agency=String(new mongoose.Types.ObjectId());
+    const member=(name:string,managerId?:string)=>AiCeoService.upsertEmployee(agency,{fullName:name,email:name+'@example.com',roleTitle:'Consultant',department:'recruitment',managerId,dailyTargetCount:5});
+    const head=await member('head');
+    const senior=await member('senior',String(head._id));
+    const junior=await member('junior',String(senior._id));
+    const employeeId=String(junior._id);
+    await expect(member('head',employeeId)).rejects.toThrow();
+    const tasks=await Promise.all(['A','B','C','D'].map(assignmentTitle=>AiCeoService.createManagerAssignment(agency,{managerName:'senior',assigneeEmployeeId:employeeId,assignmentTitle})));
+    await ensureDays(agency);
+    for(const task of tasks)await track(junior,{taskId:task._id,kind:'start'});
+    const day=new Date(Date.now()+19800000-86400000).toISOString().slice(0,10);
+    await WorkDay.create({agencyId:agency,employeeId,day,target:5,reviewAt:new Date()});
+    const late=await AiCeoService.submitEmployeeStandup(agency,{employeeId,day,completedSummary:'Yesterday',achievedCount:2});
+    const current=await AiCeoService.submitEmployeeStandup(agency,{employeeId,completedSummary:'Today',achievedCount:1});
+    await AiCeoService.replyToCeoStandup(agency,String(late._id),'Client delayed feedback');
+    const rows=await history(agency,[employeeId]);
+    expect(rows[0].day).toBe(todayIST());
+    expect(rows[0].events.map(e=>e.title)).toEqual(['A','B','C','D']);
+    expect(rows[0].work.filter(w=>w.status==='in_progress')).toHaveLength(1);
+    expect(rows[0].state).toBe('reply due');
+    expect(rows[1].state).toBe('closed');
+    await AiCeoService.replyToCeoStandup(agency,String(current._id),'Waiting for interviews');
+    expect((await history(agency,[employeeId]))[0].state).toBe('closed');
+  });
+
   beforeAll(async () => {
     mongoServer = await MongoMemoryServer.create();
     await mongoose.connect(mongoServer.getUri());

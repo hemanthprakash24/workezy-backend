@@ -5,7 +5,7 @@ import { UNIVERSAL_CANONICAL_CATALOG, ICanonicalSkillDefinition } from './canoni
 import { wrapUntrustedDocument, sanitizeAiJdPayload } from '../utils/aiSecurity.js';
 import { ExtractionCacheService, computeSha256, normalizeTextForHash } from './extractionCacheService.js';
 
-export const JD_INTELLIGENCE_VERSION = '3.2.1-hierarchy-reconciled';
+export const JD_INTELLIGENCE_VERSION = '3.2.2-skill-boundaries';
 export const JD_CACHE_SCHEMA_VERSION = '3.2.1';
 
 // ============================================================================
@@ -756,11 +756,17 @@ export class JDIntelligenceService {
       };
     });
     finalResult.extractedSkills = this.classifyContextualSkillPriorities(
-      categorizedSkills,
-      finalResult.title,
-      cleanJdText,
-      sections
+      categorizedSkills, finalResult.title, cleanJdText, sections
     );
+    // Discard artificial skill + designation joins when the standalone skill exists.
+    const designation = (rawInputTitle || finalResult.title || '').trim().toLowerCase();
+    const names = new Set(finalResult.extractedSkills.map(s => s.skillName.trim().toLowerCase()));
+    finalResult.extractedSkills = finalResult.extractedSkills.filter(s => {
+      const name = s.skillName.trim().toLowerCase();
+      return !designation || !name.endsWith(' '+designation) ||
+        !names.has(name.slice(0,-designation.length).trim()) ||
+        cleanJdText.toLowerCase().split(/\r?\n/).some(line=>line.includes(name));
+    });
 
     // 5. Calculate Defensible EHRI (Extraction Heuristic Reliability Index)
     finalResult.reliability = this.calculateEHRI(finalResult, sections, domainCertaintyScore);

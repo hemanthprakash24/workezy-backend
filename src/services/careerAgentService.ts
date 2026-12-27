@@ -1,3 +1,4 @@
+import {weekly,safeLink} from './careerCoach.js';
 import mongoose from 'mongoose';
 import { Candidate } from '../models/Candidate.js';
 import { JobRequirement } from '../models/JobRequirement.js';
@@ -174,7 +175,7 @@ export class CareerAgentService {
     const match = criteria.length ? await MatchingEngine.evaluateCandidate(reqDoc,cand,criteria as any) : null;
     const canAutoApply = !!match && match.mandatoryPassed && match.overallScore >= 65;
 
-    const prep = this.buildJdInterviewPrep(reqDoc.title, reqSkills, verifiedSkills);
+    const prep = profile.consents.allowInterviewPrep===false ? {interviewQuestions:[],skillGaps:[]} : this.buildJdInterviewPrep(reqDoc.title, reqSkills, verifiedSkills);
     const {appDoc:created,receipt}=await financialTransaction(async()=>{
     if (canAutoApply && !await CareerAgentProfile.exists({_id:profile._id,'consents.autoApplyEnabled':true,updatedAt:profile.updatedAt}))
       throw new CareerAgentError('Preferences changed. Please review again.',409);
@@ -287,22 +288,27 @@ export class CareerAgentService {
     const stages=new Map(receipts.map(r=>[String(r.requirementId),r.status]));
     const seen=[...receipts,...applications].map(a=>a.requirementId);
     const role=profile.targetRole.trim();
-    const jobs=role.length<2?[]:await JobRequirement.find({...this.openJobs(),_id:{$nin:seen},
+    const {externalApplyUrl:internalOnly,...publicFilters}=this.openJobs();
+    const jobs=role.length<2?[]:await JobRequirement.find({...publicFilters,isPublic:true,_id:{$nin:seen},
       title:{$regex:role.slice(0,100).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}})
-      .select('title location maxSalaryLPA').sort({_id:-1}).limit(100).lean();
-    const picks=jobs.filter(j=>this.fits(profile,j)).slice(0,8);
+      .select('title location minSalaryLPA maxSalaryLPA externalApplyUrl').sort({_id:-1}).limit(100).lean();
+    const picks=jobs.filter(j=>this.fits(profile,j)&&(!j.externalApplyUrl||safeLink(j.externalApplyUrl)));
     const skills=new Set((await CandidateSkill.distinct('skillName',{candidateId})).map(s=>s.toLowerCase()));
-    const criteria=await JobRequirementSkill.find({requirementId:{$in:picks.map(j=>j._id)}}).select('requirementId skillName').lean();
+    const criteria=await JobRequirementSkill.find({requirementId:{$in:picks.map(j=>j._id)}}).select('requirementId skillName matchRule').lean();
     const recommendations=picks.map(j=>{
       const names=criteria.filter(c=>String(c.requirementId)===String(j._id)).map(c=>c.skillName);
       const matched=names.filter(n=>skills.has(n.toLowerCase()));
-      return {id:j._id,title:j.title,location:j.location,matched,gaps:names.filter(n=>!matched.includes(n)),
-        practice:matched.length?'How did you use '+matched[0]+' in a project, and what changed?':'Which project best prepares you for '+j.title+'?'};
+      const required=criteria.filter(c=>String(c.requirementId)===String(j._id)&&c.matchRule?.startsWith('mandatory')).map(c=>c.skillName);
+      const missing=required.filter(n=>!matched.includes(n));
+      const questions=profile.consents.allowInterviewPrep===false?[]:this.buildJdInterviewPrep(j.title,[...new Set([...required,...names])],Array.from(skills)).interviewQuestions.filter(q=>!q.startsWith('Preparation note'));
+      return {id:j._id,title:j.title,location:j.location,matched,missing,questions,link:safeLink(j.externalApplyUrl),
+        min:j.minSalaryLPA,max:j.maxSalaryLPA,gaps:names.filter(n=>!matched.includes(n)),
+        practice:profile.consents.allowInterviewPrep===false?'':matched.length?'How did you use '+matched[0]+' in a project, and what changed?':'Which project best prepares you for '+j.title+'?'};
     });
     return {
-      profile,recommendations,
+      profile,weekly:await weekly(candidateId),recommendations:recommendations.sort((a,b)=>a.missing.length-b.missing.length||b.matched.length-a.matched.length).slice(0,8),
       whileYouWereAway: activities,
-      applications:applications.map(a=>({...a,recruiterStatus:stages.get(String(a.requirementId))})),
+      applications:applications.map(a=>({...a,...(profile.consents.allowInterviewPrep===false?{interviewQuestions:[],skillGaps:[]}:{}),recruiterStatus:stages.get(String(a.requirementId))})),
       reverseInvites,
     };
   }
@@ -315,7 +321,9 @@ export class CareerAgentService {
     const interviewQuestions: string[] = [
       `Walk through a production project where you applied your core skills for ${title}.`,
       ...reqSkills.slice(0, 4).map(
-        (skill) => `Explain real-world architecture, trade-offs, and debugging you handled with ${skill}.`
+        (skill) => candLower.has(skill.toLowerCase())
+          ? `How did you use ${skill} in your work? Describe a decision and its outcome.`
+          : `How would you learn and apply ${skill} for this role? Distinguish practice from professional experience.`
       ),
     ];
     if (skillGaps.length > 0) {
@@ -328,7 +336,9 @@ export class CareerAgentService {
 
   static async getInterviewPrep(candidateId: string, requirementId: string) {
     await this.assertEnabled();
-    const reqDoc = await JobRequirement.findById(requirementId).select('title').lean<any>();
+    if(await CareerAgentProfile.exists({candidateId,'consents.allowInterviewPrep':false}))
+      throw new CareerAgentError('Interview preparation is off.',403);
+    const reqDoc = await JobRequirement.findOne({_id:requirementId,...this.openJobs()}).select('title').lean<any>();
     if (!reqDoc) throw new CareerAgentError('Requirement not found.', 404, 'REQUIREMENT_NOT_FOUND');
     const [reqSkills, candSkills] = await Promise.all([
       JobRequirementSkill.distinct('skillName', { requirementId }),
