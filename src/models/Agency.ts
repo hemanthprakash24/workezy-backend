@@ -16,6 +16,11 @@ export interface IAgency extends Document {
   totalSlotsPurchased: number;
   walletBalanceRupees: number;
   admissionRevision?: number;
+  sidebarFeaturePermissions?: {
+    recruiterFeatures?: string[];
+    teamLeadFeatures?: string[];
+    userOverrides?: Record<string, string[]>;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -83,6 +88,17 @@ const AgencySchema = new Schema<IAgency>(
     walletBalanceRupees: {
       type: Number,
       default: 0,
+    },
+    sidebarFeaturePermissions: {
+      recruiterFeatures: {
+        type: [String],
+        default: ['dashboard', 'my_growth', 'requirements', 'pipeline', 'team_ops'],
+      },
+      teamLeadFeatures: {
+        type: [String],
+        default: ['dashboard', 'my_growth', 'requirements', 'pipeline', 'outcomes', 'team_ops'],
+      },
+      userOverrides: { type: Schema.Types.Mixed, default: {} },
     },
   },
   {

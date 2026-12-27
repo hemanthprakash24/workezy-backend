@@ -5,9 +5,11 @@ import {validateParent,history,ensureDays,openRequirements,WorkDay,dayKey} from 
 import {validateTeam,roster,dailyTeam,todayIST,remainingDays} from './teamGoals.js';
 import mongoose from 'mongoose';
 import { SystemSettings } from '../models/SystemSettings.js';
+import { Agency } from '../models/Agency.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { CandidatePipelineState } from '../models/RecruitmentPipeline.js';
 import {
+  AiCeoAnnouncement,
   AiCeoDailyStandup,
   AiCeoDailyTask,
   AiCeoDepartment,
@@ -15,6 +17,7 @@ import {
   AiCeoGoalPlan,
   AiCeoManagerAssignment,
   AiCeoOutreachDraft,
+  AiCeoPromotionRule,
 } from '../models/AiCeo.js';
 
 export class AiCeoError extends Error {
@@ -134,7 +137,7 @@ export class AiCeoService {
     const today = todayIST();
     await ensureDays(agencyId);
 
-    const [goalPlan, activeReqs, pipelineItems, tasks, outreachDrafts, employees, assignments, standups] = await Promise.all([
+    const [goalPlan, activeReqs, pipelineItems, tasks, outreachDrafts, employees, assignments, standups, promotionRules, announcements] = await Promise.all([
       AiCeoGoalPlan.findOne({ agencyId: agencyObjId }).lean(),
       JobRequirement.find({ agencyId: agencyObjId, status: 'active' }).lean<any[]>(),
       CandidatePipelineState.find({ agencyId: agencyObjId }).lean<any[]>(),
@@ -143,6 +146,8 @@ export class AiCeoService {
       AiCeoEmployeeProfile.find({ agencyId: agencyObjId, active: true }).sort({ department: 1, fullName: 1 }).lean(),
       AiCeoManagerAssignment.find({ agencyId: agencyObjId, assignedDate: today }).sort({ createdAt: -1 }).lean(),
       AiCeoDailyStandup.find({ agencyId: agencyObjId, standupDate: today }).sort({ updatedAt: -1 }).lean(),
+      AiCeoPromotionRule.find({ agencyId: agencyObjId }).sort({ minBillingRupees: 1 }).lean(),
+      AiCeoAnnouncement.find({ agencyId: agencyObjId }).sort({ createdAt: -1 }).limit(20).lean(),
     ]);
 
     // Deduplicated Revenue Rescue items by requirement/pipeline ID
@@ -267,6 +272,8 @@ export class AiCeoService {
       employees: sanitizedEmployees,
       assignments,
       standups,
+      promotionRules,
+      announcements,
     };
   }
 
@@ -527,5 +534,192 @@ export class AiCeoService {
     );
     if (!updated) throw new AiCeoError('Outreach draft not found.', 404, 'DRAFT_NOT_FOUND');
     return updated;
+  }
+
+  static async upsertPromotionRule(
+    agencyId: string,
+    input: {
+      fromRole: string;
+      nextLevelTitle: string;
+      minPositionsClosed: number;
+      minBillingRupees: number;
+      criteriaSummary: string;
+      createdByName?: string;
+    }
+  ) {
+    await this.assertEnabled();
+    if (!input.fromRole?.trim() || !input.nextLevelTitle?.trim() || !input.criteriaSummary?.trim()) {
+      throw new AiCeoError('fromRole, nextLevelTitle, and criteriaSummary are required.', 400, 'INVALID_RULE');
+    }
+    return AiCeoPromotionRule.findOneAndUpdate(
+      { agencyId: new mongoose.Types.ObjectId(agencyId), fromRole: input.fromRole.trim() },
+      {
+        $set: {
+          nextLevelTitle: input.nextLevelTitle.trim(),
+          minPositionsClosed: Math.max(0, Number(input.minPositionsClosed || 0)),
+          minBillingRupees: Math.max(0, Number(input.minBillingRupees || 0)),
+          criteriaSummary: input.criteriaSummary.trim(),
+          createdByName: String(input.createdByName || 'Company Head').trim(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+  }
+
+  static async createAnnouncement(
+    agencyId: string,
+    input: {
+      authorName: string;
+      authorRole?: string;
+      targetScope?: 'all' | 'team_lead' | 'department';
+      targetDepartment?: string;
+      targetTeamLeadId?: string;
+      title: string;
+      message: string;
+    }
+  ) {
+    await this.assertEnabled();
+    if (!input.title?.trim() || !input.message?.trim()) {
+      throw new AiCeoError('Announcement title and message are required.', 400, 'INVALID_ANNOUNCEMENT');
+    }
+    return AiCeoAnnouncement.create({
+      agencyId: new mongoose.Types.ObjectId(agencyId),
+      authorName: String(input.authorName || 'Leadership').trim(),
+      authorRole: String(input.authorRole || 'Leadership').trim(),
+      targetScope: input.targetScope || 'all',
+      targetDepartment: input.targetDepartment,
+      ...(input.targetTeamLeadId ? { targetTeamLeadId: new mongoose.Types.ObjectId(input.targetTeamLeadId) } : {}),
+      title: input.title.trim(),
+      message: input.message.trim(),
+    });
+  }
+
+  static async updateEmployeePerformance(
+    agencyId: string,
+    employeeId: string,
+    input: {
+      yearlyPositionsTarget?: number;
+      quarterlyPositionsTarget?: number;
+      monthlyPositionsTarget?: number;
+      positionsClosedCount?: number;
+      yearlyBillingTargetRupees?: number;
+      quarterlyBillingTargetRupees?: number;
+      monthlyBillingTargetRupees?: number;
+      billingAchievedRupees?: number;
+      incentivesEarnedRupees?: number;
+      currentLevel?: string;
+    }
+  ) {
+    await this.assertEnabled();
+    const updated = await AiCeoEmployeeProfile.findOneAndUpdate(
+      { _id: employeeId, agencyId: new mongoose.Types.ObjectId(agencyId), active: true },
+      { $set: input },
+      { new: true }
+    );
+    if (!updated) throw new AiCeoError('Employee not found.', 404, 'EMPLOYEE_NOT_FOUND');
+    return updated;
+  }
+
+  static async getMyGrowthDashboard(agencyId: string, userEmail?: string, employeeId?: string) {
+    const agencyObjId = new mongoose.Types.ObjectId(agencyId);
+    const today = todayIST();
+    const employees = await AiCeoEmployeeProfile.find({ agencyId: agencyObjId, active: true }).lean();
+    const me =
+      (employeeId && employees.find((e) => e._id.toString() === employeeId)) ||
+      (userEmail && employees.find((e) => e.email.toLowerCase() === userEmail.toLowerCase())) ||
+      employees[0] ||
+      null;
+
+    const [assignments, standups, rules, announcements] = await Promise.all([
+      me
+        ? AiCeoManagerAssignment.find({
+            agencyId: agencyObjId,
+            $or: [{ assigneeEmployeeId: me._id }, { taggedEmployeeIds: me._id }],
+          })
+            .sort({ createdAt: -1 })
+            .limit(20)
+            .lean()
+        : [],
+      me
+        ? AiCeoDailyStandup.find({ agencyId: agencyObjId, employeeId: me._id, standupDate: today }).lean()
+        : [],
+      AiCeoPromotionRule.find({ agencyId: agencyObjId }).lean(),
+      AiCeoAnnouncement.find({ agencyId: agencyObjId }).sort({ createdAt: -1 }).limit(20).lean(),
+    ]);
+
+    const visibleAnnouncements = announcements.filter((a: any) => {
+      if (a.targetScope === 'all') return true;
+      if (!me) return false;
+      if (a.targetScope === 'department') return a.targetDepartment === me.department;
+      if (a.targetScope === 'team_lead') {
+        return String(a.targetTeamLeadId) === String(me._id) || String(a.targetTeamLeadId) === String(me.managerId);
+      }
+      return true;
+    });
+
+    const matchingRule = me
+      ? rules.find((r: any) => r.fromRole.toLowerCase() === me.roleTitle.toLowerCase()) || rules[0] || null
+      : null;
+
+    let nextLevelProgress: any = null;
+    if (me && matchingRule) {
+      const posPct = matchingRule.minPositionsClosed > 0
+        ? Math.min(100, Math.round(((me.positionsClosedCount || 0) / matchingRule.minPositionsClosed) * 100))
+        : 100;
+      const billPct = matchingRule.minBillingRupees > 0
+        ? Math.min(100, Math.round(((me.billingAchievedRupees || 0) / matchingRule.minBillingRupees) * 100))
+        : 100;
+      nextLevelProgress = {
+        nextLevelTitle: matchingRule.nextLevelTitle,
+        criteriaSummary: matchingRule.criteriaSummary,
+        minPositionsClosed: matchingRule.minPositionsClosed,
+        minBillingRupees: matchingRule.minBillingRupees,
+        positionsProgressPercent: posPct,
+        billingProgressPercent: billPct,
+        overallProgressPercent: Math.round((posPct + billPct) / 2),
+      };
+    }
+
+    return {
+      employee: me,
+      employeesList: employees.map((e) => ({ _id: e._id, fullName: e.fullName, roleTitle: e.roleTitle })),
+      allottedRequirements: assignments,
+      todayStandup: standups[0] || null,
+      nextLevelProgress,
+      announcements: visibleAnnouncements,
+    };
+  }
+
+  static async getSidebarPermissions(agencyId: string, role?: string, userId?: string) {
+    const agency = await Agency.findById(agencyId).select('sidebarFeaturePermissions').lean<any>();
+    const perms = agency?.sidebarFeaturePermissions || {};
+    const defaultRecruiter = ['dashboard', 'my_growth', 'requirements', 'pipeline', 'team_ops'];
+    const defaultLead = ['dashboard', 'my_growth', 'requirements', 'pipeline', 'outcomes', 'team_ops'];
+    const recruiterFeatures = Array.isArray(perms.recruiterFeatures) ? perms.recruiterFeatures : defaultRecruiter;
+    const teamLeadFeatures = Array.isArray(perms.teamLeadFeatures) ? perms.teamLeadFeatures : defaultLead;
+    const userOverrides = perms.userOverrides || {};
+
+    let effectiveFeatures: string[] | null = null; // null = unrestricted (agency_admin / super_admin)
+    if (role === 'recruiter') {
+      effectiveFeatures = (userId && Array.isArray(userOverrides[userId])) ? userOverrides[userId] : recruiterFeatures;
+    }
+    return {
+      recruiterFeatures,
+      teamLeadFeatures,
+      userOverrides,
+      effectiveFeatures,
+    };
+  }
+
+  static async updateSidebarPermissions(
+    agencyId: string,
+    input: { recruiterFeatures?: string[]; teamLeadFeatures?: string[]; userOverrides?: Record<string, string[]> }
+  ) {
+    const updated = await Agency.findByIdAndUpdate(
+      agencyId,
+      { $set: { sidebarFeaturePermissions: input } },
+      { new: true }
+    ).select('sidebarFeaturePermissions').lean<any>();
+    return updated?.sidebarFeaturePermissions || input;
   }
 }

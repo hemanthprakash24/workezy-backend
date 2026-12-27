@@ -162,4 +162,76 @@ router.post('/standups/:standupId/reply', async (req: AuthenticatedRequest, res,
   }
 });
 
+router.post('/promotion-rules', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
+      return res.status(403).json({ success: false, message: 'Company Head / Admin access required.' });
+    }
+    const rule = await AiCeoService.upsertPromotionRule(req.user.agencyId, req.body || {});
+    return res.status(201).json({ success: true, rule });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
+router.post('/announcements', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId) return res.status(403).json({ success: false, message: 'Agency access required.' });
+    const announcement = await AiCeoService.createAnnouncement(req.user.agencyId, req.body || {});
+    return res.status(201).json({ success: true, announcement });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
+router.put('/employees/:employeeId/performance', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId) return res.status(403).json({ success: false, message: 'Agency access required.' });
+    const employee = await AiCeoService.updateEmployeePerformance(
+      req.user.agencyId,
+      String(req.params.employeeId),
+      req.body || {}
+    );
+    return res.json({ success: true, employee });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
+router.get('/my-growth', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId) return res.status(403).json({ success: false, message: 'Agency access required.' });
+    const data = await AiCeoService.getMyGrowthDashboard(
+      req.user.agencyId,
+      req.user.email,
+      req.query.employeeId ? String(req.query.employeeId) : undefined
+    );
+    return res.json({ success: true, ...data });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
+router.get('/sidebar-permissions', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId) return res.status(403).json({ success: false, message: 'Agency access required.' });
+    const perms = await AiCeoService.getSidebarPermissions(req.user.agencyId, req.user.role, req.user.userId);
+    return res.json({ success: true, ...perms });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
+router.put('/sidebar-permissions', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
+      return res.status(403).json({ success: false, message: 'Agency Admin access required.' });
+    }
+    const updated = await AiCeoService.updateSidebarPermissions(req.user.agencyId, req.body || {});
+    return res.json({ success: true, sidebarFeaturePermissions: updated });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
 export default router;

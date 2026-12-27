@@ -149,6 +149,16 @@ export interface IAiCeoEmployeeProfile extends Document {
   dailyTargetMetric: string;
   dailyTargetCount: number;
   teamDailyTargetCount?: number;
+  yearlyPositionsTarget?: number;
+  quarterlyPositionsTarget?: number;
+  monthlyPositionsTarget?: number;
+  positionsClosedCount?: number;
+  yearlyBillingTargetRupees?: number;
+  quarterlyBillingTargetRupees?: number;
+  monthlyBillingTargetRupees?: number;
+  billingAchievedRupees?: number;
+  incentivesEarnedRupees?: number;
+  currentLevel?: string;
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -176,6 +186,16 @@ const AiCeoEmployeeProfileSchema = new Schema<IAiCeoEmployeeProfile>(
     dailyTargetMetric: { type: String, default: 'CVs Submitted' },
     dailyTargetCount: { type: Number, default: 1, min: 0 },
     teamDailyTargetCount: { type: Number, default: 0, min: 0 },
+    yearlyPositionsTarget: { type: Number, default: 12, min: 0 },
+    quarterlyPositionsTarget: { type: Number, default: 3, min: 0 },
+    monthlyPositionsTarget: { type: Number, default: 1, min: 0 },
+    positionsClosedCount: { type: Number, default: 0, min: 0 },
+    yearlyBillingTargetRupees: { type: Number, default: 1200000, min: 0 },
+    quarterlyBillingTargetRupees: { type: Number, default: 300000, min: 0 },
+    monthlyBillingTargetRupees: { type: Number, default: 100000, min: 0 },
+    billingAchievedRupees: { type: Number, default: 0, min: 0 },
+    incentivesEarnedRupees: { type: Number, default: 0, min: 0 },
+    currentLevel: { type: String, default: 'Level 1' },
     active: { type: Boolean, default: true },
   },
   { timestamps: true }
@@ -299,3 +319,63 @@ AiCeoDailyStandupSchema.index({ agencyId: 1, standupDate: 1, employeeId: 1 }, { 
 export const AiCeoDailyStandup =
   (mongoose.models.AiCeoDailyStandup as mongoose.Model<IAiCeoDailyStandup>) ||
   mongoose.model<IAiCeoDailyStandup>('AiCeoDailyStandup', AiCeoDailyStandupSchema);
+
+export interface IAiCeoPromotionRule extends Document {
+  agencyId: mongoose.Types.ObjectId;
+  fromRole: string;
+  nextLevelTitle: string;
+  minPositionsClosed: number;
+  minBillingRupees: number;
+  criteriaSummary: string;
+  createdByName: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const AiCeoPromotionRuleSchema = new Schema<IAiCeoPromotionRule>(
+  {
+    agencyId: { type: Schema.Types.ObjectId, ref: 'Agency', required: true, index: true },
+    fromRole: { type: String, required: true, trim: true },
+    nextLevelTitle: { type: String, required: true, trim: true },
+    minPositionsClosed: { type: Number, default: 5, min: 0 },
+    minBillingRupees: { type: Number, default: 500000, min: 0 },
+    criteriaSummary: { type: String, required: true },
+    createdByName: { type: String, default: 'Company Head' },
+  },
+  { timestamps: true }
+);
+
+export const AiCeoPromotionRule =
+  (mongoose.models.AiCeoPromotionRule as mongoose.Model<IAiCeoPromotionRule>) ||
+  mongoose.model<IAiCeoPromotionRule>('AiCeoPromotionRule', AiCeoPromotionRuleSchema);
+
+export interface IAiCeoAnnouncement extends Document {
+  agencyId: mongoose.Types.ObjectId;
+  authorName: string;
+  authorRole: string;
+  targetScope: 'all' | 'team_lead' | 'department';
+  targetDepartment?: string;
+  targetTeamLeadId?: mongoose.Types.ObjectId;
+  title: string;
+  message: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const AiCeoAnnouncementSchema = new Schema<IAiCeoAnnouncement>(
+  {
+    agencyId: { type: Schema.Types.ObjectId, ref: 'Agency', required: true, index: true },
+    authorName: { type: String, required: true, trim: true },
+    authorRole: { type: String, default: 'Leadership' },
+    targetScope: { type: String, enum: ['all', 'team_lead', 'department'], default: 'all' },
+    targetDepartment: { type: String },
+    targetTeamLeadId: { type: Schema.Types.ObjectId, ref: 'AiCeoEmployeeProfile' },
+    title: { type: String, required: true, trim: true },
+    message: { type: String, required: true, trim: true },
+  },
+  { timestamps: true }
+);
+
+export const AiCeoAnnouncement =
+  (mongoose.models.AiCeoAnnouncement as mongoose.Model<IAiCeoAnnouncement>) ||
+  mongoose.model<IAiCeoAnnouncement>('AiCeoAnnouncement', AiCeoAnnouncementSchema);
