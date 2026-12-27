@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 import { Candidate } from '../models/Candidate.js';
 import { JobRequirement } from '../models/JobRequirement.js';
+import { JobApplication } from '../models/JobApplication.js';
+import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
+import { CandidateSkill } from '../models/CandidateSkill.js';
+import { financialTransaction } from './financialTransaction.js';
+import { ApplicationNotificationService } from './applicationNotificationService.js';
+import { MatchingEngine } from './matchingEngine.js';
 import { SystemSettings } from '../models/SystemSettings.js';
 import {
   CareerAgentActivity,
@@ -20,6 +26,31 @@ export class CareerAgentError extends Error {
 }
 
 export class CareerAgentService {
+  static openJobs() {
+    return {status:'active',isPublic:{$ne:false},externalApplyUrl:{$in:[null,'']},
+      $or:[{expiresAt:{$exists:false}},{expiresAt:{$gt:new Date()}}]};
+  }
+
+  static fits(profile:any, job:any) {
+    const target = profile.targetRole.trim().toLowerCase();
+    return target.length >= 2 && job.title.toLowerCase().includes(target)
+      && (!profile.targetSalaryMinLakhs || job.maxSalaryLPA >= profile.targetSalaryMinLakhs)
+      && (!profile.targetLocations.length || profile.targetLocations.some((s:string)=>s.toLowerCase()===job.location?.toLowerCase()));
+  }
+
+  private static async deliver(candidateId:string, requirementId:string, auto:boolean) {
+    const job = await JobRequirement.findOne({_id:requirementId,...this.openJobs()});
+    if (!job) throw new CareerAgentError('This job is no longer accepting applications.',409);
+    const existing = await JobApplication.findOne({candidateId,requirementId});
+    if (existing) return null;
+    return JobApplication.create({candidateId,requirementId,source:auto?'job_assist_auto':'candidate_manual',
+      applicationConsentScope:'requirement_only', screeningStatus:'pending_screening',status:'submitted',
+      matchScore:0,matchExplanation:'Awaiting recruiter screening.',isEligible:false,appliedAt:new Date(),referralSource:'career_agent'});
+  }
+
+  private static notify(id?:string) {
+    if (id && process.env.NODE_ENV !== 'test') ApplicationNotificationService.enqueueApplicationNotification(id);
+  }
   static async assertEnabled() {
     const settings = await SystemSettings.findOne().lean<any>();
     const w3 = settings?.workezzy3 || {};
@@ -115,32 +146,46 @@ export class CareerAgentService {
       throw new CareerAgentError('Already queued or applied for this requirement.', 409, 'DUPLICATE_APPLICATION');
     }
 
-    const reqDoc = await JobRequirement.findById(requirementId).lean<any>();
+    const reqDoc = await JobRequirement.findOne({_id:requirementId,...this.openJobs()}).lean<any>();
     if (!reqDoc) throw new CareerAgentError('Requirement not found.', 404, 'REQUIREMENT_NOT_FOUND');
 
-    const cand = await Candidate.findById(candidateId).lean<any>();
-    const verifiedSkills: string[] = Array.isArray(cand?.skills) ? cand.skills.slice(0, 8) : [];
-    const reqSkills: string[] = Array.isArray(reqDoc.mandatorySkills) ? reqDoc.mandatorySkills : [];
+    const cand = await Candidate.findOne({_id:candidateId,userId}).lean<any>();
+    if (!cand) throw new CareerAgentError('Candidate profile unavailable.',403);
+    if (await JobApplication.exists({candidateId,requirementId})) throw new CareerAgentError('Already applied.',409,'DUPLICATE_APPLICATION');
+    const verifiedSkills: string[] = await CandidateSkill.distinct('skillName',{candidateId});
+    const reqSkills: string[] = await JobRequirementSkill.distinct('skillName',{requirementId});
     const matchedVerified = verifiedSkills.filter((s) =>
       reqSkills.some((r) => r.toLowerCase() === s.toLowerCase())
     );
 
     // Truthful resume summary: only cite skills actually present on Candidate profile
     const tailoredSummary = matchedVerified.length > 0
-      ? `Verified profile skills matching ${reqDoc.title || 'role'}: ${matchedVerified.join(', ')}.`
-      : `Candidate profile queued for ${reqDoc.title || 'role'} with existing verified credentials only.`;
+      ? `Profile skills matching ${reqDoc.title}: ${matchedVerified.join(', ')}.`
+      : `Review the requirements for ${reqDoc.title} before submitting.`;
 
-    const canAutoApply =
+    const autoEligible =
       requestedMode === 'auto_apply' &&
       Boolean(w3.careerAgentAutoApplyEnabled) &&
-      profile.consents.autoApplyEnabled === true;
+      profile.consents.autoApplyEnabled === true && this.fits(profile,reqDoc) &&
+      cand.hasActiveJobAssist && cand.jobAssistExpiresAt > new Date() &&
+      cand.consent?.allowInternalAutoApply && cand.isProfileConfirmed &&
+      !['failed','degraded'].includes(cand.extractionStatus);
+    const criteria = autoEligible ? await JobRequirementSkill.find({requirementId}).lean() : [];
+    const match = criteria.length ? await MatchingEngine.evaluateCandidate(reqDoc,cand,criteria as any) : null;
+    const canAutoApply = !!match && match.mandatoryPassed && match.overallScore >= 65;
 
+    const prep = this.buildJdInterviewPrep(reqDoc.title, reqSkills, verifiedSkills);
+    const {appDoc:created,receipt}=await financialTransaction(async()=>{
+    if (canAutoApply && !await CareerAgentProfile.exists({_id:profile._id,'consents.autoApplyEnabled':true,updatedAt:profile.updatedAt}))
+      throw new CareerAgentError('Preferences changed. Please review again.',409);
     const appDoc = await CareerAgentApplication.create({
       candidateId: new mongoose.Types.ObjectId(candidateId),
       requirementId: new mongoose.Types.ObjectId(requirementId),
       mode: canAutoApply ? 'auto_apply' : 'review_first',
       status: canAutoApply ? 'submitted' : 'pending_review',
       tailoredSummary,
+      interviewQuestions: prep.interviewQuestions,
+      skillGaps: prep.skillGaps,
       ...(canAutoApply ? { submittedAt: new Date() } : {}),
     });
 
@@ -154,11 +199,18 @@ export class CareerAgentService {
       truthfulOnly: true,
     });
 
-    return appDoc;
+    return {appDoc,receipt:canAutoApply ? await this.deliver(candidateId,requirementId,true):null};
+    });
+    this.notify(receipt?._id.toString());
+    return created;
   }
 
   static async approveQueuedApplication(candidateId: string, appId: string) {
     await this.assertEnabled();
+    const queued=await CareerAgentApplication.findOne({_id:appId,candidateId}).lean();
+    if(!queued || !await JobRequirement.exists({_id:queued.requirementId,...this.openJobs()}))
+      throw new CareerAgentError('Job unavailable.',409);
+    const {appDoc:approved,receipt}=await financialTransaction(async()=>{
     const appDoc = await CareerAgentApplication.findOneAndUpdate(
       { _id: appId, candidateId: new mongoose.Types.ObjectId(candidateId), status: 'pending_review' },
       { $set: { status: 'submitted', submittedAt: new Date() } },
@@ -173,7 +225,10 @@ export class CareerAgentService {
       requirementId: appDoc.requirementId,
       truthfulOnly: true,
     });
-    return appDoc;
+    return {appDoc,receipt:await this.deliver(candidateId,String(appDoc.requirementId),false)};
+    });
+    this.notify(receipt?._id.toString());
+    return approved;
   }
 
   static async sendReverseInvite(candidateId: string, agencyId: string, sanitizedPitch: string, requirementId?: string) {
@@ -185,6 +240,8 @@ export class CareerAgentService {
     if (!profile || !profile.consents.reverseRecruitmentOptIn) {
       throw new CareerAgentError('Candidate has not opted in to reverse recruitment.', 403, 'REVERSE_OPT_IN_REQUIRED');
     }
+    if(requirementId && await CareerAgentReverseInvite.exists({candidateId,agencyId,requirementId}))
+      throw new CareerAgentError('Invitation already recorded.',409);
     const invite = await CareerAgentReverseInvite.create({
       candidateId: new mongoose.Types.ObjectId(candidateId),
       agencyId: new mongoose.Types.ObjectId(agencyId),
@@ -226,11 +283,60 @@ export class CareerAgentService {
       CareerAgentApplication.find({ candidateId: profile.candidateId }).sort({ createdAt: -1 }).limit(30).lean(),
       CareerAgentReverseInvite.find({ candidateId: profile.candidateId }).sort({ createdAt: -1 }).limit(20).lean(),
     ]);
+    const receipts=await JobApplication.find({candidateId}).select('requirementId status').lean();
+    const stages=new Map(receipts.map(r=>[String(r.requirementId),r.status]));
+    const seen=[...receipts,...applications].map(a=>a.requirementId);
+    const role=profile.targetRole.trim();
+    const jobs=role.length<2?[]:await JobRequirement.find({...this.openJobs(),_id:{$nin:seen},
+      title:{$regex:role.slice(0,100).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}})
+      .select('title location maxSalaryLPA').sort({_id:-1}).limit(100).lean();
+    const picks=jobs.filter(j=>this.fits(profile,j)).slice(0,8);
+    const skills=new Set((await CandidateSkill.distinct('skillName',{candidateId})).map(s=>s.toLowerCase()));
+    const criteria=await JobRequirementSkill.find({requirementId:{$in:picks.map(j=>j._id)}}).select('requirementId skillName').lean();
+    const recommendations=picks.map(j=>{
+      const names=criteria.filter(c=>String(c.requirementId)===String(j._id)).map(c=>c.skillName);
+      const matched=names.filter(n=>skills.has(n.toLowerCase()));
+      return {id:j._id,title:j.title,location:j.location,matched,gaps:names.filter(n=>!matched.includes(n)),
+        practice:matched.length?'How did you use '+matched[0]+' in a project, and what changed?':'Which project best prepares you for '+j.title+'?'};
+    });
     return {
-      profile,
+      profile,recommendations,
       whileYouWereAway: activities,
-      applications,
+      applications:applications.map(a=>({...a,recruiterStatus:stages.get(String(a.requirementId))})),
       reverseInvites,
+    };
+  }
+
+  static buildJdInterviewPrep(roleTitle: string, reqSkills: string[], candSkills: string[]) {
+    const candLower = new Set(candSkills.map((s) => s.toLowerCase()));
+    const skillGaps = reqSkills.filter((s) => !candLower.has(s.toLowerCase()));
+    const title = roleTitle || 'this role';
+
+    const interviewQuestions: string[] = [
+      `Walk through a production project where you applied your core skills for ${title}.`,
+      ...reqSkills.slice(0, 4).map(
+        (skill) => `Explain real-world architecture, trade-offs, and debugging you handled with ${skill}.`
+      ),
+    ];
+    if (skillGaps.length > 0) {
+      interviewQuestions.push(
+        `Preparation note: Review fundamentals of ${skillGaps.slice(0, 3).join(', ')} (not currently on your resume — do not claim hands-on production experience unless verified).`
+      );
+    }
+    return { interviewQuestions, skillGaps };
+  }
+
+  static async getInterviewPrep(candidateId: string, requirementId: string) {
+    await this.assertEnabled();
+    const reqDoc = await JobRequirement.findById(requirementId).select('title').lean<any>();
+    if (!reqDoc) throw new CareerAgentError('Requirement not found.', 404, 'REQUIREMENT_NOT_FOUND');
+    const [reqSkills, candSkills] = await Promise.all([
+      JobRequirementSkill.distinct('skillName', { requirementId }),
+      CandidateSkill.distinct('skillName', { candidateId }),
+    ]);
+    return {
+      requirementTitle: reqDoc.title,
+      ...this.buildJdInterviewPrep(reqDoc.title, reqSkills, candSkills),
     };
   }
 }

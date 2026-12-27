@@ -2,6 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { Candidate } from '../models/Candidate.js';
+import { CandidateSkill } from '../models/CandidateSkill.js';
+import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { SystemSettings } from '../models/SystemSettings.js';
 import {
@@ -55,6 +57,8 @@ describe('Workezzy 3.0 Phase 4 — AI Career Agent for Candidates', () => {
       mandatorySkills: ['Node.js', 'Kubernetes'],
       status: 'active',
     });
+    await CandidateSkill.create({candidateId:cand._id,skillName:'Node.js',normalizedSkillName:'node.js',category:'current_project'});
+    await JobRequirementSkill.create({requirementId:reqDoc._id,skillName:'Node.js',normalizedSkillName:'node.js',matchRule:'mandatory_current_or_previous'});
     return { userId: userId.toString(), cand, reqDoc };
   }
 
@@ -104,5 +108,18 @@ describe('Workezzy 3.0 Phase 4 — AI Career Agent for Candidates', () => {
     });
     const invite = await CareerAgentService.sendReverseInvite(cand._id.toString(), agencyId, 'Great Node.js fit');
     expect(invite.status).toBe('pending');
+  });
+
+  it('generates JD-specific interview questions and truthful skill-gap prep without altering candidate skills', async () => {
+    await SystemSettings.create({ workezzy3: { careerAgentEnabled: true } });
+    const { cand, reqDoc } = await seedCandidateAndJob();
+    const prep = CareerAgentService.buildJdInterviewPrep(
+      reqDoc.title,
+      ['Node.js', 'Kubernetes'],
+      cand.skills || ['TypeScript', 'Node.js']
+    );
+    expect(prep.interviewQuestions.length).toBeGreaterThanOrEqual(3);
+    expect(prep.skillGaps).toEqual(['Kubernetes']);
+    expect(prep.interviewQuestions.join(' ')).toContain('do not claim hands-on production experience');
   });
 });

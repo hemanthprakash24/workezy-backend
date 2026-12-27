@@ -90,6 +90,8 @@ export interface ICareerAgentApplication extends Document {
   mode: 'review_first' | 'auto_apply';
   status: 'pending_review' | 'submitted' | 'skipped';
   tailoredSummary: string;
+  interviewQuestions: string[];
+  skillGaps: string[];
   submittedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -102,6 +104,8 @@ const CareerAgentApplicationSchema = new Schema<ICareerAgentApplication>(
     mode: { type: String, enum: ['review_first', 'auto_apply'], required: true },
     status: { type: String, enum: ['pending_review', 'submitted', 'skipped'], default: 'pending_review' },
     tailoredSummary: { type: String, default: '' },
+    interviewQuestions: { type: [String], default: [] },
+    skillGaps: { type: [String], default: [] },
     submittedAt: Date,
   },
   { timestamps: true }

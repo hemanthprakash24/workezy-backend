@@ -74,4 +74,64 @@ describe('Workezzy 3.0 Phase 3 — AI CEO for Agency Owners', () => {
     const approved = await AiCeoService.approveOutreachDraft(agencyId, draft._id.toString(), userId);
     expect(approved.status).toBe('approved');
   });
+
+  it('tracks employees across departments, payroll, manager assignments, and AI CEO praise vs accountability questions', async () => {
+    await SystemSettings.create({ workezzy3: { aiCeoEnabled: true } });
+    const agencyId = new mongoose.Types.ObjectId().toString();
+
+    const bdEmp = await AiCeoService.upsertEmployee(agencyId, {
+      fullName: 'Riya BD',
+      email: 'riya.bd@example.com',
+      department: 'bd_sales',
+      roleTitle: 'BD Manager',
+      reportingManagerName: 'VP Sales',
+      monthlySalaryRupees: 60000,
+      dailyTargetMetric: 'Qualified Leads',
+      dailyTargetCount: 5,
+    });
+    const recEmp = await AiCeoService.upsertEmployee(agencyId, {
+      fullName: 'Karan Recruiter',
+      email: 'karan.rec@example.com',
+      department: 'recruitment',
+      roleTitle: 'Senior Recruiter',
+      reportingManagerName: 'Delivery Lead',
+      monthlySalaryRupees: 45000,
+      dailyTargetMetric: 'CVs Submitted',
+      dailyTargetCount: 4,
+    });
+
+    await AiCeoService.createManagerAssignment(agencyId, {
+      managerName: 'Delivery Lead',
+      assigneeEmployeeId: recEmp._id.toString(),
+      assignmentTitle: 'Submit 4 Node.js CVs',
+      targetCount: 4,
+    });
+
+    const bdStandup = await AiCeoService.submitEmployeeStandup(agencyId, {
+      employeeId: bdEmp._id.toString(),
+      completedSummary: 'Brought 7 enterprise leads via LinkedIn',
+      achievedCount: 7,
+      leadsBroughtCount: 7,
+    });
+    expect(bdStandup.ceoEvaluation).toBe('exceeded');
+    expect(bdStandup.ceoFeedbackType).toBe('appreciation');
+    expect(bdStandup.ceoMessage).toContain('Excellent work');
+
+    const recStandup = await AiCeoService.submitEmployeeStandup(agencyId, {
+      employeeId: recEmp._id.toString(),
+      completedSummary: 'Screened 2 profiles',
+      achievedCount: 2,
+      submissionsCount: 2,
+    });
+    expect(recStandup.ceoEvaluation).toBe('missed');
+    expect(recStandup.ceoFeedbackType).toBe('question');
+    expect(recStandup.ceoMessage).toContain('What blocked the remaining 2');
+
+    const dash = await AiCeoService.getDashboard(agencyId);
+    expect(dash.companyPulse.headcount).toBe(2);
+    expect(dash.companyPulse.totalMonthlyPayrollRupees).toBe(105000);
+    expect(dash.companyPulse.totalLeadsBroughtToday).toBe(7);
+    expect(dash.companyPulse.totalSubmissionsToday).toBe(2);
+    expect(dash.assignments).toHaveLength(1);
+  });
 });

@@ -4,6 +4,9 @@ import { Candidate } from '../models/Candidate.js';
 import { ROLES } from '../config/constants.js';
 import { CareerAgentError, CareerAgentService } from '../services/careerAgentService.js';
 
+import {Agency} from '../models/Agency.js';
+import {CandidateMatch} from '../models/CandidateMatch.js';
+import {JobRequirement} from '../models/JobRequirement.js';
 const router = Router();
 
 function handleError(res: any, err: unknown, next: any) {
@@ -86,6 +89,30 @@ router.post('/invites/:inviteId/respond', requireAuth, async (req: Authenticated
     }
     const invite = await CareerAgentService.respondReverseInvite(candidateId, String(req.params.inviteId), decision);
     return res.json({ success: true, invite });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
+router.post('/matches/:id/invite',requireAuth,async(req:AuthenticatedRequest,res,next)=>{
+  try{
+    const u=req.user;
+    if(!u?.agencyId||u.role!==ROLES.AGENCY_ADMIN||!await Agency.exists({_id:u.agencyId,verificationStatus:'verified'}))
+      return res.status(403).json({message:'Verified agency administrator required.'});
+    const match=await CandidateMatch.findOne({_id:req.params.id,isRevealed:true}).lean();
+    const job=match&&await JobRequirement.findOne({_id:match.requirementId,agencyId:u.agencyId,...CareerAgentService.openJobs()}).lean();
+    if(!match||!job)return res.status(404).json({message:'Revealed match unavailable.'});
+    await CareerAgentService.sendReverseInvite(String(match.candidateId),u.agencyId,'Invitation to discuss '+job.title,String(job._id));
+    return res.json({success:true});
+  }catch(e){return handleError(res,e,next)}
+});
+
+router.get('/interview-prep/:requirementId', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const candidateId = await resolveCandidateId(req.user?.userId);
+    if (!candidateId) return res.status(404).json({ success: false, message: 'Candidate profile not found.' });
+    const prep = await CareerAgentService.getInterviewPrep(candidateId, String(req.params.requirementId));
+    return res.json({ success: true, ...prep });
   } catch (err) {
     return handleError(res, err, next);
   }

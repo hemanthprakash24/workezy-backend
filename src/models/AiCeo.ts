@@ -13,6 +13,8 @@ export interface IAiCeoGoalPlan extends Document {
   requiredInterviews: number;
   formulaSummary: string;
   approvedByOwner: boolean;
+  workdays:number;
+  team:Array<{id:string;role:string;contacts:number}>;
   approvedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -32,6 +34,8 @@ const AiCeoGoalPlanSchema = new Schema<IAiCeoGoalPlan>(
     requiredInterviews: { type: Number, required: true },
     formulaSummary: { type: String, required: true },
     approvedByOwner: { type: Boolean, default: false },
+    workdays:{type:Number,default:250},
+    team:[{_id:false,id:{type:String,required:true},role:{type:String,required:true},contacts:{type:Number,default:0}}],
     approvedAt: { type: Date },
   },
   { timestamps: true }
@@ -114,3 +118,139 @@ const AiCeoOutreachDraftSchema = new Schema<IAiCeoOutreachDraft>(
 export const AiCeoOutreachDraft =
   (mongoose.models.AiCeoOutreachDraft as mongoose.Model<IAiCeoOutreachDraft>) ||
   mongoose.model<IAiCeoOutreachDraft>('AiCeoOutreachDraft', AiCeoOutreachDraftSchema);
+
+export type AiCeoDepartment =
+  | 'recruitment'
+  | 'bd_sales'
+  | 'marketing'
+  | 'finance_cfo'
+  | 'tech_cto'
+  | 'leadership'
+  | 'operations';
+
+export interface IAiCeoEmployeeProfile extends Document {
+  agencyId: mongoose.Types.ObjectId;
+  userId?: mongoose.Types.ObjectId;
+  fullName: string;
+  email: string;
+  department: AiCeoDepartment;
+  roleTitle: string;
+  responsibilities: string;
+  reportingManagerName: string;
+  monthlySalaryRupees: number;
+  dailyTargetMetric: string;
+  dailyTargetCount: number;
+  active: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const AiCeoEmployeeProfileSchema = new Schema<IAiCeoEmployeeProfile>(
+  {
+    agencyId: { type: Schema.Types.ObjectId, ref: 'Agency', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User' },
+    fullName: { type: String, required: true, trim: true },
+    email: { type: String, required: true, trim: true, lowercase: true },
+    department: {
+      type: String,
+      enum: ['recruitment', 'bd_sales', 'marketing', 'finance_cfo', 'tech_cto', 'leadership', 'operations'],
+      required: true,
+    },
+    roleTitle: { type: String, required: true, trim: true },
+    responsibilities: { type: String, default: '' },
+    reportingManagerName: { type: String, default: 'Founder / CEO' },
+    monthlySalaryRupees: { type: Number, default: 0, min: 0 },
+    dailyTargetMetric: { type: String, default: 'Daily Deliverables' },
+    dailyTargetCount: { type: Number, default: 1, min: 1 },
+    active: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+AiCeoEmployeeProfileSchema.index({ agencyId: 1, email: 1 }, { unique: true });
+
+export const AiCeoEmployeeProfile =
+  (mongoose.models.AiCeoEmployeeProfile as mongoose.Model<IAiCeoEmployeeProfile>) ||
+  mongoose.model<IAiCeoEmployeeProfile>('AiCeoEmployeeProfile', AiCeoEmployeeProfileSchema);
+
+export interface IAiCeoManagerAssignment extends Document {
+  agencyId: mongoose.Types.ObjectId;
+  assignedDate: string; // YYYY-MM-DD
+  managerName: string;
+  assigneeEmployeeId: mongoose.Types.ObjectId;
+  assigneeName: string;
+  requirementId?: mongoose.Types.ObjectId;
+  assignmentTitle: string;
+  targetCount: number;
+  status: 'assigned' | 'in_progress' | 'completed' | 'missed';
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const AiCeoManagerAssignmentSchema = new Schema<IAiCeoManagerAssignment>(
+  {
+    agencyId: { type: Schema.Types.ObjectId, ref: 'Agency', required: true, index: true },
+    assignedDate: { type: String, required: true, index: true },
+    managerName: { type: String, required: true, trim: true },
+    assigneeEmployeeId: { type: Schema.Types.ObjectId, ref: 'AiCeoEmployeeProfile', required: true },
+    assigneeName: { type: String, required: true },
+    requirementId: { type: Schema.Types.ObjectId, ref: 'JobRequirement' },
+    assignmentTitle: { type: String, required: true, trim: true },
+    targetCount: { type: Number, default: 1, min: 1 },
+    status: { type: String, enum: ['assigned', 'in_progress', 'completed', 'missed'], default: 'assigned' },
+  },
+  { timestamps: true }
+);
+
+export const AiCeoManagerAssignment =
+  (mongoose.models.AiCeoManagerAssignment as mongoose.Model<IAiCeoManagerAssignment>) ||
+  mongoose.model<IAiCeoManagerAssignment>('AiCeoManagerAssignment', AiCeoManagerAssignmentSchema);
+
+export interface IAiCeoDailyStandup extends Document {
+  agencyId: mongoose.Types.ObjectId;
+  standupDate: string; // YYYY-MM-DD
+  employeeId: mongoose.Types.ObjectId;
+  employeeName: string;
+  department: AiCeoDepartment;
+  completedSummary: string;
+  achievedCount: number;
+  leadsBroughtCount: number;
+  submissionsCount: number;
+  blockers?: string;
+  ceoEvaluation: 'exceeded' | 'met' | 'missed';
+  ceoFeedbackType: 'appreciation' | 'question' | 'on_track';
+  ceoMessage: string;
+  employeeReply?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const AiCeoDailyStandupSchema = new Schema<IAiCeoDailyStandup>(
+  {
+    agencyId: { type: Schema.Types.ObjectId, ref: 'Agency', required: true, index: true },
+    standupDate: { type: String, required: true, index: true },
+    employeeId: { type: Schema.Types.ObjectId, ref: 'AiCeoEmployeeProfile', required: true },
+    employeeName: { type: String, required: true },
+    department: {
+      type: String,
+      enum: ['recruitment', 'bd_sales', 'marketing', 'finance_cfo', 'tech_cto', 'leadership', 'operations'],
+      required: true,
+    },
+    completedSummary: { type: String, required: true },
+    achievedCount: { type: Number, default: 0, min: 0 },
+    leadsBroughtCount: { type: Number, default: 0, min: 0 },
+    submissionsCount: { type: Number, default: 0, min: 0 },
+    blockers: { type: String },
+    ceoEvaluation: { type: String, enum: ['exceeded', 'met', 'missed'], required: true },
+    ceoFeedbackType: { type: String, enum: ['appreciation', 'question', 'on_track'], required: true },
+    ceoMessage: { type: String, required: true },
+    employeeReply: { type: String },
+  },
+  { timestamps: true }
+);
+
+AiCeoDailyStandupSchema.index({ agencyId: 1, standupDate: 1, employeeId: 1 }, { unique: true });
+
+export const AiCeoDailyStandup =
+  (mongoose.models.AiCeoDailyStandup as mongoose.Model<IAiCeoDailyStandup>) ||
+  mongoose.model<IAiCeoDailyStandup>('AiCeoDailyStandup', AiCeoDailyStandupSchema);
