@@ -182,4 +182,43 @@ describe('Workezzy 3.0 Phase 3 — AI CEO for Agency Owners', () => {
     expect(dash.companyPulse.totalSubmissionsToday).toBe(2);
     expect(dash.assignments).toHaveLength(1);
   });
+
+  it('auto-notifies complete team under a tagged Team Lead and hides payroll from non-admin recruiters', async () => {
+    await SystemSettings.create({ workezzy3: { aiCeoEnabled: true } });
+    const agencyId = new mongoose.Types.ObjectId().toString();
+
+    const lead = await AiCeoService.upsertEmployee(agencyId, {
+      fullName: 'Meera Lead',
+      email: 'meera.lead@example.com',
+      department: 'recruitment',
+      roleTitle: 'Recruitment Lead',
+      contributorType: 'team_lead',
+      isTeamHandling: true,
+      monthlySalaryRupees: 90000,
+    });
+    const member = await AiCeoService.upsertEmployee(agencyId, {
+      fullName: 'Arjun Recruiter',
+      email: 'arjun.rec@example.com',
+      department: 'recruitment',
+      roleTitle: 'Recruiter',
+      managerId: lead._id.toString(),
+      reportingManagerName: 'Meera Lead',
+      monthlySalaryRupees: 35000,
+    });
+
+    const assignment = await AiCeoService.createManagerAssignment(agencyId, {
+      managerName: 'Director',
+      taggedTeamLeadIds: [lead._id.toString()],
+      assignmentTitle: 'Deliver Java Backend Mandate',
+      targetCount: 3,
+      teamTargetCount: 10,
+    });
+    expect(assignment.taggedEmployeeNames).toContain('Meera Lead');
+    expect(assignment.taggedEmployeeNames).toContain('Arjun Recruiter');
+    expect(assignment.taggedEmployeeIds.map(String)).toContain(member._id.toString());
+
+    const recruiterDash = await AiCeoService.getDashboard(agencyId, 'recruiter');
+    expect(recruiterDash.companyPulse.totalMonthlyPayrollRupees).toBeNull();
+    expect(recruiterDash.employees.every((e: any) => e.monthlySalaryRupees === undefined)).toBe(true);
+  });
 });

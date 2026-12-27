@@ -72,10 +72,10 @@ router.post('/team/:userId/reply',async(req:AuthenticatedRequest,res,next)=>{
 });
 router.get('/dashboard', async (req: AuthenticatedRequest, res, next) => {
   try {
-    if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
-      return res.status(403).json({ success: false, message: 'Agency Owner access required for AI CEO.' });
+    if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.RECRUITER, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
+      return res.status(403).json({ success: false, message: 'Agency access required for AI CEO.' });
     }
-    const data = await AiCeoService.getDashboard(req.user.agencyId);
+    const data = await AiCeoService.getDashboard(req.user.agencyId, req.user.role);
     return res.json({ success: true, ...data });
   } catch (err) {
     return handleError(res, err, next);
@@ -118,8 +118,8 @@ router.post('/outreach/:draftId/approve', async (req: AuthenticatedRequest, res,
 
 router.post('/employees', async (req: AuthenticatedRequest, res, next) => {
   try {
-    if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
-      return res.status(403).json({ success: false, message: 'Agency Owner access required to manage employees and salaries.' });
+    if (!req.user?.agencyId || ![ROLES.AGENCY_ADMIN, ROLES.RECRUITER, ROLES.SUPER_ADMIN].includes(req.user.role as any)) {
+      return res.status(403).json({ success: false, message: 'Agency access required to add team members.' });
     }
     const employee = await AiCeoService.upsertEmployee(req.user.agencyId, req.body || {});
     return res.status(201).json({ success: true, employee });

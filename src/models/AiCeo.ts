@@ -195,8 +195,12 @@ export interface IAiCeoManagerAssignment extends Document {
   assigneeName: string;
   taggedEmployeeIds: mongoose.Types.ObjectId[];
   taggedEmployeeNames: string[];
+  taggedTeamLeadIds: mongoose.Types.ObjectId[];
+  taggedTeamLeadNames: string[];
   requirementId?: mongoose.Types.ObjectId;
   requirementTitle?: string;
+  requirementDescription?: string;
+  requirementSkills?: string[];
   assignmentTitle: string;
   targetCount: number;
   teamTargetCount?: number;
@@ -214,8 +218,12 @@ const AiCeoManagerAssignmentSchema = new Schema<IAiCeoManagerAssignment>(
     assigneeName: { type: String, required: true },
     taggedEmployeeIds: { type: [Schema.Types.ObjectId], ref: 'AiCeoEmployeeProfile', default: [] },
     taggedEmployeeNames: { type: [String], default: [] },
+    taggedTeamLeadIds: { type: [Schema.Types.ObjectId], ref: 'AiCeoEmployeeProfile', default: [] },
+    taggedTeamLeadNames: { type: [String], default: [] },
     requirementId: { type: Schema.Types.ObjectId, ref: 'JobRequirement' },
     requirementTitle: { type: String },
+    requirementDescription: { type: String },
+    requirementSkills: { type: [String], default: [] },
     assignmentTitle: { type: String, required: true, trim: true },
     targetCount: { type: Number, default: 1, min: 0 },
     teamTargetCount: { type: Number, default: 0, min: 0 },

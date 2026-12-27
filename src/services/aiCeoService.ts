@@ -128,7 +128,7 @@ export class AiCeoService {
     );
   }
 
-  static async getDashboard(agencyId: string) {
+  static async getDashboard(agencyId: string, viewerRole?: string) {
     await this.assertEnabled();
     const agencyObjId = new mongoose.Types.ObjectId(agencyId);
     const today = todayIST();
@@ -233,6 +233,11 @@ export class AiCeoService {
       (emp) => !standups.some((s) => s.employeeId.toString() === emp._id.toString())
     );
 
+    const isOwnerOrAdmin = !viewerRole || ['agency_admin', 'super_admin'].includes(viewerRole);
+    const sanitizedEmployees = isOwnerOrAdmin
+      ? employees
+      : employees.map((e: any) => ({ ...e, monthlySalaryRupees: undefined }));
+
     return {
       progress, roster:await roster(agencyId), dailyTeam:await dailyTeam(agencyId), goalPlan: goalPlan || null,
       dailyTasks: refreshedTasks,
@@ -245,7 +250,7 @@ export class AiCeoService {
         teamHandlingCount: employees.filter((e: any) => e.isTeamHandling || e.contributorType === 'team_lead').length,
         icCount: employees.filter((e: any) => !e.isTeamHandling && e.contributorType !== 'team_lead').length,
         clientsHandled: Array.from(new Set(employees.flatMap((e: any) => Array.isArray(e.clientsHandled) ? e.clientsHandled : []))),
-        totalMonthlyPayrollRupees,
+        totalMonthlyPayrollRupees: isOwnerOrAdmin ? totalMonthlyPayrollRupees : null,
         totalLeadsBroughtToday,
         totalSubmissionsToday,
         standupsSubmittedToday: standups.length,
@@ -259,7 +264,7 @@ export class AiCeoService {
           dailyTargetCount: e.dailyTargetCount,
         })),
       },
-      employees,
+      employees: sanitizedEmployees,
       assignments,
       standups,
     };
@@ -328,8 +333,9 @@ export class AiCeoService {
     agencyId: string,
     input: {
       managerName: string;
-      assigneeEmployeeId: string;
+      assigneeEmployeeId?: string;
       taggedEmployeeIds?: string[];
+      taggedTeamLeadIds?: string[];
       requirementId?: string;
       assignmentTitle: string;
       targetCount?: number;
@@ -337,41 +343,68 @@ export class AiCeoService {
     }
   ) {
     await this.assertEnabled();
-    const emp = await AiCeoEmployeeProfile.findOne({
-      _id: input.assigneeEmployeeId,
-      agencyId: new mongoose.Types.ObjectId(agencyId),
-      active: true,
-    }).lean();
-    if (!emp) throw new AiCeoError('Assigned employee not found.', 404, 'EMPLOYEE_NOT_FOUND');
+    const agencyObjId = new mongoose.Types.ObjectId(agencyId);
+    const allActive = await AiCeoEmployeeProfile.find({ agencyId: agencyObjId, active: true }).lean();
+    const leadIds = Array.isArray(input.taggedTeamLeadIds) ? input.taggedTeamLeadIds : [];
+    const leadDocs = allActive.filter((e) => leadIds.includes(e._id.toString()));
+    const leadNamesLower = new Set(leadDocs.map((l) => l.fullName.toLowerCase()));
+
+    // Auto-include all team members reporting to any selected Team Lead
+    const teamMembersUnderLeads = allActive.filter(
+      (e) =>
+        (e.managerId && leadIds.includes(e.managerId.toString())) ||
+        (e.reportingManagerName && leadNamesLower.has(e.reportingManagerName.toLowerCase()))
+    );
+
+    const directTagIds = Array.isArray(input.taggedEmployeeIds) ? input.taggedEmployeeIds : [];
+    const expandedIds = Array.from(
+      new Set([
+        ...(input.assigneeEmployeeId ? [input.assigneeEmployeeId] : []),
+        ...directTagIds,
+        ...leadIds,
+        ...teamMembersUnderLeads.map((m) => m._id.toString()),
+      ])
+    );
+
+    const taggedEmps = allActive.filter((e) => expandedIds.includes(e._id.toString()));
+    const primaryEmp = taggedEmps[0];
+    if (!primaryEmp) throw new AiCeoError('Select at least one employee or team lead.', 404, 'EMPLOYEE_NOT_FOUND');
 
     const today = todayIST();
     let reqTitle = '';
+    let reqDesc = '';
+    let reqSkills: string[] = [];
     if (input.requirementId) {
-      const reqDoc = await JobRequirement.findOne({_id:input.requirementId,agencyId,status:'active'}).select('title').lean<any>();
+      const reqDoc = await JobRequirement.findOne({ _id: input.requirementId, agencyId, status: 'active' })
+        .select('title description mandatorySkills')
+        .lean<any>();
       if (!reqDoc) throw new AiCeoError('Select an active agency requirement.');
       reqTitle = reqDoc.title || '';
+      reqDesc = String(reqDoc.description || '').slice(0, 600);
+      reqSkills = Array.isArray(reqDoc.mandatorySkills) ? reqDoc.mandatorySkills.slice(0, 10) : [];
     }
-    if(!input.assignmentTitle?.trim()) throw new AiCeoError('Enter the assignment.');
-    const tagIds = Array.isArray(input.taggedEmployeeIds) && input.taggedEmployeeIds.length > 0
-      ? input.taggedEmployeeIds
-      : [emp._id.toString()];
-    const taggedEmps = await AiCeoEmployeeProfile.find({
-      _id: { $in: tagIds },
-      agencyId: new mongoose.Types.ObjectId(agencyId),
-      active: true,
-    }).select('_id fullName').lean();
+    if (!input.assignmentTitle?.trim()) throw new AiCeoError('Enter the assignment.');
 
     return AiCeoManagerAssignment.create({
-      agencyId: new mongoose.Types.ObjectId(agencyId),
+      agencyId: agencyObjId,
       assignedDate: today,
-      managerName: String(input.managerName || emp.reportingManagerName || 'Manager').trim(),
-      assigneeEmployeeId: emp._id,
-      assigneeName: emp.fullName,
+      managerName: String(input.managerName || primaryEmp.reportingManagerName || 'Manager').trim(),
+      assigneeEmployeeId: primaryEmp._id,
+      assigneeName: primaryEmp.fullName,
       taggedEmployeeIds: taggedEmps.map((t) => t._id),
       taggedEmployeeNames: taggedEmps.map((t) => t.fullName),
-      ...(input.requirementId ? { requirementId: new mongoose.Types.ObjectId(input.requirementId), requirementTitle: reqTitle } : {}),
+      taggedTeamLeadIds: leadDocs.map((l) => l._id),
+      taggedTeamLeadNames: leadDocs.map((l) => l.fullName),
+      ...(input.requirementId
+        ? {
+            requirementId: new mongoose.Types.ObjectId(input.requirementId),
+            requirementTitle: reqTitle,
+            requirementDescription: reqDesc,
+            requirementSkills: reqSkills,
+          }
+        : {}),
       assignmentTitle: String(input.assignmentTitle || '').trim(),
-      targetCount: Math.max(0, Number(input.targetCount ?? emp.dailyTargetCount ?? 1)),
+      targetCount: Math.max(0, Number(input.targetCount ?? primaryEmp.dailyTargetCount ?? 1)),
       teamTargetCount: Math.max(0, Number(input.teamTargetCount || 0)),
       status: 'assigned',
     });
