@@ -19,7 +19,7 @@ describe('Workezzy 3.0 Phase 3 — AI CEO for Agency Owners', () => {
     await User.collection.insertOne({_id:changedBy,agencyId,email,status:'active',isVerified:true} as any);
     const employee=await AiCeoService.upsertEmployee(String(agencyId),{email,fullName:'Team member',department:'recruitment',roleTitle:'Consultant',dailyTargetMetric:'CVs submitted',dailyTargetCount:1});
     const event={agencyId,changedBy,semanticCategory:'submitted',candidateAssociationId:'one',requirementId:new mongoose.Types.ObjectId(),occurredAt:new Date()};
-    await OutcomeEvent.collection.insertMany([{...event},{...event}] as any);
+    await OutcomeEvent.collection.insertMany([{...event,eventKey:'evt-1'},{...event,eventKey:'evt-2'}] as any);
     const submit=(achievedCount:number)=>AiCeoService.submitEmployeeStandup(String(agencyId),{employeeId:String(employee._id),completedSummary:'Submitted',achievedCount});
     const check=await submit(2);
     expect(check.ceoFeedbackType).toBe('question');

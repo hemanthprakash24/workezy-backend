@@ -242,6 +242,9 @@ export class AiCeoService {
       history:await history(agencyId),requirements:await openRequirements(agencyId),
       companyPulse: {
         headcount: employees.length,
+        teamHandlingCount: employees.filter((e: any) => e.isTeamHandling || e.contributorType === 'team_lead').length,
+        icCount: employees.filter((e: any) => !e.isTeamHandling && e.contributorType !== 'team_lead').length,
+        clientsHandled: Array.from(new Set(employees.flatMap((e: any) => Array.isArray(e.clientsHandled) ? e.clientsHandled : []))),
         totalMonthlyPayrollRupees,
         totalLeadsBroughtToday,
         totalSubmissionsToday,
@@ -272,14 +275,18 @@ export class AiCeoService {
       responsibilities?: string;
       managerId?:string;
       reportingManagerName?: string;
+      contributorType?: 'ic' | 'team_lead';
+      isTeamHandling?: boolean;
+      clientsHandled?: string[];
       monthlySalaryRupees?: number;
       dailyTargetMetric?: string;
       dailyTargetCount?: number;
+      teamDailyTargetCount?: number;
     }
   ) {
     await this.assertEnabled();
     if(!Number.isFinite(input.monthlySalaryRupees??0)||(input.monthlySalaryRupees??0)<0 ||
-      !Number.isSafeInteger(input.dailyTargetCount??1)||(input.dailyTargetCount??1)<1) throw new AiCeoError('Check salary and target.');
+      !Number.isSafeInteger(input.dailyTargetCount??1)||(input.dailyTargetCount??1)<0) throw new AiCeoError('Check salary and target.');
     const cleanEmail = String(input.email || '').trim().toLowerCase();
     if (!cleanEmail || !input.fullName?.trim() || !input.roleTitle?.trim()) {
       throw new AiCeoError('Employee fullName, email, and roleTitle are required.', 400, 'INVALID_EMPLOYEE');
@@ -288,7 +295,12 @@ export class AiCeoService {
     const self=rows.find(r=>r.email===cleanEmail);
     const managerId=input.managerId===undefined?self?.managerId?.toString():String(input.managerId||'');
     validateParent(rows,String(self?._id),managerId);
-    const manager=rows.find(r=>String(r._id)===managerId);
+    const manager=rows.find(r=>String(r._id)===managerId) || rows.find(r=>r.fullName.toLowerCase()===String(input.reportingManagerName||'').trim().toLowerCase());
+    const contributorType = input.contributorType === 'team_lead' ? 'team_lead' : 'ic';
+    const isTeamHandling = Boolean(input.isTeamHandling ?? contributorType === 'team_lead');
+    const clientsHandled = Array.isArray(input.clientsHandled)
+      ? input.clientsHandled.map((c) => String(c).trim()).filter(Boolean)
+      : [];
     return AiCeoEmployeeProfile.findOneAndUpdate(
       { agencyId: new mongoose.Types.ObjectId(agencyId), email: cleanEmail },
       {
@@ -297,10 +309,14 @@ export class AiCeoService {
           department: input.department,
           roleTitle: input.roleTitle.trim(),
           responsibilities: String(input.responsibilities || '').trim(),
-          managerId:manager?._id||null,reportingManagerName:manager?.fullName||'Director',
+          managerId:manager?._id||null,reportingManagerName:manager?.fullName||String(input.reportingManagerName||'Director').trim(),
+          contributorType,
+          isTeamHandling,
+          clientsHandled,
           monthlySalaryRupees: Math.max(0, Number(input.monthlySalaryRupees || 0)),
-          dailyTargetMetric: String(input.dailyTargetMetric || 'Daily Deliverables').trim(),
-          dailyTargetCount: Math.max(1, Number(input.dailyTargetCount || 1)),
+          dailyTargetMetric: String(input.dailyTargetMetric || 'CVs Submitted').trim(),
+          dailyTargetCount: Math.max(0, Number(input.dailyTargetCount ?? 1)),
+          teamDailyTargetCount: Math.max(0, Number(input.teamDailyTargetCount || 0)),
           active: true,
         },
       },
@@ -313,9 +329,11 @@ export class AiCeoService {
     input: {
       managerName: string;
       assigneeEmployeeId: string;
+      taggedEmployeeIds?: string[];
       requirementId?: string;
       assignmentTitle: string;
       targetCount?: number;
+      teamTargetCount?: number;
     }
   ) {
     await this.assertEnabled();
@@ -327,18 +345,34 @@ export class AiCeoService {
     if (!emp) throw new AiCeoError('Assigned employee not found.', 404, 'EMPLOYEE_NOT_FOUND');
 
     const today = todayIST();
-    if(input.requirementId && !await JobRequirement.exists({_id:input.requirementId,agencyId,status:'active'}))
-      throw new AiCeoError('Select an active agency requirement.');
+    let reqTitle = '';
+    if (input.requirementId) {
+      const reqDoc = await JobRequirement.findOne({_id:input.requirementId,agencyId,status:'active'}).select('title').lean<any>();
+      if (!reqDoc) throw new AiCeoError('Select an active agency requirement.');
+      reqTitle = reqDoc.title || '';
+    }
     if(!input.assignmentTitle?.trim()) throw new AiCeoError('Enter the assignment.');
+    const tagIds = Array.isArray(input.taggedEmployeeIds) && input.taggedEmployeeIds.length > 0
+      ? input.taggedEmployeeIds
+      : [emp._id.toString()];
+    const taggedEmps = await AiCeoEmployeeProfile.find({
+      _id: { $in: tagIds },
+      agencyId: new mongoose.Types.ObjectId(agencyId),
+      active: true,
+    }).select('_id fullName').lean();
+
     return AiCeoManagerAssignment.create({
       agencyId: new mongoose.Types.ObjectId(agencyId),
       assignedDate: today,
       managerName: String(input.managerName || emp.reportingManagerName || 'Manager').trim(),
       assigneeEmployeeId: emp._id,
       assigneeName: emp.fullName,
-      ...(input.requirementId ? { requirementId: new mongoose.Types.ObjectId(input.requirementId) } : {}),
+      taggedEmployeeIds: taggedEmps.map((t) => t._id),
+      taggedEmployeeNames: taggedEmps.map((t) => t.fullName),
+      ...(input.requirementId ? { requirementId: new mongoose.Types.ObjectId(input.requirementId), requirementTitle: reqTitle } : {}),
       assignmentTitle: String(input.assignmentTitle || '').trim(),
-      targetCount: Math.max(1, Number(input.targetCount || emp.dailyTargetCount || 1)),
+      targetCount: Math.max(0, Number(input.targetCount ?? emp.dailyTargetCount ?? 1)),
+      teamTargetCount: Math.max(0, Number(input.teamTargetCount || 0)),
       status: 'assigned',
     });
   }
@@ -352,6 +386,8 @@ export class AiCeoService {
       achievedCount: number;
       leadsBroughtCount?: number;
       submissionsCount?: number;
+      atsDiscrepancyReason?: string;
+      visibleToSuperior?: boolean;
       blockers?: string;
     }
   ) {
@@ -396,18 +432,26 @@ export class AiCeoService {
     if(mismatch){
       ceoEvaluation='review';
       ceoFeedbackType='question';
-      ceoMessage='Thanks for your update. Can we check the recorded activity together before assessing the target?';
+      ceoMessage='ATS Discrepancy Detected: Please explain the difference between your EOD count and Workezzy ATS records so your reporting lead can review.';
     }
+    const claimedSubs = Math.max(0, Number(input.submissionsCount || 0));
+    const atsVerified = Number((evidence as any)?.atsCount ?? (evidence as any)?.submissions ?? 0);
+    const atsDiscrepancyCount = mismatch ? claimedSubs - atsVerified : 0;
     return AiCeoDailyStandup.findOneAndUpdate(
       { agencyId: new mongoose.Types.ObjectId(agencyId), standupDate: today, employeeId: emp._id },
       {
         $set: {
           employeeName: emp.fullName,
           department: emp.department,
+          reportingManagerName: emp.reportingManagerName,
+          visibleToSuperior: Boolean(input.visibleToSuperior),
           completedSummary: String(input.completedSummary || '').trim(),
           achievedCount: achieved,
           leadsBroughtCount: Math.max(0, Number(input.leadsBroughtCount || 0)),
-          submissionsCount: Math.max(0, Number(input.submissionsCount || 0)),
+          submissionsCount: claimedSubs,
+          atsVerifiedSubmissionsCount: atsVerified,
+          atsDiscrepancyCount,
+          atsDiscrepancyReason: input.atsDiscrepancyReason ? String(input.atsDiscrepancyReason).trim() : undefined,
           blockers: input.blockers ? String(input.blockers).trim() : undefined,
           ceoEvaluation,
           ceoFeedbackType,

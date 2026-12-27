@@ -140,11 +140,15 @@ export interface IAiCeoEmployeeProfile extends Document {
   department: AiCeoDepartment;
   roleTitle: string;
   responsibilities: string;
-  managerId?: mongoose.Types.ObjectId|null;
+  managerId?: mongoose.Types.ObjectId | null;
   reportingManagerName: string;
+  contributorType: 'ic' | 'team_lead';
+  isTeamHandling: boolean;
+  clientsHandled: string[];
   monthlySalaryRupees: number;
   dailyTargetMetric: string;
   dailyTargetCount: number;
+  teamDailyTargetCount?: number;
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -165,9 +169,13 @@ const AiCeoEmployeeProfileSchema = new Schema<IAiCeoEmployeeProfile>(
     responsibilities: { type: String, default: '' },
     managerId:{type:Schema.Types.ObjectId,ref:'AiCeoEmployeeProfile',default:null},
     reportingManagerName: { type: String, default: 'Founder / CEO' },
+    contributorType: { type: String, enum: ['ic', 'team_lead'], default: 'ic' },
+    isTeamHandling: { type: Boolean, default: false },
+    clientsHandled: { type: [String], default: [] },
     monthlySalaryRupees: { type: Number, default: 0, min: 0 },
-    dailyTargetMetric: { type: String, default: 'Daily Deliverables' },
-    dailyTargetCount: { type: Number, default: 1, min: 1 },
+    dailyTargetMetric: { type: String, default: 'CVs Submitted' },
+    dailyTargetCount: { type: Number, default: 1, min: 0 },
+    teamDailyTargetCount: { type: Number, default: 0, min: 0 },
     active: { type: Boolean, default: true },
   },
   { timestamps: true }
@@ -185,9 +193,13 @@ export interface IAiCeoManagerAssignment extends Document {
   managerName: string;
   assigneeEmployeeId: mongoose.Types.ObjectId;
   assigneeName: string;
+  taggedEmployeeIds: mongoose.Types.ObjectId[];
+  taggedEmployeeNames: string[];
   requirementId?: mongoose.Types.ObjectId;
+  requirementTitle?: string;
   assignmentTitle: string;
   targetCount: number;
+  teamTargetCount?: number;
   status: 'assigned' | 'in_progress' | 'completed' | 'missed';
   createdAt: Date;
   updatedAt: Date;
@@ -200,9 +212,13 @@ const AiCeoManagerAssignmentSchema = new Schema<IAiCeoManagerAssignment>(
     managerName: { type: String, required: true, trim: true },
     assigneeEmployeeId: { type: Schema.Types.ObjectId, ref: 'AiCeoEmployeeProfile', required: true },
     assigneeName: { type: String, required: true },
+    taggedEmployeeIds: { type: [Schema.Types.ObjectId], ref: 'AiCeoEmployeeProfile', default: [] },
+    taggedEmployeeNames: { type: [String], default: [] },
     requirementId: { type: Schema.Types.ObjectId, ref: 'JobRequirement' },
+    requirementTitle: { type: String },
     assignmentTitle: { type: String, required: true, trim: true },
-    targetCount: { type: Number, default: 1, min: 1 },
+    targetCount: { type: Number, default: 1, min: 0 },
+    teamTargetCount: { type: Number, default: 0, min: 0 },
     status: { type: String, enum: ['assigned', 'in_progress', 'completed', 'missed'], default: 'assigned' },
   },
   { timestamps: true }
@@ -222,6 +238,11 @@ export interface IAiCeoDailyStandup extends Document {
   achievedCount: number;
   leadsBroughtCount: number;
   submissionsCount: number;
+  atsVerifiedSubmissionsCount: number;
+  atsDiscrepancyCount: number;
+  atsDiscrepancyReason?: string;
+  reportingManagerName?: string;
+  visibleToSuperior: boolean;
   blockers?: string;
   ceoEvaluation: 'exceeded' | 'met' | 'missed' | 'review';
   ceoFeedbackType: 'appreciation' | 'question' | 'on_track';
@@ -249,6 +270,11 @@ const AiCeoDailyStandupSchema = new Schema<IAiCeoDailyStandup>(
     achievedCount: { type: Number, default: 0, min: 0 },
     leadsBroughtCount: { type: Number, default: 0, min: 0 },
     submissionsCount: { type: Number, default: 0, min: 0 },
+    atsVerifiedSubmissionsCount: { type: Number, default: 0, min: 0 },
+    atsDiscrepancyCount: { type: Number, default: 0 },
+    atsDiscrepancyReason: { type: String },
+    reportingManagerName: { type: String },
+    visibleToSuperior: { type: Boolean, default: false },
     blockers: { type: String },
     ceoEvaluation: { type: String, enum: ['exceeded', 'met', 'missed','review'], required: true },
     ceoFeedbackType: { type: String, enum: ['appreciation', 'question', 'on_track'], required: true },
