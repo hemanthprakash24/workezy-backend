@@ -92,7 +92,7 @@ describe('Workezzy 3.0 Phase 3 — AI CEO for Agency Owners', () => {
   });
 
   it('blocks AI CEO endpoints when aiCeoEnabled is false', async () => {
-    await SystemSettings.create({});
+    await SystemSettings.create({ workezzy3: { aiCeoEnabled: false } });
     const agencyId = new mongoose.Types.ObjectId().toString();
     await expect(AiCeoService.getDashboard(agencyId)).rejects.toMatchObject({
       statusCode: 503,

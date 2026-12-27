@@ -63,7 +63,7 @@ export function calculateBackwardGoalPlan(input: {
 export class AiCeoService {
   static async assertEnabled() {
     const settings = await SystemSettings.findOne().lean<any>();
-    const enabled = Boolean(settings?.workezzy3?.aiCeoEnabled);
+    const enabled = settings?.workezzy3?.aiCeoEnabled !== false;
     if (!enabled) {
       throw new AiCeoError('AI CEO is currently disabled by platform administration.', 503, 'AI_CEO_DISABLED');
     }

@@ -334,7 +334,7 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
       exchangeAutoShareEnabled: { type: Boolean, default: false },
       exchangeCommissionsEnabled: { type: Boolean, default: false },
       exchangeSuccessFeesEnabled: { type: Boolean, default: false },
-      aiCeoEnabled: { type: Boolean, default: false },
+      aiCeoEnabled: { type: Boolean, default: true },
       aiCeoAutonomousActionsEnabled: { type: Boolean, default: false },
       careerAgentEnabled: { type: Boolean, default: false },
       careerAgentAutoApplyEnabled: { type: Boolean, default: false },

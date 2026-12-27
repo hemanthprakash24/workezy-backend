@@ -77,11 +77,11 @@ describe('Workezzy 3.0 Phase 2 — Workezzy Exchange', () => {
     return ExchangeService.publishRequirement(ownerAgencyId.toString(), reqDoc._id.toString());
   }
 
-  it('defaults all Workezzy 3.0 flags to false on fresh SystemSettings', async () => {
+  it('defaults Workezzy Exchange and Career Agent flags to false on fresh SystemSettings (AI CEO enabled)', async () => {
     await SystemSettings.deleteMany({});
     const fresh = await SystemSettings.create({});
     expect(fresh.workezzy3?.exchangeEnabled).toBe(false);
-    expect(fresh.workezzy3?.aiCeoEnabled).toBe(false);
+    expect(fresh.workezzy3?.aiCeoEnabled).toBe(true);
     expect(fresh.workezzy3?.careerAgentEnabled).toBe(false);
     expect(fresh.workezzy3?.exchangeSuccessFeesEnabled).toBe(false);
   });
