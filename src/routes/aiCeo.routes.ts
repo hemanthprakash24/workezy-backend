@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import {executiveInsights} from '../services/executiveInsights.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
 import { ROLES } from '../config/constants.js';
 import { AiCeoError, AiCeoService } from '../services/aiCeoService.js';
@@ -62,6 +63,13 @@ router.use(requireAuth,async(req:AuthenticatedRequest,res,next)=>{
     if(org && String(org.owner)!==u.userId) return res.sendStatus(403);
     next();
   } catch(e){next(e)}
+});
+router.get('/executive-insights',async(req:AuthenticatedRequest,res,next)=>{
+  try {
+    await AiCeoService.assertEnabled();
+    res.set('Cache-Control','private, no-store');
+    return res.json(await executiveInsights(req.user!.agencyId!));
+  } catch(err){return handleError(res,err,next)}
 });
 router.post('/team/:userId/reply',async(req:AuthenticatedRequest,res,next)=>{
   try{
