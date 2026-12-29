@@ -230,3 +230,159 @@ export function generateRecoveryAndCompliancePlan(input: {
 export function createDeterministicAgentTokenHash(secret: string): string {
   return createHash('sha256').update(secret || randomUUID()).digest('hex');
 }
+
+export interface PostureFinding {
+  controlId: string;
+  severity: 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  message: string;
+}
+
+/**
+ * Evaluates network telemetry for NG-004, NG-008, NG-010, NG-011, and NG-015.
+ */
+export function evaluateNetworkSecurityPosture(input: {
+  destinationIp?: string;
+  maliciousIpBlocklist?: string[];
+  outboundBytesMb?: number;
+  destinationPort?: number;
+  dnsServers?: string[];
+  approvedDnsServers?: string[];
+  dnsMismatchDetected?: boolean;
+  failedConnectionsPerMin?: number;
+  portScanDetected?: boolean;
+  outboundPayloadText?: string;
+  unencryptedSensitiveTransfer?: boolean;
+}) {
+  const findings: PostureFinding[] = [];
+  const blocklist = new Set((input.maliciousIpBlocklist || ['185.220.101.1', '45.155.205.99']).map((ip) => ip.trim()));
+
+  if (input.destinationIp && blocklist.has(input.destinationIp.trim())) {
+    findings.push({ controlId: 'NG-004', severity: 'CRITICAL', message: `Malicious IP reputation match: ${input.destinationIp}` });
+  }
+  const riskyPorts = new Set([1337, 4444, 6667, 31337]);
+  if ((input.outboundBytesMb || 0) >= 500 || (input.destinationPort && riskyPorts.has(input.destinationPort))) {
+    findings.push({ controlId: 'NG-008', severity: 'HIGH', message: 'Suspicious outbound traffic volume or non-standard C2 port' });
+  }
+  if (
+    input.dnsMismatchDetected ||
+    (input.dnsServers?.length &&
+      input.approvedDnsServers?.length &&
+      input.dnsServers.some((d) => !input.approvedDnsServers!.includes(d)))
+  ) {
+    findings.push({ controlId: 'NG-010', severity: 'CRITICAL', message: 'DNS hijacking risk: unapproved resolver or response mismatch' });
+  }
+  if (input.portScanDetected || (input.failedConnectionsPerMin || 0) >= 50) {
+    findings.push({ controlId: 'NG-011', severity: 'HIGH', message: 'Network anomaly: port scan or connection-failure spike detected' });
+  }
+  const payload = input.outboundPayloadText || '';
+  if (
+    input.unencryptedSensitiveTransfer ||
+    /\b[A-Z]{5}\d{4}[A-Z]\b|\b\d{4}\s?\d{4}\s?\d{4}\b|sk_live_[a-zA-Z0-9]+/.test(payload)
+  ) {
+    findings.push({ controlId: 'NG-015', severity: 'CRITICAL', message: 'Network-level DLP alert: sensitive identifier or secret in outbound traffic' });
+  }
+
+  return {
+    decision: findings.length > 0 ? ('RESTRICT' as const) : ('ALLOW' as const),
+    matchedControlIds: [...new Set(findings.map((f) => f.controlId))],
+    findings,
+  };
+}
+
+/**
+ * Evaluates cloud, container, database, and dependency posture for CG-001..CG-012.
+ */
+export function evaluateCloudAndWorkloadPosture(input: {
+  providers?: string[];
+  rootMfaEnabled?: boolean;
+  cloudTrailEnabled?: boolean;
+  vpcFlowLogsEnabled?: boolean;
+  wildcardAdminPoliciesCount?: number;
+  staleAccessKeysCount?: number;
+  privilegedContainersCount?: number;
+  rootContainerUser?: boolean;
+  unscannedImagesCount?: number;
+  publicDbPortExposed?: boolean;
+  dbTlsEnabled?: boolean;
+  unmonitoredWorkloadsCount?: number;
+  immutableSnapshotsEnabled?: boolean;
+  criticalVulnerableDependenciesCount?: number;
+  cisBenchmarkFailuresCount?: number;
+}) {
+  const findings: PostureFinding[] = [];
+
+  if (input.rootMfaEnabled === false) {
+    findings.push({ controlId: 'CG-001', severity: 'CRITICAL', message: 'Cloud root account MFA is disabled' });
+  }
+  if (input.cloudTrailEnabled === false || input.vpcFlowLogsEnabled === false) {
+    findings.push({ controlId: 'CG-002', severity: 'HIGH', message: 'Cloud infrastructure audit or VPC flow logging is disabled' });
+  }
+  if ((input.wildcardAdminPoliciesCount || 0) > 0 || (input.staleAccessKeysCount || 0) > 0) {
+    findings.push({ controlId: 'CG-004', severity: 'HIGH', message: 'Over-privileged wildcard IAM policy or stale access keys detected' });
+  }
+  if ((input.privilegedContainersCount || 0) > 0 || input.rootContainerUser || (input.unscannedImagesCount || 0) > 0) {
+    findings.push({ controlId: 'CG-006', severity: 'HIGH', message: 'Container security violation: privileged/root container or unscanned image' });
+  }
+  if (input.publicDbPortExposed || input.dbTlsEnabled === false) {
+    findings.push({ controlId: 'CG-007', severity: 'CRITICAL', message: 'Database exposure risk: public port open or TLS disabled' });
+  }
+  if ((input.unmonitoredWorkloadsCount || 0) > 0) {
+    findings.push({ controlId: 'CG-008', severity: 'MEDIUM', message: 'Unmonitored cloud workloads detected' });
+  }
+  if (input.immutableSnapshotsEnabled === false) {
+    findings.push({ controlId: 'CG-009', severity: 'HIGH', message: 'Cloud ransomware protection gap: immutable snapshots disabled' });
+  }
+  if ((input.criticalVulnerableDependenciesCount || 0) > 0) {
+    findings.push({ controlId: 'CG-010', severity: 'CRITICAL', message: 'Critical vulnerable software dependencies detected' });
+  }
+  if ((input.cisBenchmarkFailuresCount || 0) > 0) {
+    findings.push({ controlId: 'CG-011', severity: 'HIGH', message: 'Cloud configuration compliance failures detected' });
+  }
+
+  const matched = [...new Set(findings.map((f) => f.controlId))];
+  const postureScore = Math.max(0, 100 - findings.length * 10);
+  return {
+    controlDashboardId: 'CG-012',
+    providersChecked: input.providers?.length ? input.providers : ['aws'],
+    postureScore,
+    compliant: findings.length === 0,
+    matchedControlIds: findings.length === 0 ? ['CG-012'] : [...matched, 'CG-012'],
+    findings,
+  };
+}
+
+/**
+ * Evaluates software distribution, agent anti-tampering, and supply-chain integrity (PS-007, PS-008, PS-010).
+ */
+export function evaluateAgentAndDistributionIntegrity(input: {
+  downloadUrl?: string;
+  artifactSha256?: string;
+  expectedSha256?: string;
+  signatureVerified?: boolean;
+  binaryTampered?: boolean;
+  antiTamperWatchdogActive?: boolean;
+  slsaProvenanceVerified?: boolean;
+  unsignedDependenciesCount?: number;
+}) {
+  const findings: PostureFinding[] = [];
+
+  if (
+    (input.downloadUrl && !input.downloadUrl.startsWith('https://')) ||
+    (input.expectedSha256 && input.artifactSha256 !== input.expectedSha256) ||
+    input.signatureVerified === false
+  ) {
+    findings.push({ controlId: 'PS-007', severity: 'CRITICAL', message: 'Software distribution integrity check failed (URL/SHA-256/signature)' });
+  }
+  if (input.binaryTampered || input.antiTamperWatchdogActive === false) {
+    findings.push({ controlId: 'PS-008', severity: 'CRITICAL', message: 'Agent tampering detected or anti-tamper watchdog inactive' });
+  }
+  if (input.slsaProvenanceVerified === false || (input.unsignedDependenciesCount || 0) > 0) {
+    findings.push({ controlId: 'PS-010', severity: 'HIGH', message: 'Software supply-chain provenance or dependency signature verification failed' });
+  }
+
+  return {
+    trusted: findings.length === 0,
+    matchedControlIds: [...new Set(findings.map((f) => f.controlId))],
+    findings,
+  };
+}

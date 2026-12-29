@@ -218,3 +218,126 @@ export function detectRansomwareBehavior(telemetry: {
     indicators,
   };
 }
+
+export interface EndpointManifestFinding {
+  controlId: string;
+  severity: 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  message: string;
+}
+
+/**
+ * Deterministic endpoint manifest & telemetry evaluator for DE-006, DE-008, DE-009,
+ * DE-011, DE-012, DE-014, and DE-015.
+ */
+export function evaluateEndpointThreatManifest(input: {
+  processName?: string;
+  binaryPath?: string;
+  commandLine?: string;
+  signedBinary?: boolean;
+  remoteAccessApproved?: boolean;
+  cpuUsagePct?: number;
+  beaconingIntervalSec?: number;
+  knownBotnetFamily?: string;
+  extensionId?: string;
+  extensionPermissions?: string[];
+  extensionVerified?: boolean;
+  installedSoftware?: string[];
+  approvedSoftwareList?: string[];
+}) {
+  const findings: EndpointManifestFinding[] = [];
+  const proc = (input.processName || '').toLowerCase();
+  const cmd = (input.commandLine || '').toLowerCase();
+  const binPath = (input.binaryPath || '').toLowerCase();
+
+  // DE-006: Trojan detection
+  if (
+    /svchost32|csrss_update|winlogon_helper|dropper/.test(proc) ||
+    /(certutil\s+-urlcache|bitsadmin\s+\/transfer|mshta\s+https?:|powershell\s+-enc)/i.test(cmd)
+  ) {
+    findings.push({
+      controlId: 'DE-006',
+      severity: 'CRITICAL',
+      message: 'Trojan dropper or masqueraded system process indicator detected',
+    });
+  }
+
+  // DE-008: Suspicious application detection
+  if (
+    input.signedBinary === false &&
+    (/(appdata\\local\\temp|\\temp\\|\/tmp\/|\/dev\/shm\/)/i.test(binPath) || proc.length > 0)
+  ) {
+    findings.push({
+      controlId: 'DE-008',
+      severity: 'HIGH',
+      message: 'Unsigned application executing from untrusted or temporary path',
+    });
+  }
+
+  // DE-009: Remote-access application abuse detection
+  if (
+    input.remoteAccessApproved !== true &&
+    /(anydesk|teamviewer|ammyy|rustdesk|screenconnect|ngrok)/i.test(`${proc} ${cmd} ${binPath}`)
+  ) {
+    findings.push({
+      controlId: 'DE-009',
+      severity: 'HIGH',
+      message: 'Unapproved remote-access tool execution detected',
+    });
+  }
+
+  // DE-011: Cryptojacking detection
+  if (
+    /(xmrig|minerd|coinhive|stratum\+tcp:\/\/|cryptonight)/i.test(`${proc} ${cmd}`) ||
+    ((input.cpuUsagePct || 0) >= 90 && /worker|miner/i.test(proc))
+  ) {
+    findings.push({
+      controlId: 'DE-011',
+      severity: 'HIGH',
+      message: 'Cryptojacking miner signature or sustained mining CPU burst detected',
+    });
+  }
+
+  // DE-012: Botnet detection
+  if (
+    Boolean(input.knownBotnetFamily) ||
+    (input.beaconingIntervalSec !== undefined && input.beaconingIntervalSec > 0 && input.beaconingIntervalSec <= 60 && /irc|tor|c2/i.test(cmd))
+  ) {
+    findings.push({
+      controlId: 'DE-012',
+      severity: 'CRITICAL',
+      message: `Botnet C2 beaconing indicator detected${input.knownBotnetFamily ? ` (${input.knownBotnetFamily})` : ''}`,
+    });
+  }
+
+  // DE-014: Malicious browser extension detection
+  const perms = (input.extensionPermissions || []).map((p) => p.toLowerCase());
+  const hasBroadHost = perms.includes('<all_urls>') || perms.includes('*://*/*');
+  const hasSensitiveApi = perms.some((p) => ['webrequestblocking', 'cookies', 'clipboardread', 'nativemessaging'].includes(p));
+  if (input.extensionVerified === false || (hasBroadHost && hasSensitiveApi)) {
+    findings.push({
+      controlId: 'DE-014',
+      severity: 'HIGH',
+      message: `Risky or unverified browser extension manifest${input.extensionId ? ` (${input.extensionId})` : ''}`,
+    });
+  }
+
+  // DE-015: Unauthorized software installation alerts
+  if (input.installedSoftware?.length && input.approvedSoftwareList) {
+    const approved = new Set(input.approvedSoftwareList.map((s) => s.trim().toLowerCase()));
+    const unauthorized = input.installedSoftware.filter((s) => !approved.has(s.trim().toLowerCase()));
+    if (unauthorized.length > 0) {
+      findings.push({
+        controlId: 'DE-015',
+        severity: 'MEDIUM',
+        message: `Unauthorized software installed: ${unauthorized.join(', ')}`,
+      });
+    }
+  }
+
+  return {
+    status: findings.length > 0 ? ('THREAT_DETECTED' as const) : ('CLEAN' as const),
+    clean: findings.length === 0,
+    matchedControlIds: [...new Set(findings.map((f) => f.controlId))],
+    findings,
+  };
+}

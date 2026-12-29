@@ -251,3 +251,177 @@ export const CyberLearningScheduler = model(
     { timestamps: true },
   ),
 );
+
+export async function runPersistentLearningCycle(input: {
+  key?: string;
+  feedSource: string;
+  commerciallyPermitted: boolean;
+  simulateFeedFailure?: boolean;
+  feedItems: Array<{ id?: string; indicator: string; category?: string; severity?: string }>;
+  benignDataset: string[];
+  maliciousValidationDataset?: string[];
+}) {
+  const key = input.key || 'default';
+  if (!input.commerciallyPermitted) {
+    return {
+      ok: false as const,
+      reason: 'FEED_NOT_COMMERCIALLY_PERMITTED',
+      preserved: true,
+      rolledBack: false,
+      activeDomains: [] as string[],
+    };
+  }
+
+  const existing = await CyberLearningState.findOne({ key }).lean();
+  const previousVersion = existing?.highestVersion || 0;
+  const previousDomains = existing?.activeDomains || [];
+
+  if (input.simulateFeedFailure) {
+    await CyberLearningScheduler.findOneAndUpdate(
+      { key },
+      {
+        $set: { lastRunAt: new Date(), lastError: 'Upstream threat feed unavailable' },
+        $inc: { consecutiveFailures: 1, totalRuns: 1 },
+      },
+      { upsert: true, new: true },
+    );
+    await CyberLearningState.findOneAndUpdate(
+      { key },
+      { $set: { lastAction: 'FEED_FAILED_PRESERVED' } },
+      { upsert: true },
+    );
+    return {
+      ok: false as const,
+      reason: 'FEED_UNAVAILABLE',
+      preserved: true,
+      rolledBack: false,
+      version: previousVersion,
+      activeDomains: previousDomains,
+    };
+  }
+
+  const normalized = normalizeThreatAdvisories(
+    input.feedItems.map((item, idx) => ({
+      id: item.id || `adv-${idx + 1}`,
+      indicator: item.indicator,
+      category: item.category || 'phishing',
+      severity: item.severity || 'high',
+    })),
+  );
+
+  const accepted: string[] = [];
+  const rejected: string[] = [];
+  const maliciousSamples = input.maliciousValidationDataset?.length
+    ? input.maliciousValidationDataset
+    : normalized.map((n) => n.indicator);
+
+  for (const item of normalized) {
+    const check = generateAndValidateCandidateRule(maliciousSamples, input.benignDataset, item.indicator);
+    if (check.valid) accepted.push(item.indicator);
+    else rejected.push(item.indicator);
+  }
+
+  const mergedDomains = [...new Set([...previousDomains, ...accepted])].sort();
+  const outcomes = [
+    ...input.benignDataset.map((b) => ({
+      expectedThreat: false,
+      detectedThreat: mergedDomains.some((d) => b.toLowerCase().includes(d)),
+    })),
+    ...maliciousSamples.map((m) => ({
+      expectedThreat: true,
+      detectedThreat: mergedDomains.some((d) => m.toLowerCase().includes(d)),
+    })),
+  ];
+  const effectiveness = trackDetectionEffectiveness(outcomes);
+
+  if (effectiveness.fp > 0) {
+    await CyberLearningState.findOneAndUpdate(
+      { key },
+      { $set: { activeDomains: previousDomains, highestVersion: previousVersion, lastAction: 'ROLLED_BACK' } },
+      { upsert: true },
+    );
+    return {
+      ok: false as const,
+      reason: 'FALSE_POSITIVE_ROLLBACK',
+      preserved: true,
+      rolledBack: true,
+      version: previousVersion,
+      activeDomains: previousDomains,
+      accepted,
+      rejected,
+      effectiveness,
+    };
+  }
+
+  const nextVersion = previousVersion + 1;
+  await CyberLearningState.findOneAndUpdate(
+    { key },
+    {
+      $set: {
+        highestVersion: nextVersion,
+        activeDomains: mergedDomains,
+        pendingDomains: [],
+        hasPending: false,
+        lastAction: 'PERSISTENT_CYCLE_PROMOTED',
+      },
+    },
+    { upsert: true, new: true },
+  );
+  await CyberLearningScheduler.findOneAndUpdate(
+    { key },
+    {
+      $set: {
+        lastRunAt: new Date(),
+        consecutiveFailures: 0,
+        lastError: '',
+      },
+      $inc: { totalRuns: 1 },
+    },
+    { upsert: true, new: true },
+  );
+
+  const signedBundle = signRuleDistributionBundle({ version: nextVersion, activeDomains: mergedDomains });
+  return {
+    ok: true as const,
+    preserved: false,
+    rolledBack: false,
+    version: nextVersion,
+    previousVersion,
+    accepted,
+    rejected,
+    activeDomains: mergedDomains,
+    effectiveness,
+    signedBundle,
+  };
+}
+
+export async function startCyberLearningScheduler(options: {
+  key?: string;
+  intervalMs?: number;
+  onCycle?: () => Promise<unknown>;
+}) {
+  const key = options.key || 'default';
+  const intervalMs = Math.max(1000, options.intervalMs ?? 3600000);
+  await CyberLearningScheduler.findOneAndUpdate(
+    { key },
+    {
+      $set: {
+        enabled: true,
+        intervalMinutes: Math.max(1, Math.round(intervalMs / 60000)),
+        nextRunAt: new Date(Date.now() + intervalMs),
+      },
+    },
+    { upsert: true, new: true },
+  );
+  const timer = setInterval(() => {
+    if (options.onCycle) {
+      void options.onCycle().catch(() => undefined);
+    }
+  }, intervalMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  return {
+    key,
+    intervalMs,
+    stop: () => clearInterval(timer),
+  };
+}

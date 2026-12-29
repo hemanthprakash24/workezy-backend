@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import express from 'express';
 import request from 'supertest';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, generateKeyPairSync } from 'node:crypto';
 import routes from '../routes/cyberShield.routes.js';
 import { Organization } from '../models/Organization.js';
 import { User } from '../models/User.js';
@@ -11,7 +11,15 @@ import { generateToken } from '../utils/jwt.js';
 import { applySettlement, CyberAuditLog } from '../services/cyberLicensing.js';
 import { CyberEncryptedBackup } from '../services/cyberBackup.js';
 import { EICAR_TEST_SIGNATURE } from '../services/cyberEndpoint.js';
-import { verifyRuleDistributionBundle } from '../services/cyberLearning.js';
+import {
+  CyberLearningScheduler,
+  CyberLearningState,
+  DomainCanary,
+  runPersistentLearningCycle,
+  signReview,
+  startCyberLearningScheduler,
+  verifyRuleDistributionBundle,
+} from '../services/cyberLearning.js';
 
 const app = express().use(express.json()).use('/api/cybershield', routes);
 const oid = () => new mongoose.Types.ObjectId().toString();
@@ -300,4 +308,100 @@ it('runs automatic learning validation cycle with false-positive rejection and s
   // Backup schedule rejects OS/ICS paths and accepts Tally path
   await api(owner).post(`${base}/backups/schedule`).send({ folderPath: 'C:\\Windows\\System32' }).expect(400);
   await api(owner).post(`${base}/backups/schedule`).send({ folderPath: 'D:\\TallyPrime\\Data\\MillFY26', category: 'tally', cadenceHours: 12 }).expect(201);
+});
+
+it('executes 9-step persistent self-learning, Ed25519 distribution, feed-failure preservation, canary rollback & scheduler lifecycle', async () => {
+  await CyberLearningState.deleteMany({ key: 'e2e-9step' });
+  await CyberLearningScheduler.deleteMany({ key: 'e2e-9step' });
+
+  // Step 1: Run initial persistent learning cycle
+  const cycle1 = await runPersistentLearningCycle({
+    key: 'e2e-9step',
+    feedSource: 'cert-in-advisory',
+    commerciallyPermitted: true,
+    feedItems: [{ indicator: 'scam-kyc-one.example', severity: 'high' }],
+    benignDataset: ['workezzy.co.in', 'razorpay.com'],
+    maliciousValidationDataset: ['scam-kyc-one.example'],
+  });
+  expect(cycle1.ok).toBe(true);
+  if (!cycle1.ok) throw new Error('Expected cycle1 ok');
+  expect(cycle1.version).toBe(1);
+  expect(cycle1.activeDomains).toContain('scam-kyc-one.example');
+
+  // Step 2: Verify persisted state and scheduler record in MongoDB
+  const stateDoc = await CyberLearningState.findOne({ key: 'e2e-9step' }).lean();
+  const schedDoc = await CyberLearningScheduler.findOne({ key: 'e2e-9step' }).lean();
+  expect(stateDoc?.highestVersion).toBe(1);
+  expect(schedDoc?.totalRuns).toBe(1);
+
+  // Step 3: Verify signed rule bundle from cycle1
+  expect(cycle1.signedBundle.algorithm).toBe('Ed25519');
+  expect(cycle1.signedBundle.payload.activeDomains).toContain('scam-kyc-one.example');
+
+  // Step 4: Verify client-side Ed25519 verification passes
+  const verified = verifyRuleDistributionBundle(
+    { payload: cycle1.signedBundle.payload, signatureBase64: cycle1.signedBundle.signatureBase64 },
+    cycle1.signedBundle.publicKeySpkiBase64,
+    0,
+  );
+  expect(verified.valid).toBe(true);
+
+  // Step 5: Simulate upstream feed failure -> preserves v1 activeDomains & increments failure count
+  const failed = await runPersistentLearningCycle({
+    key: 'e2e-9step',
+    feedSource: 'cert-in-advisory',
+    commerciallyPermitted: true,
+    simulateFeedFailure: true,
+    feedItems: [],
+    benignDataset: ['workezzy.co.in'],
+  });
+  expect(failed.ok).toBe(false);
+  expect(failed.preserved).toBe(true);
+  expect(failed.activeDomains).toContain('scam-kyc-one.example');
+  const schedAfterFail = await CyberLearningScheduler.findOne({ key: 'e2e-9step' }).lean();
+  expect(schedAfterFail?.consecutiveFailures).toBe(1);
+
+  // Step 6: Run cycle with benign domain mixed in -> rejects benign, promotes valid indicator to v2
+  const cycle2 = await runPersistentLearningCycle({
+    key: 'e2e-9step',
+    feedSource: 'cert-in-advisory',
+    commerciallyPermitted: true,
+    feedItems: [
+      { indicator: 'workezzy.co.in', severity: 'high' },
+      { indicator: 'fake-upi-refund.example', severity: 'critical' },
+    ],
+    benignDataset: ['workezzy.co.in', 'razorpay.com'],
+    maliciousValidationDataset: ['fake-upi-refund.example'],
+  });
+  expect(cycle2.ok).toBe(true);
+  if (!cycle2.ok) throw new Error('Expected cycle2 ok');
+  expect(cycle2.rejected).toContain('workezzy.co.in');
+  expect(cycle2.accepted).toContain('fake-upi-refund.example');
+  expect(cycle2.version).toBe(2);
+
+  // Step 7: Stage signed DomainCanary update, verify canary-only flagging, then trigger false-positive rollback
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const canary = new DomainCanary(publicKey);
+  const signedUpdate = signReview(
+    { version: 1, domains: ['canary-trap.example'], reviewer: 'secops_lead' },
+    ['workezzy.co.in'],
+    privateKey,
+  );
+  canary.stage(signedUpdate);
+  expect(canary.flagged('canary-trap.example', true)).toBe(true);
+  expect(canary.flagged('canary-trap.example', false)).toBe(false);
+  expect(canary.monitor(50, 1)).toBe('ROLLED_BACK');
+  expect(canary.flagged('canary-trap.example', true)).toBe(false);
+
+  // Step 8: Persist rolled-back canary state and reload into a fresh DomainCanary instance
+  await canary.persistState('e2e-canary');
+  const reloadedCanary = new DomainCanary(publicKey);
+  await reloadedCanary.loadState('e2e-canary');
+  expect(reloadedCanary.flagged('canary-trap.example', true)).toBe(false);
+
+  // Step 9: Start and cleanly stop persistent scheduler
+  const scheduler = await startCyberLearningScheduler({ key: 'e2e-9step', intervalMs: 60000 });
+  const activeSched = await CyberLearningScheduler.findOne({ key: 'e2e-9step' }).lean();
+  expect(activeSched?.enabled).toBe(true);
+  scheduler.stop();
 });

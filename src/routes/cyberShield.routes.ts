@@ -9,7 +9,7 @@ import {Notification} from '../models/Notification.js';
 import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergencySos,CyberKillSwitch,recordCyberAudit,policy,isCurrent} from '../services/cyberLicensing.js';
 import {createEncryptedBackup,verifyAndRestoreBackup,CyberEncryptedBackup,CyberBackupSchedule,validateAuthorizedBackupFolder} from '../services/cyberBackup.js';
 import {CyberLearningState,CyberLearningScheduler,normalizeThreatAdvisories,generateAndValidateCandidateRule,trackDetectionEffectiveness,signRuleDistributionBundle} from '../services/cyberLearning.js';
-import {scanBufferWithEndpointEngine,quarantineSuspiciousFile,restoreQuarantinedFile,detectRansomwareBehavior} from '../services/cyberEndpoint.js';
+import {scanBufferWithEndpointEngine,quarantineSuspiciousFile,restoreQuarantinedFile,detectRansomwareBehavior,evaluateEndpointThreatManifest} from '../services/cyberEndpoint.js';
 import {
  evaluateFinancialFraudControls,
  evaluateIdentityThreatControls,
@@ -21,6 +21,9 @@ import {
  inspectApkManifestAndPermissions,
  generateRecoveryAndCompliancePlan,
  createDeterministicAgentTokenHash,
+ evaluateNetworkSecurityPosture,
+ evaluateCloudAndWorkloadPosture,
+ evaluateAgentAndDistributionIntegrity,
 } from '../services/cyberComprehensive.js';
 import {analyze,engineExamples} from '../services/cyberEngines.js';
 import {actionSchema,decideAction} from '../services/cyberAction.js';
@@ -587,6 +590,30 @@ router.post('/cso/continuity-plan',endpoint(async(r,s)=>{
  const hasRestoredTest=(await CyberEncryptedBackup.countDocuments({agencyId:agencyId!,restoreTested:true}))>0;
  const hasIncidentChecklist=(await CyberEmergencySos.countDocuments({agencyId:agencyId!}))>=0;
  return s.json(generateRecoveryAndCompliancePlan({...body,hasEncryptedBackups,hasRestoredTest,hasIncidentChecklist}));
+}));
+router.post('/security/posture-check',endpoint(async(r,s)=>{
+ const {t,member,agencyId,userId}=await context(r);
+ if(!t||!member||!isCurrent(t))return denied(s,'An active paid subscription is required.');
+ const body=z.strictObject({
+  endpoint:z.record(z.string(),z.unknown()).optional(),
+  network:z.record(z.string(),z.unknown()).optional(),
+  cloud:z.record(z.string(),z.unknown()).optional(),
+  agentIntegrity:z.record(z.string(),z.unknown()).optional(),
+ }).parse(r.body);
+ const endpointResult=body.endpoint?evaluateEndpointThreatManifest(body.endpoint as any):null;
+ const networkResult=body.network?evaluateNetworkSecurityPosture(body.network as any):null;
+ const cloudResult=body.cloud?evaluateCloudAndWorkloadPosture(body.cloud as any):null;
+ const agentResult=body.agentIntegrity?evaluateAgentAndDistributionIntegrity(body.agentIntegrity as any):null;
+ const matchedControlIds=[...new Set([
+  ...(endpointResult?.matchedControlIds||[]),
+  ...(networkResult?.matchedControlIds||[]),
+  ...(cloudResult?.matchedControlIds||[]),
+  ...(agentResult?.matchedControlIds||[]),
+ ])];
+ const totalFindings=(endpointResult?.findings.length||0)+(networkResult?.findings.length||0)+(cloudResult?.findings.length||0)+(agentResult?.findings.length||0);
+ const overallStatus=totalFindings>0?'ALERT':'PASS';
+ await recordCyberAudit(userId,'CYBER_POSTURE_CHECK',agencyId,overallStatus,{totalFindings,matchedControlIds});
+ return s.json({overallStatus,endpoint:endpointResult,network:networkResult,cloud:cloudResult,agentIntegrity:agentResult,matchedControlIds,totalFindings});
 }));
 router.get('/rules/bundle',endpoint(async(r,s)=>{
  const {t,member}=await context(r);

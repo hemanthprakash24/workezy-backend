@@ -42,7 +42,7 @@ const inFlightOrders = new Set<string>();
 const ORDER_TTL_MS = 30 * 60 * 1000;
 const MAX_PACKAGES = 100;
 
-async function deliverPackages(...args: Parameters<typeof deliverPaidOrder>) {
+export async function deliverPackages(...args: Parameters<typeof deliverPaidOrder>) {
   const [order] = args;
   // Legacy package orders stored a quantity even though they only charged for one.
   const count = order.metadata?.paidPackageCount ?? 1;
@@ -57,7 +57,7 @@ async function deliverPackages(...args: Parameters<typeof deliverPaidOrder>) {
     const result = await deliverPaidOrder(...args);
     packageIds.push((result.profilePackage ?? result.lot)._id);
   }
-  return { packageIds, count };
+  return { packageIds, count, quantity: count };
 }
 
 async function fulfillPaymentOrder(...args: Parameters<typeof deliverPaidOrder>) {

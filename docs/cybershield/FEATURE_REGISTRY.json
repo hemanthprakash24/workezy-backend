@@ -2,8 +2,8 @@
   "version": "1.1",
   "counts": {
     "ACCEPTED": 208,
-    "PARTIAL": 9,
-    "BLOCKED_BY_DEPENDENCY": 84,
+    "PARTIAL": 34,
+    "BLOCKED_BY_DEPENDENCY": 59,
     "NOT_STARTED": 0
   },
   "features": [
@@ -1006,14 +1006,14 @@
     {
       "id": "DE-006",
       "requirement": "Trojan detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-007",
@@ -1030,26 +1030,26 @@
     {
       "id": "DE-008",
       "requirement": "Suspicious application detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-009",
       "requirement": "Remote-access application abuse detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-010",
@@ -1066,26 +1066,26 @@
     {
       "id": "DE-011",
       "requirement": "Cryptojacking detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-012",
       "requirement": "Botnet detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-013",
@@ -1102,26 +1102,26 @@
     {
       "id": "DE-014",
       "requirement": "Malicious browser extension detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-015",
       "requirement": "Unauthorized software installation alerts.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-016",
@@ -1222,14 +1222,14 @@
     {
       "id": "NG-004",
       "requirement": "Malicious IP reputation detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "NG-005",
@@ -1270,14 +1270,14 @@
     {
       "id": "NG-008",
       "requirement": "Suspicious outbound traffic detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "NG-009",
@@ -1294,26 +1294,26 @@
     {
       "id": "NG-010",
       "requirement": "DNS hijacking risk detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "NG-011",
       "requirement": "Network anomaly detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "NG-012",
@@ -1354,14 +1354,14 @@
     {
       "id": "NG-015",
       "requirement": "Supported network-level data leakage detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DA-001",
@@ -1846,26 +1846,26 @@
     {
       "id": "CG-001",
       "requirement": "Cloud account security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-002",
       "requirement": "Cloud infrastructure monitoring.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-003",
@@ -1882,14 +1882,14 @@
     {
       "id": "CG-004",
       "requirement": "Cloud identity and access management.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-005",
@@ -1906,86 +1906,86 @@
     {
       "id": "CG-006",
       "requirement": "Container security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-007",
       "requirement": "Database exposure detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-008",
       "requirement": "Cloud workload monitoring.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-009",
       "requirement": "Cloud ransomware protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-010",
       "requirement": "Software dependency monitoring.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-011",
       "requirement": "Cloud configuration compliance.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-012",
       "requirement": "Multi-cloud security dashboard.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "EG-001",
@@ -3094,26 +3094,26 @@
     {
       "id": "PS-007",
       "requirement": "Secure software distribution.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
+      "tests": "src/__tests__/cyberLicense.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#access",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "PS-008",
       "requirement": "Agent tampering protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
+      "tests": "src/__tests__/cyberLicense.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#access",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "PS-009",
@@ -3130,14 +3130,14 @@
     {
       "id": "PS-010",
       "requirement": "Software supply-chain security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
+      "tests": "src/__tests__/cyberLicense.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#access",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "PS-011",
