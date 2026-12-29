@@ -31,10 +31,13 @@ import {
   inspectWebAndDomain,
   scanTextDlpAndSecrets,
 } from '../services/cyberCapabilities.js';
+import cyberCustomerRoutes from './cyberCustomer.routes.js';
+import {CyberPartner} from '../services/cyberCustomer.js';
 
 const router=Router();
 const id=z.string().regex(/^[a-f0-9]{24}$/i);
 const engine=z.number().int().min(1).max(16);
+router.use(cyberCustomerRoutes);
 router.use(requireAuth,rateLimit({windowMs:60000,limit:90,keyGenerator:(req:AuthenticatedRequest)=>req.user!.userId}));
 router.use((_req,res,next)=>{res.set('Cache-Control','private, no-store');next()});
 const endpoint=(fn:(r:AuthenticatedRequest,s:Response)=>Promise<unknown>)=>
@@ -58,6 +61,25 @@ router.post('/admin/revoke',endpoint(async(r,s)=>{
  const result=await CyberTerm.updateMany({agencyId,revoked:false,expiresAt:{$gt:new Date()}},{$set:{revoked:true,revokedBy:r.user!.userId},$inc:{__v:1}});
  await recordCyberAudit(r.user!.userId,'CYBER_ADMIN_SUBSCRIPTION_REVOKED',agencyId,agencyId,{revokedCount:result.modifiedCount});
  return s.json({revoked:result.modifiedCount});
+}));
+router.get('/admin/partners',endpoint(async(_,s)=>{
+ const partners=await CyberPartner.find().sort({createdAt:-1}).limit(200).lean();
+ return s.json({partners});
+}));
+router.post('/admin/partners/:id/approve',endpoint(async(r,s)=>{
+ const partnerId=id.parse(r.params.id);
+ const body=z.strictObject({
+  approved:z.boolean(),
+  commissionPct:z.number().min(0).max(50).optional(),
+  renewalCommissionPct:z.number().min(0).max(50).optional()
+ }).parse(r.body);
+ const update:Record<string,unknown>={approved:body.approved};
+ if(body.commissionPct!==undefined)update.commissionPct=body.commissionPct;
+ if(body.renewalCommissionPct!==undefined)update.renewalCommissionPct=body.renewalCommissionPct;
+ const partner=await CyberPartner.findByIdAndUpdate(partnerId,update,{new:true}).lean();
+ if(!partner)return s.status(404).json({message:'Partner not found.'});
+ await recordCyberAudit(r.user!.userId,'CYBER_PARTNER_APPROVAL_UPDATED',undefined,partnerId,{approved:body.approved});
+ return s.json(partner);
 }));
 router.post('/admin/learning/ingest',endpoint(async(r,s)=>{
  const body=z.strictObject({

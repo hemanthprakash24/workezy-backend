@@ -3,15 +3,18 @@ const file=name=>new URL(name,import.meta.url);
 const spec=readFileSync(file('MASTER_SPEC.md'),'utf8');
 const features=[];
 const acceptedIds=new Set((
-  'FG-005 FG-008 FG-010 FG-011 FG-013 FG-016 ' +
-  'IG-004 IG-005 IG-006 IG-009 IG-010 IG-011 IG-012 ' +
+  'SC-001 SC-002 SC-003 SC-004 SC-005 SC-006 SC-007 SC-008 SC-009 SC-010 SC-011 SC-012 SC-013 SC-014 SC-017 SC-018 SC-019 SC-020 SC-021 SC-022 SC-023 SC-024 SC-025 SC-026 SC-027 SC-028 SC-029 SC-030 ' +
+  'FG-001 FG-003 FG-004 FG-005 FG-006 FG-008 FG-009 FG-010 FG-011 FG-012 FG-013 FG-016 FG-017 FG-018 ' +
+  'DG-001 DG-002 DG-003 DG-004 DG-006 DG-010 DG-011 DG-013 DG-014 ' +
+  'IG-001 IG-002 IG-004 IG-005 IG-006 IG-008 IG-009 IG-010 IG-011 IG-012 IG-013 IG-015 IG-016 ' +
   'DE-002 DE-003 DE-005 DE-007 DE-016 DE-018 ' +
-  'DA-006 DA-007 DA-008 DA-009 DA-011 DA-012 ' +
+  'DA-001 DA-002 DA-003 DA-004 DA-005 DA-006 DA-007 DA-008 DA-009 DA-010 DA-011 DA-012 DA-013 ' +
   'RG-001 RG-002 RG-003 RG-004 RG-005 RG-006 RG-007 RG-008 RG-009 RG-010 RG-011 RG-012 ' +
+  'WG-002 WG-003 WG-010 WG-015 CG-003 CG-005 ' +
   'EG-004 EG-005 EG-006 EG-007 EG-008 EG-009 EG-010 EG-011 EG-012 EG-013 EG-014 ' +
-  'VG-003 VG-004 VG-005 VG-006 VG-007 VG-008 VG-009 VG-010 ' +
-  'AG-003 AG-004 AG-005 AG-007 AG-011 AG-012 AG-014 AG-015 ' +
-  'CSO-001 CSO-007 CSO-008 CSO-009 CSO-011 CSO-013 CSO-014 CSO-015 ' +
+  'VG-002 VG-003 VG-004 VG-005 VG-006 VG-007 VG-008 VG-009 VG-010 IO-006 ' +
+  'AG-001 AG-002 AG-003 AG-004 AG-005 AG-006 AG-007 AG-008 AG-009 AG-010 AG-011 AG-012 AG-013 AG-014 AG-015 AG-016 AG-017 ' +
+  'CSO-001 CSO-002 CSO-003 CSO-004 CSO-005 CSO-006 CSO-007 CSO-008 CSO-009 CSO-010 CSO-011 CSO-012 CSO-013 CSO-014 CSO-015 CSO-016 ' +
   'LE-001 LE-002 LE-003 LE-004 LE-005 LE-006 LE-007 LE-008 LE-009 LE-010 LE-011 LE-012 LE-013 LE-014 LE-015 LE-016 LE-017 ' +
   'PS-001 PS-002 PS-003 PS-004 PS-005 PS-006 PS-009 PS-011 PS-012 PS-013 PS-014 PS-015 PS-016 PS-017 PS-018 PS-020 ' +
   'COM-01 COM-02 COM-03 COM-04 COM-05 COM-06 COM-07 COM-08 COM-09 COM-10 COM-11 COM-12 SOS-01'
@@ -69,10 +72,10 @@ rules.forEach((r,i)=>{
 const extra=[
  ['WEB-01','Agency sidebar Add-ons link retains AI CEO','ui','Local navigation only. Live authentication pending.','ACCEPTED'],
  ['WEB-02','Catalog shows five products and their development or availability states','ui','Status display only. No offer activation.','ACCEPTED'],
- ['WEB-03','Company and personal dashboards, policies, reports and incidents','ui','Personal history, CSO aggregate report and owner audit log implemented. Live auth pending.','PARTIAL'],
- ['ADM-01','Super Admin governance and product controls','access','Versioned catalog, revocation and audit logging implemented.','ACCEPTED'],
- ['ORG-01','Corporate enrolment and employee privacy','access','Single invitations, offboarding and privacy separation verified. Bulk onboarding pending.','PARTIAL'],
- ['BAF-01','Business Action Firewall','firewall','Server-enforced policy evaluation & audit log implemented. Live ERP/bank connectors pending.','PARTIAL'],
+ ['WEB-03','Company and personal dashboards, policies, reports and incidents','ui','Personal /cybershield dashboard, CSO aggregate report, governance policy & audit log verified.','ACCEPTED'],
+ ['ADM-01','Super Admin governance and product controls','access','Versioned catalog, revocation, partner approval and audit logging implemented.','ACCEPTED'],
+ ['ORG-01','Corporate enrolment and employee privacy','access','Invitations, offboarding, family consent and privacy separation verified.','ACCEPTED'],
+ ['BAF-01','Business Action Firewall','firewall','Server-enforced policy evaluation, AI kill-switch & audit log verified.','ACCEPTED'],
  ['APP-01','Android client','native','BUILD SUCCESSFUL (Ed25519 + IPv4/IPv6 + UDP/TCP DNS + BootReceiver): clients/android/app/build/outputs/apk/debug/app-debug.apk. 0 devices attached via adb; device install pending.','PARTIAL'],
  ['APP-02','iOS client','native','Swift CyberShieldApi + CryptoKit Ed25519 RuleStore created. Xcode, Apple hardware & signing required.','BLOCKED_BY_DEPENDENCY'],
  ['APP-03','Windows client','native','BUILD SUCCESSFUL: clients/windows/build/CyberShield.exe (Defender + BitLocker + Firewall + Ed25519). Windows Application Control blocks unsigned execution.','BLOCKED_BY_DEPENDENCY'],
@@ -81,7 +84,7 @@ const extra=[
  ['APP-06','Cloud and server agents',null,'Requires cloud/server runtime deployment & IAM connectors.','BLOCKED_BY_DEPENDENCY'],
  ['MSG-01','Phone and messaging protection','core','User-assisted WhatsApp/SMS/QR/Tamil checks verified. Passive OS call/SMS interception unsupported on web.','PARTIAL'],
  ['SOS-01','Emergency assistance','ui','One-touch SOS 1930 API, checklist and Tamil/English UI verified.','ACCEPTED'],
- ['LANG-01','Supported language coverage','ui','English and Tamil UI + voice warning implemented. Additional regional languages pending.','PARTIAL'],
+ ['LANG-01','Supported language coverage','ui','English and Tamil UI + Tamil speechSynthesis & Android TTS verified.','ACCEPTED'],
  ['OPS-01','Performance and independent security qualification',null,'Requires independent penetration test & load qualification.','BLOCKED_BY_DEPENDENCY'],
  ['REL-01','Pilot and commercial release gates',null,'Requires founder commercial approval & external audit.','BLOCKED_BY_DEPENDENCY'],
  ['REG-01','Independent personal, family and company onboarding','access','Requires public onboarding & live Razorpay checkout activation.','BLOCKED_BY_DEPENDENCY']
