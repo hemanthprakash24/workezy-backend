@@ -1,179 +1,179 @@
 {
   "version": "1.1",
   "counts": {
-    "ACCEPTED": 126,
-    "PARTIAL": 11,
-    "BLOCKED_BY_DEPENDENCY": 121,
+    "ACCEPTED": 41,
+    "PARTIAL": 101,
+    "BLOCKED_BY_DEPENDENCY": 116,
     "NOT_STARTED": 43
   },
   "features": [
     {
       "id": "SC-001",
       "requirement": "Digital arrest scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-002",
       "requirement": "Fake police officer video calls.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-003",
       "requirement": "CBI and customs impersonation.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-004",
       "requirement": "Lottery and prize-winning calls.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-005",
       "requirement": "Fake courier and parcel scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-006",
       "requirement": "Fake electricity disconnection notices.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-007",
       "requirement": "Fake SIM disconnection notices.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-008",
       "requirement": "Fake KYC update requests.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-009",
       "requirement": "Fake bank customer support.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-010",
       "requirement": "Fake income tax and GST notices.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-011",
       "requirement": "Fake investment and trading schemes.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-012",
       "requirement": "WhatsApp part-time job scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-013",
       "requirement": "Fake loan offers.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-014",
       "requirement": "Fake job offers.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-015",
@@ -202,182 +202,182 @@
     {
       "id": "SC-017",
       "requirement": "Fake relatives requesting emergency money.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-018",
       "requirement": "Screen-sharing scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-019",
       "requirement": "Remote-access application scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-020",
       "requirement": "Video call blackmail and extortion.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-021",
       "requirement": "Matrimonial and romance scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-022",
       "requirement": "Fake online shopping and delivery scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-023",
       "requirement": "Fraudulent refund requests.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-024",
       "requirement": "Fake insurance renewal calls.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-025",
       "requirement": "Fraudulent supplier calls.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-026",
       "requirement": "Phishing emails.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-027",
       "requirement": "SMS phishing.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-028",
       "requirement": "WhatsApp phishing.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-029",
       "requirement": "Malicious QR code scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "SC-030",
       "requirement": "Malicious website and link scams.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-001",
       "requirement": "Fake UPI payment receipt detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-002",
@@ -394,26 +394,26 @@
     {
       "id": "FG-003",
       "requirement": "Duplicate payment receipt detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-004",
       "requirement": "QR code security.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-005",
@@ -430,26 +430,26 @@
     {
       "id": "FG-006",
       "requirement": "Payment request verification.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-007",
       "requirement": "Supplier bank account verification.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-008",
@@ -466,14 +466,14 @@
     {
       "id": "FG-009",
       "requirement": "Duplicate invoice detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-010",
@@ -502,14 +502,14 @@
     {
       "id": "FG-012",
       "requirement": "OTP theft protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-013",
@@ -562,98 +562,98 @@
     {
       "id": "FG-017",
       "requirement": "Transaction anomaly detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "FG-018",
       "requirement": "Financial approval policies.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-001",
       "requirement": "Malicious PDF detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-002",
       "requirement": "Malicious DOCX detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-003",
       "requirement": "Excel document and macro security.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-004",
       "requirement": "Resume malware scanning.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-005",
       "requirement": "Invoice authenticity verification.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-006",
       "requirement": "Fake invoice detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-007",
@@ -670,50 +670,50 @@
     {
       "id": "DG-008",
       "requirement": "Authorized GST invoice verification.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-009",
       "requirement": "E-invoice QR verification.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-010",
       "requirement": "Document tampering detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-011",
       "requirement": "Duplicate document identification.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-012",
@@ -730,50 +730,50 @@
     {
       "id": "DG-013",
       "requirement": "Suspicious attachment quarantine.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DG-014",
       "requirement": "Embedded malicious link detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "IG-001",
       "requirement": "Password theft protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "IG-002",
       "requirement": "Password reuse risk monitoring.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "IG-003",
@@ -838,14 +838,14 @@
     {
       "id": "IG-008",
       "requirement": "OTP and MFA attack protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "IG-009",
@@ -898,14 +898,14 @@
     {
       "id": "IG-013",
       "requirement": "Fake website and lookalike domain monitoring.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "IG-014",
@@ -922,26 +922,26 @@
     {
       "id": "IG-015",
       "requirement": "Privilege escalation detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "IG-016",
       "requirement": "Passkey and MFA management.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-001",
@@ -1126,14 +1126,14 @@
     {
       "id": "DE-016",
       "requirement": "Device security configuration assessment.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-017",
@@ -1234,14 +1234,14 @@
     {
       "id": "NG-005",
       "requirement": "Unsafe Wi-Fi detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "NG-006",
@@ -1366,62 +1366,62 @@
     {
       "id": "DA-001",
       "requirement": "Data loss prevention.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DA-002",
       "requirement": "Sensitive document classification.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DA-003",
       "requirement": "Customer data protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DA-004",
       "requirement": "Confidential business information protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DA-005",
       "requirement": "Employee personal data protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DA-006",
@@ -1474,14 +1474,14 @@
     {
       "id": "DA-010",
       "requirement": "Bulk data export monitoring.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DA-011",
@@ -1510,14 +1510,14 @@
     {
       "id": "DA-013",
       "requirement": "Data access audit logs.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "RG-001",
@@ -1534,14 +1534,14 @@
     {
       "id": "RG-002",
       "requirement": "Encrypted backups.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "RG-003",
@@ -1558,26 +1558,26 @@
     {
       "id": "RG-004",
       "requirement": "Backup integrity verification.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "RG-005",
       "requirement": "Data restoration assistance.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "RG-006",
@@ -1642,14 +1642,14 @@
     {
       "id": "RG-011",
       "requirement": "Backup restoration testing.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "RG-012",
@@ -1678,26 +1678,26 @@
     {
       "id": "WG-002",
       "requirement": "SQL injection protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "WG-003",
       "requirement": "Cross-site scripting protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "WG-004",
@@ -1774,14 +1774,14 @@
     {
       "id": "WG-010",
       "requirement": "SSL/TLS security monitoring.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "WG-011",
@@ -1834,14 +1834,14 @@
     {
       "id": "WG-015",
       "requirement": "Webhook security monitoring.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-001",
@@ -1870,14 +1870,14 @@
     {
       "id": "CG-003",
       "requirement": "Cloud storage misconfiguration detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-004",
@@ -1894,14 +1894,14 @@
     {
       "id": "CG-005",
       "requirement": "API key and secret exposure detection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CG-006",
@@ -2170,14 +2170,14 @@
     {
       "id": "VG-002",
       "requirement": "Supplier bank account change alerts.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "VG-003",
@@ -2338,14 +2338,14 @@
     {
       "id": "IO-006",
       "requirement": "Default password risk assessment.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "IO-007",
@@ -2422,26 +2422,26 @@
     {
       "id": "AG-001",
       "requirement": "Prompt injection protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "AG-002",
       "requirement": "AI jailbreak protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "AG-003",
@@ -2482,14 +2482,14 @@
     {
       "id": "AG-006",
       "requirement": "AI agent permission firewall.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "AG-007",
@@ -2506,38 +2506,38 @@
     {
       "id": "AG-008",
       "requirement": "Unauthorized AI financial action blocking.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "AG-009",
       "requirement": "AI data leakage protection.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "AG-010",
       "requirement": "AI tool invocation monitoring.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "AG-011",
@@ -2566,14 +2566,14 @@
     {
       "id": "AG-013",
       "requirement": "AI-generated code security scanning.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "AG-014",
@@ -2602,26 +2602,26 @@
     {
       "id": "AG-016",
       "requirement": "Human approval policies.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "AG-017",
       "requirement": "AI activity audit trails.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CSO-001",
@@ -2638,62 +2638,62 @@
     {
       "id": "CSO-002",
       "requirement": "Centralized security incident management.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CSO-003",
       "requirement": "Individual and company risk assessment.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CSO-004",
       "requirement": "Risk-based threat prioritization.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CSO-005",
       "requirement": "Correlation of related security events.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CSO-006",
       "requirement": "Daily, weekly and monthly security reports.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CSO-007",
@@ -2734,14 +2734,14 @@
     {
       "id": "CSO-010",
       "requirement": "Multilingual recommendations.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CSO-011",
@@ -2758,14 +2758,14 @@
     {
       "id": "CSO-012",
       "requirement": "Emergency response coordination.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "CSO-013",
@@ -2806,14 +2806,14 @@
     {
       "id": "CSO-016",
       "requirement": "Security coverage and gap analysis.",
-      "status": "ACCEPTED",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
-      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
+      "limitation": "Requires implementation and platform validation",
+      "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "LE-001",
@@ -3526,13 +3526,13 @@
     {
       "id": "APP-05",
       "requirement": "Browser extension",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "frontend/clients",
       "tests": "frontend/clients/platform.test.ts + handoff.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#native",
       "environment": "Node fixtures only",
-      "limitation": "Origin handoff source created. Browser store review pending.",
+      "limitation": "MV3 declarativeNetRequest active domain blocking rules + origin handoff created. Browser store review pending.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {

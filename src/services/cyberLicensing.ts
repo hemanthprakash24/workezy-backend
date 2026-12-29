@@ -62,6 +62,14 @@ export const CyberEmergencySos=model('CyberEmergencySos',new Schema({
  at:{type:Date,default:Date.now}
 }));
 
+export const CyberKillSwitch=model('CyberKillSwitch',new Schema({
+ agencyId:{type:String,required:true,unique:true,index:true},
+ aiAgentsHalted:{type:Boolean,default:false},
+ reason:{type:String,default:''},
+ updatedByUserId:{type:String,required:true},
+ updatedAt:{type:Date,default:Date.now}
+}));
+
 export async function recordCyberAudit(
  actorUserId:string,
  action:string,

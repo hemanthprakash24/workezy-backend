@@ -6,7 +6,9 @@ import {requireAuth,AuthenticatedRequest} from '../middleware/auth.js';
 import {Organization} from '../models/Organization.js';
 import {User} from '../models/User.js';
 import {Notification} from '../models/Notification.js';
-import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergencySos,recordCyberAudit,policy,isCurrent} from '../services/cyberLicensing.js';
+import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergencySos,CyberKillSwitch,recordCyberAudit,policy,isCurrent} from '../services/cyberLicensing.js';
+import {createEncryptedBackup,verifyAndRestoreBackup} from '../services/cyberBackup.js';
+import {CyberLearningState,normalizeThreatAdvisories} from '../services/cyberLearning.js';
 import {analyze,engineExamples} from '../services/cyberEngines.js';
 import {actionSchema,decideAction} from '../services/cyberAction.js';
 import {
@@ -43,6 +45,34 @@ router.post('/admin/revoke',endpoint(async(r,s)=>{
  const result=await CyberTerm.updateMany({agencyId,revoked:false,expiresAt:{$gt:new Date()}},{$set:{revoked:true,revokedBy:r.user!.userId},$inc:{__v:1}});
  await recordCyberAudit(r.user!.userId,'CYBER_ADMIN_SUBSCRIPTION_REVOKED',agencyId,agencyId,{revokedCount:result.modifiedCount});
  return s.json({revoked:result.modifiedCount});
+}));
+router.post('/admin/learning/ingest',endpoint(async(r,s)=>{
+ const body=z.strictObject({
+  items:z.array(z.object({
+   id:z.string().optional(),
+   indicator:z.string().trim().min(1),
+   category:z.string().optional(),
+   severity:z.string().optional()
+  })).min(1).max(200),
+  promoteDomains:z.array(z.string().trim().min(3).max(255)).max(50).optional()
+ }).parse(r.body);
+ const normalized=normalizeThreatAdvisories(body.items.map((item,idx)=>({
+  id:item.id||`adv-${idx+1}`,
+  indicator:item.indicator,
+  category:item.category||'scam',
+  severity:item.severity||'medium'
+ })));
+ const existing=await CyberLearningState.findOne({key:'default'});
+ const nextVersion=(existing?.highestVersion||0)+1;
+ const mergedActive=Array.from(new Set([...(existing?.activeDomains||[]),...(body.promoteDomains||[])]));
+ const pending=normalized.map(n=>n.indicator).filter(ind=>!mergedActive.includes(ind));
+ await CyberLearningState.findOneAndUpdate(
+  {key:'default'},
+  {highestVersion:nextVersion,activeDomains:mergedActive,pendingDomains:pending,hasPending:pending.length>0,lastAction:'ingest'},
+  {upsert:true,new:true}
+ );
+ await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_INGESTED',undefined,String(nextVersion),{ingestedCount:normalized.length,activeCount:mergedActive.length});
+ return s.json({version:nextVersion,ingestedCount:normalized.length,activeDomains:mergedActive,pendingDomains:pending});
 }));
 router.use((r:AuthenticatedRequest,s,next)=>r.user?.agencyId&&['agency_admin','recruiter'].includes(r.user.role)?next():denied(s));
 router.post('/demo',endpoint(async(r,s)=>{
@@ -131,6 +161,13 @@ router.post('/firewall/evaluate',endpoint(async(r,s)=>{
  const {t,member,owner,agencyId,userId}=await context(r);
  if(!t||!member||!isCurrent(t))return denied(s,'An active paid subscription is required.');
  const parsed=actionSchema.parse(r.body);
+ if(parsed.action==='tool'||parsed.action==='agent-payment'){
+  const ks=await CyberKillSwitch.findOne({agencyId}).lean();
+  if(ks?.aiAgentsHalted){
+   await recordCyberAudit(userId,'CYBER_FIREWALL_KILLSWITCH_BLOCK',agencyId,parsed.action,{reason:ks.reason});
+   return s.json({decision:'RESTRICT',reasons:['AI agents halted by owner emergency kill-switch: '+ks.reason],aiAgentsHalted:true,previewOnly:false});
+  }
+ }
  // Server-enforced boundary: non-owners cannot self-authorize high-impact actions
  const serverContext={...parsed,authorized:owner?parsed.authorized:false};
  const result=decideAction(serverContext);
@@ -172,8 +209,58 @@ router.post('/ai-kill-switch',endpoint(async(r,s)=>{
  const {t,owner,agencyId,userId}=await context(r);
  if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
  const active=z.strictObject({shutdown:z.boolean(),reason:z.string().trim().min(3).max(200)}).parse(r.body);
+ await CyberKillSwitch.findOneAndUpdate(
+  {agencyId},
+  {aiAgentsHalted:active.shutdown,reason:active.reason,updatedByUserId:userId,updatedAt:new Date()},
+  {upsert:true,new:true}
+ );
  await recordCyberAudit(userId,'CYBER_AI_KILL_SWITCH',agencyId,agencyId,{shutdown:active.shutdown,reason:active.reason});
- return s.json({aiAgentsHalted:active.shutdown,reason:active.reason});
+ return s.json({aiAgentsHalted:active.shutdown,reason:active.reason,enforced:true});
+}));
+router.post('/backups',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({
+  backupName:z.string().trim().min(1).max(120),
+  category:z.enum(['tally','billing','gst_records','hr_docs','general']).optional(),
+  plaintextPayload:z.string().min(1).max(65536),
+  passphrase:z.string().min(12).max(128)
+ }).parse(r.body);
+ const created=await createEncryptedBackup({agencyId:agencyId!,createdByUserId:userId,...body});
+ await recordCyberAudit(userId,'CYBER_BACKUP_CREATED',agencyId,String(created._id),{category:body.category||'general'});
+ return s.status(201).json({
+  backupId:String(created._id),
+  backupName:created.backupName,
+  category:created.category,
+  plaintextSha256:created.plaintextSha256,
+  isolated:created.isolated,
+  immutable:created.immutable
+ });
+}));
+router.post('/backups/:id/restore',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const backupId=id.parse(r.params.id);
+ const body=z.strictObject({passphrase:z.string().min(12).max(128)}).parse(r.body);
+ try{
+  const restored=await verifyAndRestoreBackup({backupId,agencyId:agencyId!,passphrase:body.passphrase});
+  await recordCyberAudit(userId,'CYBER_BACKUP_RESTORED',agencyId,backupId,{verified:restored.verified});
+  return s.json({...restored,integrityVerified:restored.verified,plaintextPayload:restored.restoredPayload});
+ }catch(err){
+  const msg=err instanceof Error?err.message:'Backup verification failed';
+  return s.status(400).json({message:msg,integrityVerified:false});
+ }
+}));
+router.get('/rules/bundle',endpoint(async(r,s)=>{
+ const {t,member}=await context(r);
+ if(!t||!member||!isCurrent(t))return denied(s,'An active paid subscription is required.');
+ const state=await CyberLearningState.findOne({key:'default'}).lean();
+ return s.json({
+  version:state?.highestVersion||1,
+  activeDomains:state?.activeDomains||[],
+  lastAction:state?.lastAction||'none',
+  signed:Boolean(state?.highestVersion)
+ });
 }));
 router.post(['/invite','/accept','/devices','/analyze'],endpoint(async(r,s)=>{
  const {t,seat,member,owner,org,agencyId,userId,config}=await context(r);
@@ -208,6 +295,10 @@ router.post(['/invite','/accept','/devices','/analyze'],endpoint(async(r,s)=>{
  }
  const request=z.object({engine,deviceId:z.string().uuid(),input:z.record(z.string(),z.unknown())}).strict().parse(r.body);
  if(!seat.devices.some(d=>d.id===request.deviceId)||!config.enabled.includes(request.engine))return denied(s);
+ if(request.engine===14){
+  const ks=await CyberKillSwitch.findOne({agencyId}).lean();
+  if(ks?.aiAgentsHalted)return s.status(423).json({message:'AI agents halted by owner emergency kill-switch.',aiAgentsHalted:true,reason:ks.reason});
+ }
  if(JSON.stringify(request.input).length>32768)return s.sendStatus(413);
  let result;
  try{result=analyze(request.engine,request.input)}catch{return s.status(400).json({message:'Invalid check input.'})}
