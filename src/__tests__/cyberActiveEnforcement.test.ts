@@ -203,4 +203,42 @@ it('runs automatic learning validation cycle with false-positive rejection and s
     })
     .expect(200);
   expect(cleanFile.body.clean).toBe(true);
+  expect(cleanFile.body.status).toBe('CLEAN');
+
+  // Empty file returns INCONCLUSIVE, never CLEAN
+  const emptyFile = await api(owner)
+    .post(`${base}/endpoint/scan-file`)
+    .send({ fileName: 'empty.txt', contentBase64: '' });
+  expect(emptyFile.status).toBe(400);
+
+  // Backup readiness & scheduled learning tick (including feed failure & license gate)
+  const readiness = await api(owner).get(`${base}/backups/readiness`).expect(200);
+  expect(readiness.body.totalBackups).toBeGreaterThanOrEqual(1);
+  expect(readiness.body.readiness).toBe('VERIFIED');
+
+  await api(admin)
+    .post(`${base}/admin/learning/schedule-tick`)
+    .send({ feedSource: 'unlicensed-feed', commerciallyPermitted: false, feedItems: [{ indicator: 'a.example' }] })
+    .expect(403);
+
+  const feedFail = await api(admin)
+    .post(`${base}/admin/learning/schedule-tick`)
+    .send({ feedSource: 'cert-in-advisory', commerciallyPermitted: true, simulateFeedFailure: true })
+    .expect(502);
+  expect(feedFail.body.preserved).toBe(true);
+
+  const tick = await api(admin)
+    .post(`${base}/admin/learning/schedule-tick`)
+    .send({
+      feedSource: 'cert-in-advisory',
+      commerciallyPermitted: true,
+      feedItems: [{ indicator: 'phish-portal.example', severity: 'high' }],
+      benignDataset: ['workezzy.co.in'],
+    })
+    .expect(200);
+  expect(tick.body.llmCalls).toBe(0);
+  expect(tick.body.activeDomains).toContain('phish-portal.example');
+
+  const bundle = await api(owner).get(`${base}/rules/bundle`).expect(200);
+  expect(bundle.body.digestSha256).toHaveLength(64);
 });

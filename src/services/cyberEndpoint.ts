@@ -11,7 +11,15 @@ const execFileAsync = promisify(execFile);
 export const EICAR_TEST_SIGNATURE =
   'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
 
+export type MalwareScanStatus =
+  | 'CLEAN'
+  | 'THREAT_DETECTED'
+  | 'SCAN_FAILED'
+  | 'SCANNER_UNAVAILABLE'
+  | 'INCONCLUSIVE';
+
 export interface EndpointScanResult {
+  status: MalwareScanStatus;
   clean: boolean;
   engine: string;
   sha256: string;
@@ -41,13 +49,25 @@ export async function scanBufferWithEndpointEngine(
   const findings: string[] = [];
   let threatName: string | null = null;
 
+  if (buf.length === 0) {
+    return {
+      status: 'INCONCLUSIVE',
+      clean: false,
+      engine: 'CyberShield-LocalScanner',
+      sha256,
+      threatName: null,
+      defenderCliAvailable: Boolean(getDefenderCliPath()),
+      defenderExitCode: null,
+      findings: ['Empty file cannot be verified as clean'],
+    };
+  }
+
   const textView = buf.toString('utf8');
   if (textView.includes(EICAR_TEST_SIGNATURE)) {
     threatName = 'EICAR-Test-File (Harmless Standard Antivirus Test)';
     findings.push(`Malware test signature matched: ${threatName}`);
   }
 
-  // Executable magic-byte spoofing check (MZ/PE or ELF disguised as PDF/DOCX/JPG)
   const ext = path.extname(fileName).toLowerCase();
   const isPe = buf.length >= 2 && buf[0] === 0x4d && buf[1] === 0x5a;
   const isElf = buf.length >= 4 && buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46;
@@ -58,34 +78,56 @@ export async function scanBufferWithEndpointEngine(
 
   const defenderPath = getDefenderCliPath();
   let defenderExitCode: number | null = null;
+  let status: MalwareScanStatus = findings.length > 0 ? 'THREAT_DETECTED' : 'CLEAN';
 
-  if (options?.runDefenderCli && defenderPath) {
+  if (options?.runDefenderCli) {
+    if (!defenderPath) {
+      return {
+        status: findings.length > 0 ? 'THREAT_DETECTED' : 'SCANNER_UNAVAILABLE',
+        clean: false,
+        engine: 'WindowsDefender-Unavailable',
+        sha256,
+        threatName,
+        defenderCliAvailable: false,
+        defenderExitCode: null,
+        findings: findings.length > 0 ? findings : ['Windows Defender MpCmdRun.exe is not available on this host'],
+      };
+    }
+
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'cybershield-scan-'));
     const targetFile = path.join(tmpDir, path.basename(fileName).replace(/[^a-zA-Z0-9._-]/g, '_') || 'scan.bin');
     try {
       await writeFile(targetFile, buf);
       try {
         await execFileAsync(defenderPath, ['-Scan', '-ScanType', '3', '-File', targetFile, '-DisableRemediation'], {
-          timeout: 20000,
+          timeout: 25000,
           windowsHide: true,
         });
         defenderExitCode = 0;
       } catch (err: unknown) {
-        const code = typeof (err as { code?: unknown })?.code === 'number' ? (err as { code: number }).code : 2;
+        const code = typeof (err as { code?: unknown })?.code === 'number' ? (err as { code: number }).code : -1;
         defenderExitCode = code;
-        // MpCmdRun exit code 2 indicates threat found
         if (code === 2) {
           threatName = threatName || 'WindowsDefender.DetectedThreat';
           findings.push('Windows Defender MpCmdRun detected a threat in scanned file');
+          status = 'THREAT_DETECTED';
+        } else {
+          // Never treat a failed scan as clean!
+          findings.push(`Windows Defender scan failed with exit code ${code}`);
+          status = findings.some((f) => f.includes('Malware') || f.includes('Executable')) ? 'THREAT_DETECTED' : 'SCAN_FAILED';
         }
       }
+    } catch {
+      status = findings.length > 0 ? 'THREAT_DETECTED' : 'SCAN_FAILED';
+      findings.push('Failed to stage file for Defender scan');
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
   }
 
   return {
-    clean: findings.length === 0,
+    status,
+    clean: status === 'CLEAN',
     engine: defenderPath && options?.runDefenderCli ? 'WindowsDefender+CyberShield' : 'CyberShield-LocalScanner',
     sha256,
     threatName,

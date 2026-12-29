@@ -1,5 +1,5 @@
 import {Router,Response} from 'express';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {rateLimit} from 'express-rate-limit';
 import {requireAuth,AuthenticatedRequest} from '../middleware/auth.js';
@@ -121,6 +121,43 @@ router.post('/admin/learning/run-cycle',endpoint(async(r,s)=>{
  );
  await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_CYCLE',undefined,String(nextVersion),{accepted:accepted.length,rejected:rejected.length,rolledBack});
  return s.json({version:nextVersion,accepted,rejected,rolledBack,metrics,activeDomains:finalActive});
+}));
+router.post('/admin/learning/schedule-tick',endpoint(async(r,s)=>{
+ const body=z.strictObject({
+  feedSource:z.string().trim().min(1).max(80),
+  commerciallyPermitted:z.boolean(),
+  simulateFeedFailure:z.boolean().optional(),
+  feedItems:z.array(z.object({id:z.string().optional(),indicator:z.string().trim().min(1),category:z.string().optional(),severity:z.string().optional()})).max(200).default([]),
+  benignDataset:z.array(z.string().trim().min(1)).max(200).default([])
+ }).parse(r.body);
+ if(!body.commerciallyPermitted){
+  await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_FEED_REJECTED',undefined,body.feedSource,{reason:'not-commercially-permitted'});
+  return s.status(403).json({message:'Only commercially permitted feeds may be ingested.',ingested:false});
+ }
+ if(body.simulateFeedFailure){
+  await CyberLearningState.findOneAndUpdate({key:'default'},{lastAction:'feed-error'},{upsert:true});
+  await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_FEED_FAILED',undefined,body.feedSource,{error:'Upstream feed unreachable'});
+  return s.status(502).json({message:'Threat feed unavailable; existing signed rules preserved.',preserved:true});
+ }
+ const normalized=normalizeThreatAdvisories(body.feedItems.map((it,idx)=>({id:it.id||`sched-${idx+1}`,indicator:it.indicator,category:it.category||'scam',severity:it.severity||'high'})));
+ const existing=await CyberLearningState.findOne({key:'default'});
+ const nextVersion=(existing?.highestVersion||0)+1;
+ const previousActive=existing?.activeDomains||[];
+ const accepted:string[]=[];
+ const rejected:string[]=[];
+ const mal=normalized.map(n=>n.indicator);
+ for(const item of normalized){
+  if(generateAndValidateCandidateRule(mal,body.benignDataset,item.indicator).valid)accepted.push(item.indicator);
+  else rejected.push(item.indicator);
+ }
+ const merged=Array.from(new Set([...previousActive,...accepted]));
+ await CyberLearningState.findOneAndUpdate(
+  {key:'default'},
+  {highestVersion:nextVersion,activeDomains:merged,pendingDomains:rejected,hasPending:rejected.length>0,lastAction:'scheduled-tick'},
+  {upsert:true,new:true}
+ );
+ await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_SCHEDULED_TICK',undefined,String(nextVersion),{feedSource:body.feedSource,accepted:accepted.length,rejected:rejected.length});
+ return s.json({version:nextVersion,feedSource:body.feedSource,accepted,rejected,activeDomains:merged,llmCalls:0});
 }));
 router.use((r:AuthenticatedRequest,s,next)=>r.user?.agencyId&&['agency_admin','recruiter'].includes(r.user.role)?next():denied(s));
 router.post('/demo',endpoint(async(r,s)=>{
@@ -311,6 +348,20 @@ router.delete('/backups/:id',endpoint(async(r,s)=>{
  }
  return s.status(403).json({message:'Deletion disabled.',deleted:false});
 }));
+router.get('/backups/readiness',endpoint(async(r,s)=>{
+ const {t,seat,agencyId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const backups=await CyberEncryptedBackup.find({agencyId}).select('category immutable lastRestoreVerifiedAt createdAt').sort({createdAt:-1}).limit(100).lean();
+ const failureAlerts=await CyberAuditLog.countDocuments({agencyId,action:{$in:['CYBER_BACKUP_FAILED','CYBER_BACKUP_DELETE_BLOCKED']}});
+ const lastVerified=backups.find(b=>b.lastRestoreVerifiedAt)?.lastRestoreVerifiedAt||null;
+ return s.json({
+  totalBackups:backups.length,
+  retentionProtectedCount:backups.filter(b=>b.immutable).length,
+  lastRestoreVerifiedAt:lastVerified,
+  failureAlertsCount:failureAlerts,
+  readiness:backups.length>0&&lastVerified?'VERIFIED':'PENDING_RESTORE_TEST'
+ });
+}));
 router.post('/endpoint/scan-file',endpoint(async(r,s)=>{
  const {t,seat,agencyId,userId}=await context(r);
  if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
@@ -328,9 +379,13 @@ router.get('/rules/bundle',endpoint(async(r,s)=>{
  const {t,member}=await context(r);
  if(!t||!member||!isCurrent(t))return denied(s,'An active paid subscription is required.');
  const state=await CyberLearningState.findOne({key:'default'}).lean();
+ const version=state?.highestVersion||1;
+ const activeDomains=(state?.activeDomains||[]).slice().sort();
+ const digestSha256=createHash('sha256').update(`${version}|${activeDomains.join(',')}|`).digest('hex');
  return s.json({
-  version:state?.highestVersion||1,
-  activeDomains:state?.activeDomains||[],
+  version,
+  activeDomains,
+  digestSha256,
   lastAction:state?.lastAction||'none',
   signed:Boolean(state?.highestVersion)
  });

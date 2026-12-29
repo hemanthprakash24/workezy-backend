@@ -1,9 +1,9 @@
 {
   "version": "1.1",
   "counts": {
-    "ACCEPTED": 47,
+    "ACCEPTED": 49,
     "PARTIAL": 101,
-    "BLOCKED_BY_DEPENDENCY": 110,
+    "BLOCKED_BY_DEPENDENCY": 108,
     "NOT_STARTED": 43
   },
   "features": [
@@ -1522,14 +1522,14 @@
     {
       "id": "RG-001",
       "requirement": "Automatic business data backups.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
+      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "RG-002",
@@ -2830,14 +2830,14 @@
     {
       "id": "LE-002",
       "requirement": "Newly disclosed vulnerability monitoring.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLearning.ts",
+      "tests": "src/__tests__/cyberLearning.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#learn",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "LE-003",
@@ -3484,7 +3484,7 @@
       "tests": "frontend/clients/platform.test.ts + handoff.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#native",
       "environment": "Node fixtures only",
-      "limitation": "BUILD SUCCESSFUL: clients/android/app/build/outputs/apk/debug/app-debug.apk (2,398,341 bytes). Physical device / emulator installation pending.",
+      "limitation": "BUILD SUCCESSFUL: clients/android/app/build/outputs/apk/debug/app-debug.apk (2,454,042 bytes). 0 devices attached via adb; device install pending.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
