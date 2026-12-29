@@ -29,6 +29,7 @@ import partnerRoutes from './routes/partner.routes.js';
 import exchangeRoutes from './routes/exchange.routes.js';
 import aiCeoRoutes from './routes/aiCeo.routes.js';
 import cyberShield from './routes/cyberShield.routes.js';
+import workezzyPackagesRoutes from './routes/workezzyPackages.routes.js';
 import cyberLab,{labEnabled} from './routes/cyberLab.routes.js';
 import careerAgentRoutes from './routes/careerAgent.routes.js';
 import { seedInitialData } from './utils/seed.js';
@@ -211,6 +212,7 @@ app.use('/api/growth/partners', partnerRoutes);
 app.use('/api/exchange', exchangeRoutes);
 app.use('/api/ai-ceo', aiCeoRoutes);
 app.use('/api/cybershield', cyberShield);
+app.use('/api/packages', workezzyPackagesRoutes);
 if(labEnabled())app.use('/api/internal/cybershield',cyberLab);
 app.use('/api/career-agent', careerAgentRoutes);
 

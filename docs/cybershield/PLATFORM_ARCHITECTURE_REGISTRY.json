@@ -1,0 +1,34 @@
+{
+  "version": "1.0-platform",
+  "note": "New multi-business architecture, dynamic package management, and customer-specific UX requirements registered separately from the 301 original CyberShield requirements and 11 customer/partner requirements.",
+  "counts": {
+    "ACCEPTED": 22,
+    "PARTIAL": 0,
+    "BLOCKED_BY_DEPENDENCY": 0,
+    "NOT_STARTED": 0
+  },
+  "features": [
+    { "id": "ARCH-01", "requirement": "Workezzy three-division homepage (CyberShield AI, AI Chiefs, HireSmart) with 'Run. Grow. Protect.' hero", "status": "ACCEPTED", "implementation": "shield-frontend/src/pages/LandingPage.tsx" },
+    { "id": "ARCH-02", "requirement": "Independent /cybershield, /ai-chiefs, /hiresmart, and /packages landing pages", "status": "ACCEPTED", "implementation": "shield-frontend/src/pages/CyberShieldPublic.tsx, AiChiefsPublic.tsx, HireSmartLandingPage.tsx, PackagesPublic.tsx" },
+    { "id": "ARCH-03", "requirement": "Neutral /my-products workspace switcher with product-scoped navigation", "status": "ACCEPTED", "implementation": "shield-frontend/src/pages/MyProductsPage.tsx + GET /api/packages/my-products" },
+    { "id": "ARCH-04", "requirement": "Independent AI Chiefs catalog (AI CEO, AI Chief Sales Officer, clearly labeled Planned chiefs)", "status": "ACCEPTED", "implementation": "shield-frontend/src/pages/AiChiefsPublic.tsx" },
+    { "id": "ARCH-05", "requirement": "HireSmart preservation (existing pricing, free allowances, candidate & recruiter portals unchanged)", "status": "ACCEPTED", "implementation": "shield-frontend/src/App.tsx + shield-backend/src/routes/payment.routes.ts" },
+    { "id": "ARCH-06", "requirement": "Cross-product & cross-organization entitlement isolation", "status": "ACCEPTED", "implementation": "shield-backend/src/routes/workezzyPackages.routes.ts" },
+    { "id": "PKG-01", "requirement": "Super Admin 7-step dynamic Package Builder UI", "status": "ACCEPTED", "implementation": "shield-frontend/src/pages/admin/PackageBuilderPage.tsx" },
+    { "id": "PKG-02", "requirement": "Server-side package regular/discounted/GST/allocation calculation without negative prices", "status": "ACCEPTED", "implementation": "shield-backend/src/services/workezzyPackages.ts#computePackagePricing" },
+    { "id": "PKG-03", "requirement": "CyberShield packages enforce paid-only (> 0) pricing", "status": "ACCEPTED", "implementation": "shield-backend/src/services/workezzyPackages.ts" },
+    { "id": "PKG-04", "requirement": "Atomic & idempotent multi-division package entitlement activation", "status": "ACCEPTED", "implementation": "POST /api/packages/sandbox-activate" },
+    { "id": "PKG-05", "requirement": "Package upgrade/overlap handling preserving unrelated active subscriptions", "status": "ACCEPTED", "implementation": "shield-backend/src/services/workezzyPackages.ts" },
+    { "id": "PKG-06", "requirement": "Draft/Publish/Archive lifecycle & audit trail", "status": "ACCEPTED", "implementation": "shield-backend/src/routes/workezzyPackages.routes.ts" },
+    { "id": "PKG-07", "requirement": "Public /packages comparison & category filtering (published & approved only)", "status": "ACCEPTED", "implementation": "shield-frontend/src/pages/PackagesPublic.tsx + GET /api/packages/public" },
+    { "id": "PKG-08", "requirement": "Proportional cross-division revenue allocation without double-counting", "status": "ACCEPTED", "implementation": "shield-backend/src/services/workezzyPackages.ts" },
+    { "id": "UX-01", "requirement": "Customer onboarding profile selector ('What would you like to protect?')", "status": "ACCEPTED", "implementation": "shield-frontend/src/components/CyberShieldCustomerProfiles.tsx" },
+    { "id": "UX-02", "requirement": "Simple Mode (Individual, Family, Shop, Manufacturing) vs Professional Mode (Enterprise)", "status": "ACCEPTED", "implementation": "shield-frontend/src/components/CyberShieldCustomerProfiles.tsx" },
+    { "id": "UX-03", "requirement": "Individual dashboard ('My Mobile Protection / எனது மொபைல் பாதுகாப்பு')", "status": "ACCEPTED", "implementation": "shield-frontend/src/components/CyberShieldCustomerProfiles.tsx" },
+    { "id": "UX-04", "requirement": "Family dashboard ('My Family Protection / எனது குடும்ப பாதுகாப்பு') with privacy boundary", "status": "ACCEPTED", "implementation": "shield-frontend/src/components/CyberShieldCustomerProfiles.tsx" },
+    { "id": "UX-05", "requirement": "Small Shop dashboard ('My Shop Protection / எனது கடை பாதுகாப்பு')", "status": "ACCEPTED", "implementation": "shield-frontend/src/components/CyberShieldCustomerProfiles.tsx" },
+    { "id": "UX-06", "requirement": "Traditional Manufacturing & MSME dashboard ('My Business Protection / எனது தொழில் பாதுகாப்பு')", "status": "ACCEPTED", "implementation": "shield-frontend/src/components/CyberShieldCustomerProfiles.tsx" },
+    { "id": "UX-07", "requirement": "Enterprise Security Command Centre (with included CyberShield AI CSO)", "status": "ACCEPTED", "implementation": "shield-frontend/src/components/CyberShieldCustomerProfiles.tsx" },
+    { "id": "UX-08", "requirement": "Everyday Tamil translation & native speechSynthesis voice guidance", "status": "ACCEPTED", "implementation": "shield-frontend/src/components/CyberShieldCustomerProfiles.tsx" }
+  ]
+}
