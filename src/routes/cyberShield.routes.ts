@@ -10,6 +10,18 @@ import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergency
 import {createEncryptedBackup,verifyAndRestoreBackup,CyberEncryptedBackup,CyberBackupSchedule,validateAuthorizedBackupFolder} from '../services/cyberBackup.js';
 import {CyberLearningState,CyberLearningScheduler,normalizeThreatAdvisories,generateAndValidateCandidateRule,trackDetectionEffectiveness,signRuleDistributionBundle} from '../services/cyberLearning.js';
 import {scanBufferWithEndpointEngine,quarantineSuspiciousFile,restoreQuarantinedFile,detectRansomwareBehavior} from '../services/cyberEndpoint.js';
+import {
+ evaluateFinancialFraudControls,
+ evaluateIdentityThreatControls,
+ CyberGovernancePolicy,
+ evaluateDataSharingAndStorage,
+ CyberAgentRegistry,
+ evaluateAiAgentSupplyAndMemory,
+ CyberVendorRecord,
+ inspectApkManifestAndPermissions,
+ generateRecoveryAndCompliancePlan,
+ createDeterministicAgentTokenHash,
+} from '../services/cyberComprehensive.js';
 import {analyze,engineExamples} from '../services/cyberEngines.js';
 import {actionSchema,decideAction} from '../services/cyberAction.js';
 import {
@@ -432,6 +444,127 @@ router.post('/backups/schedule',endpoint(async(r,s)=>{
  );
  await recordCyberAudit(userId,'CYBER_BACKUP_SCHEDULED',agencyId,String(sched._id),{category:body.category,cadenceHours:body.cadenceHours});
  return s.status(201).json({scheduleId:String(sched._id),folderPath:sched.folderPath,category:sched.category,cadenceHours:sched.cadenceHours,retentionDays:sched.retentionDays});
+}));
+router.post('/guards/financial-check',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({
+  kind:z.enum(['merchant_qr','refund','employee_fraud','bank_takeover','card_fraud','crypto_scam']),
+  expectedPayee:z.string().optional(),scannedPayee:z.string().optional(),
+  refundAuthorized:z.boolean().optional(),amountPaise:z.number().int().min(0).optional(),
+  newDeviceLogin:z.boolean().optional(),passwordChangedRecently:z.boolean().optional(),
+  otpShared:z.boolean().optional(),promisedGuaranteedReturnPct:z.number().optional()
+ }).parse(r.body);
+ const res=evaluateFinancialFraudControls(body);
+ if(res.decision!=='ALLOW')await recordCyberAudit(userId,'CYBER_FINANCIAL_GUARD_ALERT',agencyId,body.kind,{decision:res.decision});
+ return s.json(res);
+}));
+router.post('/guards/identity-check',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({
+  kind:z.enum(['email_takeover','whatsapp_security','social_compromise','session_theft','oauth_app','synthetic_identity','business_impersonation']),
+  forwardingRuleAdded:z.boolean().optional(),unknownLinkedDevice:z.boolean().optional(),
+  ipJumpMinutes:z.number().optional(),cookieExportAttempt:z.boolean().optional(),
+  unverifiedOAuthScopes:z.array(z.string()).optional(),identityAgeDays:z.number().optional(),
+  lookalikeDomain:z.string().optional(),officialDomain:z.string().optional()
+ }).parse(r.body);
+ const res=evaluateIdentityThreatControls(body);
+ if(res.decision!=='ALLOW')await recordCyberAudit(userId,'CYBER_IDENTITY_GUARD_ALERT',agencyId,body.kind,{decision:res.decision});
+ return s.json(res);
+}));
+router.put('/governance/policy',endpoint(async(r,s)=>{
+ const {t,owner,agencyId,userId}=await context(r);
+ if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
+ const body=z.strictObject({
+  retentionDays:z.number().int().min(30).max(3650).default(365),
+  encryptionRequired:z.boolean().default(true),
+  requireHumanApprovalAbovePaise:z.number().int().min(0).default(500000),
+  familySeatsEnabled:z.boolean().default(false),
+ }).parse(r.body);
+ const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{...body,updatedByUserId:userId},{upsert:true,new:true});
+ await recordCyberAudit(userId,'CYBER_GOVERNANCE_POLICY_UPDATED',agencyId,String(doc._id),body);
+ return s.json(doc);
+}));
+router.post('/governance/training-complete',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{$addToSet:{trainingCompletedUserIds:userId}},{upsert:true,new:true});
+ await recordCyberAudit(userId,'CYBER_EMPLOYEE_TRAINING_COMPLETED',agencyId,userId);
+ return s.json({completedCount:doc.trainingCompletedUserIds.length});
+}));
+router.post('/governance/phishing-simulation',endpoint(async(r,s)=>{
+ const {t,owner,agencyId,userId}=await context(r);
+ if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
+ const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{$inc:{phishingSimulationCount:1}},{upsert:true,new:true});
+ await recordCyberAudit(userId,'CYBER_PHISHING_SIMULATION_RECORDED',agencyId,String(doc._id));
+ return s.json({phishingSimulationCount:doc.phishingSimulationCount});
+}));
+router.post('/data/share-evaluate',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({
+  publicLinkEnabled:z.boolean().optional(),bulkExportRows:z.number().int().min(0).optional(),
+  encryptedAtRest:z.boolean().optional(),publicBucketAcl:z.boolean().optional(),recipientVerified:z.boolean().optional()
+ }).parse(r.body);
+ const res=evaluateDataSharingAndStorage(body);
+ if(res.decision==='RESTRICT')await recordCyberAudit(userId,'CYBER_DATA_SHARING_RESTRICTED',agencyId,undefined,{findings:res.findings});
+ return s.json(res);
+}));
+router.post('/agents/register',endpoint(async(r,s)=>{
+ const {t,owner,agencyId,userId}=await context(r);
+ if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
+ const body=z.strictObject({agentName:z.string().trim().min(2).max(80),allowedTools:z.array(z.string().trim().min(1)).max(30)}).parse(r.body);
+ const agent=await CyberAgentRegistry.create({agencyId:agencyId!,agentName:body.agentName,agentTokenHash:createDeterministicAgentTokenHash(body.agentName+Date.now()),allowedTools:body.allowedTools});
+ await recordCyberAudit(userId,'CYBER_AI_AGENT_REGISTERED',agencyId,String(agent._id),{agentName:body.agentName});
+ return s.status(201).json({agentId:String(agent._id),agentName:agent.agentName,active:agent.active});
+}));
+router.post('/agents/security-check',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({
+  memoryWriteText:z.string().optional(),trainingSamplePoisonScore:z.number().optional(),
+  modelDigestSha256:z.string().optional(),expectedModelDigestSha256:z.string().optional(),
+  peerAgentSigned:z.boolean().optional(),generatedPayload:z.string().optional()
+ }).parse(r.body);
+ const res=evaluateAiAgentSupplyAndMemory(body);
+ if(res.blocked)await recordCyberAudit(userId,'CYBER_AI_SUPPLY_BLOCKED',agencyId,undefined,{findings:res.findings});
+ return s.json(res);
+}));
+router.post('/vendors',endpoint(async(r,s)=>{
+ const {t,owner,agencyId,userId}=await context(r);
+ if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
+ const body=z.strictObject({
+  vendorName:z.string().trim().min(2).max(120),riskTier:z.enum(['low','medium','high','critical']).default('medium'),
+  allowedScopes:z.array(z.string()).max(20).default([]),artifactSha256:z.string().optional()
+ }).parse(r.body);
+ const v=await CyberVendorRecord.create({agencyId:agencyId!,...body});
+ await recordCyberAudit(userId,'CYBER_VENDOR_REGISTERED',agencyId,String(v._id),{vendorName:body.vendorName,riskTier:body.riskTier});
+ return s.status(201).json({vendorId:String(v._id),accessRevoked:v.accessRevoked});
+}));
+router.post('/vendors/:id/revoke',endpoint(async(r,s)=>{
+ const {t,owner,agencyId,userId}=await context(r);
+ if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
+ const vendorId=id.parse(r.params.id);
+ const v=await CyberVendorRecord.findOneAndUpdate({_id:vendorId,agencyId:agencyId!},{accessRevoked:true,breachAlerted:true},{new:true});
+ if(!v)return s.status(404).json({message:'Vendor not found.'});
+ await recordCyberAudit(userId,'CYBER_VENDOR_REVOKED',agencyId,vendorId,{vendorName:v.vendorName});
+ return s.json({vendorId,accessRevoked:v.accessRevoked});
+}));
+router.post('/endpoint/apk-inspect',endpoint(async(r,s)=>{
+ const {t,seat}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({fileName:z.string().min(1),permissions:z.array(z.string()).max(100),magicHex:z.string().optional()}).parse(r.body);
+ return s.json(inspectApkManifestAndPermissions(body));
+}));
+router.post('/cso/continuity-plan',endpoint(async(r,s)=>{
+ const {t,member,agencyId}=await context(r);
+ if(!t||!member||!isCurrent(t))return denied(s,'An active paid subscription is required.');
+ const body=z.strictObject({companyName:z.string().min(1),industry:z.string().min(1)}).parse(r.body);
+ const hasEncryptedBackups=(await CyberEncryptedBackup.countDocuments({agencyId:agencyId!}))>0;
+ const hasRestoredTest=(await CyberEncryptedBackup.countDocuments({agencyId:agencyId!,restoreTested:true}))>0;
+ const hasIncidentChecklist=(await CyberEmergencySos.countDocuments({agencyId:agencyId!}))>=0;
+ return s.json(generateRecoveryAndCompliancePlan({...body,hasEncryptedBackups,hasRestoredTest,hasIncidentChecklist}));
 }));
 router.get('/rules/bundle',endpoint(async(r,s)=>{
  const {t,member}=await context(r);
