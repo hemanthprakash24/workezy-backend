@@ -9,6 +9,13 @@ import {Notification} from '../models/Notification.js';
 import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergencySos,recordCyberAudit,policy,isCurrent} from '../services/cyberLicensing.js';
 import {analyze,engineExamples} from '../services/cyberEngines.js';
 import {actionSchema,decideAction} from '../services/cyberAction.js';
+import {
+  buildCsoSummary,
+  capabilitySchemas,
+  inspectDocumentAndInvoice,
+  inspectWebAndDomain,
+  scanTextDlpAndSecrets,
+} from '../services/cyberCapabilities.js';
 
 const router=Router();
 const id=z.string().regex(/^[a-f0-9]{24}$/i);
@@ -129,6 +136,44 @@ router.post('/firewall/evaluate',endpoint(async(r,s)=>{
  const result=decideAction(serverContext);
  await recordCyberAudit(userId,'CYBER_FIREWALL_EVALUATED',agencyId,parsed.action,{decision:result.decision});
  return s.json({...result,previewOnly:true});
+}));
+router.post('/dlp-scan',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=capabilitySchemas.dlp.parse(r.body);
+ const res=scanTextDlpAndSecrets(body.content);
+ await recordCyberAudit(userId,'CYBER_DLP_SCAN',agencyId,undefined,{findingsCount:res.findings.length});
+ return s.json(res);
+}));
+router.post('/verify-gst-invoice',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=capabilitySchemas.document.parse(r.body);
+ const res=inspectDocumentAndInvoice(body);
+ await recordCyberAudit(userId,'CYBER_DOCUMENT_GST_INSPECT',agencyId,body.invoiceNumber||body.fileName,{quarantine:res.quarantineRecommended});
+ return s.json(res);
+}));
+router.post('/web-domain-check',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=capabilitySchemas.webDomain.parse(r.body);
+ const res=inspectWebAndDomain(body);
+ await recordCyberAudit(userId,'CYBER_WEB_DOMAIN_CHECK',agencyId,body.candidateDomain,{findingsCount:res.findings.length});
+ return s.json(res);
+}));
+router.get('/cso-report',endpoint(async(r,s)=>{
+ const {agencyId,userId,owner,config}=await context(r);
+ const filter=owner?{agencyId}:{agencyId,userId};
+ const incidents=await CyberIncident.find(filter).select('engine findings at -_id').sort({at:-1}).limit(250).lean();
+ const safeIncidents=owner?incidents.map(i=>({engine:i.engine||1,findings:i.findings.map(()=>'redacted'),at:i.at})):incidents.map(i=>({engine:i.engine||1,findings:i.findings,at:i.at}));
+ return s.json(buildCsoSummary(safeIncidents,config.enabled));
+}));
+router.post('/ai-kill-switch',endpoint(async(r,s)=>{
+ const {t,owner,agencyId,userId}=await context(r);
+ if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
+ const active=z.strictObject({shutdown:z.boolean(),reason:z.string().trim().min(3).max(200)}).parse(r.body);
+ await recordCyberAudit(userId,'CYBER_AI_KILL_SWITCH',agencyId,agencyId,{shutdown:active.shutdown,reason:active.reason});
+ return s.json({aiAgentsHalted:active.shutdown,reason:active.reason});
 }));
 router.post(['/invite','/accept','/devices','/analyze'],endpoint(async(r,s)=>{
  const {t,seat,member,owner,org,agencyId,userId,config}=await context(r);

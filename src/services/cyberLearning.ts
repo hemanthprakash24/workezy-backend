@@ -1,4 +1,4 @@
-import {sign,verify,type KeyObject} from 'node:crypto';
+import {createHash,sign,verify,type KeyObject} from 'node:crypto';
 import {model,Schema} from 'mongoose';
 import {z} from 'zod';
 
@@ -85,4 +85,62 @@ export class DomainCanary {
     this.active = new Set(doc.activeDomains || []);
     this.pending = doc.hasPending ? new Set(doc.pendingDomains || []) : undefined;
   }
+}
+
+export function normalizeThreatAdvisories(
+  items: Array<{ id: string; indicator: string; category: string; severity: string }>
+) {
+  const seen = new Set<string>();
+  const normalized: Array<{ id: string; indicator: string; category: string; severity: string }> = [];
+  for (const item of items) {
+    const cleanInd = item.indicator.trim().toLowerCase();
+    const key = `${item.category.toLowerCase()}::${cleanInd}`;
+    if (!cleanInd || seen.has(key)) continue;
+    seen.add(key);
+    normalized.push({ ...item, indicator: cleanInd });
+  }
+  return normalized;
+}
+
+export function anonymizeThreatIndicator(rawText: string, tenantId: string) {
+  const scrubbed = rawText
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[redacted-email]')
+    .replace(/(\+?\d[\d\s\-()]{7,}\d)/g, '[redacted-phone]');
+  const tenantHash = createHash('sha256').update(tenantId).digest('hex').slice(0, 16);
+  return { scrubbed, tenantHash };
+}
+
+export function generateAndValidateCandidateRule(
+  maliciousSamples: string[],
+  benignSamples: string[],
+  phrase: string
+) {
+  const cleanPhrase = phrase.trim().toLowerCase();
+  if (cleanPhrase.length < 4) throw Error('Candidate phrase too short');
+  const falsePositives = benignSamples.filter((b) => b.toLowerCase().includes(cleanPhrase));
+  if (falsePositives.length > 0) {
+    return { valid: false as const, reason: 'Matched benign sample(s)', falsePositivesCount: falsePositives.length };
+  }
+  const truePositives = maliciousSamples.filter((m) => m.toLowerCase().includes(cleanPhrase)).length;
+  return {
+    valid: true as const,
+    phrase: cleanPhrase,
+    truePositives,
+    falsePositivesCount: 0,
+  };
+}
+
+export function trackDetectionEffectiveness(
+  outcomes: Array<{ expectedThreat: boolean; detectedThreat: boolean }>
+) {
+  let tp = 0, fp = 0, fn = 0, tn = 0;
+  for (const o of outcomes) {
+    if (o.expectedThreat && o.detectedThreat) tp++;
+    else if (!o.expectedThreat && o.detectedThreat) fp++;
+    else if (o.expectedThreat && !o.detectedThreat) fn++;
+    else tn++;
+  }
+  const precision = tp + fp > 0 ? Number((tp / (tp + fp)).toFixed(4)) : 1;
+  const recall = tp + fn > 0 ? Number((tp / (tp + fn)).toFixed(4)) : 1;
+  return { tp, fp, fn, tn, precision, recall };
 }
