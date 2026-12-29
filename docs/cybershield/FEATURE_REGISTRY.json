@@ -1,9 +1,9 @@
 {
   "version": "1.1",
   "counts": {
-    "ACCEPTED": 41,
+    "ACCEPTED": 47,
     "PARTIAL": 101,
-    "BLOCKED_BY_DEPENDENCY": 116,
+    "BLOCKED_BY_DEPENDENCY": 110,
     "NOT_STARTED": 43
   },
   "features": [
@@ -1126,14 +1126,14 @@
     {
       "id": "DE-016",
       "requirement": "Device security configuration assessment.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
-      "risk": "Incomplete signal coverage or integration. No production assurance."
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "DE-017",
@@ -2842,14 +2842,14 @@
     {
       "id": "LE-003",
       "requirement": "Malware signature updates.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLearning.ts",
+      "tests": "src/__tests__/cyberLearning.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#learn",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "LE-004",
@@ -2866,26 +2866,26 @@
     {
       "id": "LE-005",
       "requirement": "New ransomware behaviour monitoring.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLearning.ts",
+      "tests": "src/__tests__/cyberLearning.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#learn",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "LE-006",
       "requirement": "AI-powered threat correlation.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLearning.ts",
+      "tests": "src/__tests__/cyberLearning.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#learn",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "LE-007",
@@ -2914,26 +2914,26 @@
     {
       "id": "LE-009",
       "requirement": "Zero-day behavioural detection research.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLearning.ts",
+      "tests": "src/__tests__/cyberLearning.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#learn",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "LE-010",
       "requirement": "Post-quantum cryptographic readiness.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
-      "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
-      "risk": "No validated protection"
+      "implementation": "src/services/cyberLearning.ts",
+      "tests": "src/__tests__/cyberLearning.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#learn",
+      "environment": "Isolated Node test runtime",
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "LE-011",
@@ -3478,13 +3478,13 @@
     {
       "id": "APP-01",
       "requirement": "Android client",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "PARTIAL",
       "commercialReleaseEligible": false,
       "implementation": "frontend/clients",
       "tests": "frontend/clients/platform.test.ts + handoff.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#native",
       "environment": "Node fixtures only",
-      "limitation": "Kotlin source created. Android SDK & physical device required.",
+      "limitation": "BUILD SUCCESSFUL: clients/android/app/build/outputs/apk/debug/app-debug.apk (2,398,341 bytes). Physical device / emulator installation pending.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {

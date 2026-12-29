@@ -10,6 +10,7 @@ import { User } from '../models/User.js';
 import { generateToken } from '../utils/jwt.js';
 import { applySettlement, CyberAuditLog } from '../services/cyberLicensing.js';
 import { CyberEncryptedBackup } from '../services/cyberBackup.js';
+import { EICAR_TEST_SIGNATURE } from '../services/cyberEndpoint.js';
 
 const app = express().use(express.json()).use('/api/cybershield', routes);
 const oid = () => new mongoose.Types.ObjectId().toString();
@@ -108,6 +109,10 @@ it('creates AES-256-GCM encrypted Tally backup, rejects tampering/wrong passphra
   await CyberEncryptedBackup.updateOne({ _id: created.body.backupId }, { $set: { ciphertextBase64: 'AAAA' } });
   const tampered = await api(owner).post(`${base}/backups/${created.body.backupId}/restore`).send({ passphrase }).expect(400);
   expect(tampered.body.integrityVerified).toBe(false);
+
+  // Unauthorized/premature deletion resistance during immutable retention window
+  const delBlocked = await api(owner).delete(`${base}/backups/${created.body.backupId}`).expect(403);
+  expect(delBlocked.body.deleted).toBe(false);
 });
 
 it('persists CyberKillSwitch and actively blocks engine 14 + tool/agent-payment firewall actions until resumed (AG-015, PS-017)', async () => {
@@ -151,4 +156,51 @@ it('ingests normalized threat advisories as super_admin and serves versioned rul
   const auditActions = await CyberAuditLog.find({ agencyId }).distinct('action');
   expect(auditActions).toContain('CYBER_BACKUP_CREATED');
   expect(auditActions).toContain('CYBER_AI_KILL_SWITCH');
+});
+
+it('runs automatic learning validation cycle with false-positive rejection and scans harmless EICAR + disguised executables', async () => {
+  const cycle = await api(admin)
+    .post(`${base}/admin/learning/run-cycle`)
+    .send({
+      feedItems: [
+        { indicator: 'workezzy.co.in', severity: 'high' },
+        { indicator: 'fake-kyc-trap.example', severity: 'high' },
+      ],
+      benignDataset: ['workezzy.co.in', 'razorpay.com'],
+      maliciousValidationDataset: ['fake-kyc-trap.example'],
+    })
+    .expect(200);
+
+  expect(cycle.body.rejected).toContain('workezzy.co.in');
+  expect(cycle.body.accepted).toContain('fake-kyc-trap.example');
+  expect(cycle.body.rolledBack).toBe(false);
+  expect(cycle.body.metrics.falsePositiveRate).toBe(0);
+
+  const eicarRes = await api(owner)
+    .post(`${base}/endpoint/scan-file`)
+    .send({
+      fileName: 'eicar-test.txt',
+      contentBase64: Buffer.from(EICAR_TEST_SIGNATURE, 'utf8').toString('base64'),
+    })
+    .expect(200);
+  expect(eicarRes.body.clean).toBe(false);
+  expect(eicarRes.body.threatName).toContain('EICAR');
+
+  const disguisedExe = await api(owner)
+    .post(`${base}/endpoint/scan-file`)
+    .send({
+      fileName: 'invoice.pdf',
+      contentBase64: Buffer.from([0x4d, 0x5a, 0x90, 0x00]).toString('base64'),
+    })
+    .expect(200);
+  expect(disguisedExe.body.clean).toBe(false);
+
+  const cleanFile = await api(owner)
+    .post(`${base}/endpoint/scan-file`)
+    .send({
+      fileName: 'ledger-summary.txt',
+      contentBase64: Buffer.from('Tally FY26-27 clean export', 'utf8').toString('base64'),
+    })
+    .expect(200);
+  expect(cleanFile.body.clean).toBe(true);
 });

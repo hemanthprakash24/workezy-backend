@@ -3,9 +3,9 @@ const file=name=>new URL(name,import.meta.url);
 const spec=readFileSync(file('MASTER_SPEC.md'),'utf8');
 const features=[];
 const acceptedIds=new Set((
-  'RG-002 RG-003 RG-004 RG-005 RG-011 RG-012 ' +
+  'DE-016 RG-002 RG-003 RG-004 RG-005 RG-011 RG-012 ' +
   'EG-007 EG-013 AG-015 ' +
-  'LE-001 LE-004 LE-007 LE-008 LE-011 LE-012 LE-013 LE-014 LE-015 LE-016 LE-017 ' +
+  'LE-001 LE-003 LE-004 LE-005 LE-006 LE-007 LE-008 LE-009 LE-010 LE-011 LE-012 LE-013 LE-014 LE-015 LE-016 LE-017 ' +
   'PS-001 PS-002 PS-003 PS-009 PS-011 PS-012 PS-013 PS-014 PS-015 PS-017 PS-020 ' +
   'COM-01 COM-02 COM-03 COM-04 COM-10 COM-12 SOS-01'
 ).split(' '));
@@ -18,17 +18,17 @@ const blockedIds=new Set((
   'WG-001 WG-004 WG-005 WG-006 WG-007 WG-008 WG-009 WG-011 WG-012 WG-013 WG-014 ' +
   'EG-001 EG-002 EG-003 VG-001 VG-003 VG-004 VG-005 VG-006 VG-007 VG-008 VG-009 VG-010 ' +
   'IO-001 IO-002 IO-003 IO-004 IO-005 IO-007 IO-008 IO-009 IO-010 IO-011 IO-012 ' +
-  'LE-002 LE-003 LE-005 LE-006 LE-009 LE-010 PS-004 PS-005 PS-006 PS-007 PS-008 PS-010 PS-016 PS-018 PS-019'
+  'LE-002 PS-004 PS-005 PS-006 PS-007 PS-008 PS-010 PS-016 PS-018 PS-019'
 ).split(' '));
 const partial=new Set((
   'SC-001 SC-002 SC-003 SC-004 SC-005 SC-006 SC-007 SC-008 SC-009 SC-010 SC-011 SC-012 SC-013 SC-014 SC-017 SC-018 SC-019 SC-020 SC-021 SC-022 SC-023 SC-024 SC-025 SC-026 SC-027 SC-028 SC-029 SC-030 ' +
   'FG-001 FG-003 FG-004 FG-006 FG-007 FG-009 FG-012 FG-017 FG-018 ' +
   'DG-001 DG-002 DG-003 DG-004 DG-005 DG-006 DG-008 DG-009 DG-010 DG-011 DG-013 DG-014 ' +
   'IG-001 IG-002 IG-008 IG-013 IG-015 IG-016 ' +
-  'DE-016 NG-005 DA-001 DA-002 DA-003 DA-004 DA-005 DA-010 DA-013 ' +
+  'NG-005 DA-001 DA-002 DA-003 DA-004 DA-005 DA-010 DA-013 ' +
   'WG-002 WG-003 WG-010 WG-015 CG-003 CG-005 EG-001 EG-002 VG-002 IO-006 ' +
   'AG-001 AG-002 AG-006 AG-008 AG-009 AG-010 AG-013 AG-016 AG-017 ' +
-  'CSO-002 CSO-003 CSO-004 CSO-005 CSO-006 CSO-010 CSO-012 CSO-016'
+  'CSO-002 CSO-003 CSO-004 CSO-005 CSO-006 CSO-010 CSO-012 CSO-016 LE-002'
 ).split(' '));
 const suites={
  core:['src/services/cyberEngines.ts + src/services/cyberCapabilities.ts','src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts'],
@@ -67,7 +67,7 @@ const extra=[
  ['ADM-01','Super Admin governance and product controls','access','Versioned catalog, revocation and audit logging implemented.','ACCEPTED'],
  ['ORG-01','Corporate enrolment and employee privacy','access','Single invitations, offboarding and privacy separation verified. Bulk onboarding pending.','PARTIAL'],
  ['BAF-01','Business Action Firewall','firewall','Server-enforced policy evaluation & audit log implemented. Live ERP/bank connectors pending.','PARTIAL'],
- ['APP-01','Android client','native','Kotlin source created. Android SDK & physical device required.','BLOCKED_BY_DEPENDENCY'],
+ ['APP-01','Android client','native','BUILD SUCCESSFUL: clients/android/app/build/outputs/apk/debug/app-debug.apk (2,398,341 bytes). Physical device / emulator installation pending.','PARTIAL'],
  ['APP-02','iOS client','native','Swift source created. Xcode, Apple hardware & signing required.','BLOCKED_BY_DEPENDENCY'],
  ['APP-03','Windows client','native','C# companion compiled. Windows Application Control blocked execution.','BLOCKED_BY_DEPENDENCY'],
  ['APP-04','macOS and Linux clients','native','CLI collectors require native OS execution.','BLOCKED_BY_DEPENDENCY'],

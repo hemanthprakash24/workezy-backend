@@ -7,8 +7,9 @@ import {Organization} from '../models/Organization.js';
 import {User} from '../models/User.js';
 import {Notification} from '../models/Notification.js';
 import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergencySos,CyberKillSwitch,recordCyberAudit,policy,isCurrent} from '../services/cyberLicensing.js';
-import {createEncryptedBackup,verifyAndRestoreBackup} from '../services/cyberBackup.js';
-import {CyberLearningState,normalizeThreatAdvisories} from '../services/cyberLearning.js';
+import {createEncryptedBackup,verifyAndRestoreBackup,CyberEncryptedBackup} from '../services/cyberBackup.js';
+import {CyberLearningState,normalizeThreatAdvisories,generateAndValidateCandidateRule,trackDetectionEffectiveness} from '../services/cyberLearning.js';
+import {scanBufferWithEndpointEngine} from '../services/cyberEndpoint.js';
 import {analyze,engineExamples} from '../services/cyberEngines.js';
 import {actionSchema,decideAction} from '../services/cyberAction.js';
 import {
@@ -73,6 +74,53 @@ router.post('/admin/learning/ingest',endpoint(async(r,s)=>{
  );
  await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_INGESTED',undefined,String(nextVersion),{ingestedCount:normalized.length,activeCount:mergedActive.length});
  return s.json({version:nextVersion,ingestedCount:normalized.length,activeDomains:mergedActive,pendingDomains:pending});
+}));
+router.post('/admin/learning/run-cycle',endpoint(async(r,s)=>{
+ const body=z.strictObject({
+  feedItems:z.array(z.object({
+   id:z.string().optional(),
+   indicator:z.string().trim().min(1),
+   category:z.string().optional(),
+   severity:z.string().optional()
+  })).min(1).max(200),
+  benignDataset:z.array(z.string().trim().min(1)).max(200),
+  maliciousValidationDataset:z.array(z.string().trim().min(1)).max(200).optional()
+ }).parse(r.body);
+ const normalized=normalizeThreatAdvisories(body.feedItems.map((item,idx)=>({
+  id:item.id||`feed-${idx+1}`,
+  indicator:item.indicator,
+  category:item.category||'scam',
+  severity:item.severity||'high'
+ })));
+ const accepted:string[]=[];
+ const rejected:string[]=[];
+ const malSamples=body.maliciousValidationDataset||normalized.map(n=>n.indicator);
+ for(const item of normalized){
+  const res=generateAndValidateCandidateRule(malSamples,body.benignDataset,item.indicator);
+  if(res.valid)accepted.push(item.indicator);
+  else rejected.push(item.indicator);
+ }
+ const existing=await CyberLearningState.findOne({key:'default'});
+ const nextVersion=(existing?.highestVersion||0)+1;
+ const previousActive=existing?.activeDomains||[];
+ const canaryActive=Array.from(new Set([...previousActive,...accepted]));
+ const evalSamples=[
+  ...malSamples.map(d=>({expectedThreat:true,detectedThreat:canaryActive.includes(d)})),
+  ...body.benignDataset.map(d=>({expectedThreat:false,detectedThreat:canaryActive.includes(d)}))
+ ];
+ const rawMetrics=trackDetectionEffectiveness(evalSamples);
+ const falsePositiveRate=rawMetrics.fp/Math.max(1,rawMetrics.fp+rawMetrics.tn);
+ const metrics={...rawMetrics,falsePositiveRate};
+ // Automatic rollback if false positive rate > 0
+ const rolledBack=falsePositiveRate>0;
+ const finalActive=rolledBack?previousActive:canaryActive;
+ await CyberLearningState.findOneAndUpdate(
+  {key:'default'},
+  {highestVersion:nextVersion,activeDomains:finalActive,pendingDomains:rejected,hasPending:rejected.length>0,lastAction:rolledBack?'rollback':'cycle-promote'},
+  {upsert:true,new:true}
+ );
+ await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_CYCLE',undefined,String(nextVersion),{accepted:accepted.length,rejected:rejected.length,rolledBack});
+ return s.json({version:nextVersion,accepted,rejected,rolledBack,metrics,activeDomains:finalActive});
 }));
 router.use((r:AuthenticatedRequest,s,next)=>r.user?.agencyId&&['agency_admin','recruiter'].includes(r.user.role)?next():denied(s));
 router.post('/demo',endpoint(async(r,s)=>{
@@ -250,6 +298,31 @@ router.post('/backups/:id/restore',endpoint(async(r,s)=>{
   const msg=err instanceof Error?err.message:'Backup verification failed';
   return s.status(400).json({message:msg,integrityVerified:false});
  }
+}));
+router.delete('/backups/:id',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const backupId=id.parse(r.params.id);
+ const doc=await CyberEncryptedBackup.findOne({_id:backupId,agencyId}).select('immutable createdAt').lean();
+ if(!doc)return s.status(404).json({message:'Backup not found.'});
+ if(doc.immutable){
+  await recordCyberAudit(userId,'CYBER_BACKUP_DELETE_BLOCKED',agencyId,backupId,{reason:'immutable-retention'});
+  return s.status(403).json({message:'Immutable backup cannot be deleted during retention window.',deleted:false});
+ }
+ return s.status(403).json({message:'Deletion disabled.',deleted:false});
+}));
+router.post('/endpoint/scan-file',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({
+  fileName:z.string().trim().min(1).max(160),
+  contentBase64:z.string().min(1).max(262144),
+  runDefenderCli:z.boolean().optional()
+ }).parse(r.body);
+ const buf=Buffer.from(body.contentBase64,'base64');
+ const scan=await scanBufferWithEndpointEngine(buf,body.fileName,{runDefenderCli:body.runDefenderCli});
+ await recordCyberAudit(userId,'CYBER_ENDPOINT_FILE_SCAN',agencyId,body.fileName,{clean:scan.clean,engine:scan.engine,threatName:scan.threatName});
+ return s.json(scan);
 }));
 router.get('/rules/bundle',endpoint(async(r,s)=>{
  const {t,member}=await context(r);
