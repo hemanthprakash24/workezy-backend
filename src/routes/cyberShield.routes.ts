@@ -6,8 +6,9 @@ import {requireAuth,AuthenticatedRequest} from '../middleware/auth.js';
 import {Organization} from '../models/Organization.js';
 import {User} from '../models/User.js';
 import {Notification} from '../models/Notification.js';
-import {catalog,CyberPolicy,CyberTerm,CyberIncident,policy,isCurrent} from '../services/cyberLicensing.js';
+import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergencySos,recordCyberAudit,policy,isCurrent} from '../services/cyberLicensing.js';
 import {analyze,engineExamples} from '../services/cyberEngines.js';
+import {actionSchema,decideAction} from '../services/cyberAction.js';
 
 const router=Router();
 const id=z.string().regex(/^[a-f0-9]{24}$/i);
@@ -27,11 +28,13 @@ router.get('/admin',endpoint(async(_,s)=>s.json({...await policy(),subscriptions
 router.put('/admin',endpoint(async(r,s)=>{
  const snapshot=catalog.parse(r.body);
  await CyberPolicy.create({actor:r.user!.userId,snapshot});
+ await recordCyberAudit(r.user!.userId,'CYBER_ADMIN_POLICY_UPDATED',undefined,undefined,{plans:snapshot.plans.length,enabled:snapshot.enabled.length});
  return s.json(snapshot);
 }));
 router.post('/admin/revoke',endpoint(async(r,s)=>{
  const agencyId=id.parse(r.body?.agencyId);
  const result=await CyberTerm.updateMany({agencyId,revoked:false,expiresAt:{$gt:new Date()}},{$set:{revoked:true,revokedBy:r.user!.userId},$inc:{__v:1}});
+ await recordCyberAudit(r.user!.userId,'CYBER_ADMIN_SUBSCRIPTION_REVOKED',agencyId,agencyId,{revokedCount:result.modifiedCount});
  return s.json({revoked:result.modifiedCount});
 }));
 router.use((r:AuthenticatedRequest,s,next)=>r.user?.agencyId&&['agency_admin','recruiter'].includes(r.user.role)?next():denied(s));
@@ -71,11 +74,61 @@ router.delete('/seats/:userId',endpoint(async(r,s)=>{
  await t.save();return s.json({removed:true});
 }));
 router.delete('/devices/:id',endpoint(async(r,s)=>{
- const {seat,t}=await context(r);
+ const {seat,t,agencyId,userId}=await context(r);
  const deviceId=z.string().uuid().parse(r.params.id);
  if(!t||!seat?.devices.some(d=>d.id===deviceId))return denied(s);
  seat.devices.pull({id:deviceId});
- await t.save();return s.json({removed:true});
+ await t.save();
+ await recordCyberAudit(userId,'CYBER_DEVICE_REMOVED',agencyId,deviceId);
+ return s.json({removed:true});
+}));
+router.get('/audit',endpoint(async(r,s)=>{
+ const {agencyId,owner}=await context(r);
+ if(!owner)return denied(s);
+ const logs=await CyberAuditLog.find({agencyId}).select('-_id actorUserId action targetId metadata at').sort({at:-1}).limit(100).lean();
+ return s.json({logs});
+}));
+router.post('/offboard',endpoint(async(r,s)=>{
+ const {t,owner,agencyId,userId}=await context(r);
+ if(!t||!owner)return denied(s);
+ const target=id.parse(r.body?.userId);
+ const existing=t.seats.find(a=>a.userId===target);
+ if(!existing)return s.status(404).json({message:'Seat not found.'});
+ t.seats.pull({userId:target});
+ await t.save();
+ await recordCyberAudit(userId,'CYBER_EMPLOYEE_OFFBOARDED',agencyId,target,{removedDevices:existing.devices.length});
+ return s.json({offboarded:true,removedDevices:existing.devices.length});
+}));
+router.post('/sos',endpoint(async(r,s)=>{
+ const {agencyId,userId}=await context(r);
+ const args=z.strictObject({
+  incidentType:z.enum(['digital_arrest','upi_fraud','remote_access','account_hack','other']),
+  summary:z.string().trim().min(3).max(600),
+  trustedContactName:z.string().trim().max(80).optional()
+ }).parse(r.body);
+ const sos=await CyberEmergencySos.create({agencyId,userId,...args});
+ await recordCyberAudit(userId,'CYBER_EMERGENCY_SOS',agencyId,String(sos._id),{incidentType:args.incidentType});
+ return s.status(201).json({
+  recorded:true,
+  helpline:'1930',
+  portal:'https://cybercrime.gov.in',
+  checklist:[
+   'Call 1930 immediately or report on cybercrime.gov.in within the golden hour',
+   'Freeze compromised bank/UPI accounts via your bank helpline',
+   'Disconnect remote-access apps (AnyDesk/TeamViewer) and turn off mobile data/Wi-Fi if coerced',
+   'Never delete call logs, screenshots, or transaction UTRs'
+  ]
+ });
+}));
+router.post('/firewall/evaluate',endpoint(async(r,s)=>{
+ const {t,member,owner,agencyId,userId}=await context(r);
+ if(!t||!member||!isCurrent(t))return denied(s,'An active paid subscription is required.');
+ const parsed=actionSchema.parse(r.body);
+ // Server-enforced boundary: non-owners cannot self-authorize high-impact actions
+ const serverContext={...parsed,authorized:owner?parsed.authorized:false};
+ const result=decideAction(serverContext);
+ await recordCyberAudit(userId,'CYBER_FIREWALL_EVALUATED',agencyId,parsed.action,{decision:result.decision});
+ return s.json({...result,previewOnly:true});
 }));
 router.post(['/invite','/accept','/devices','/analyze'],endpoint(async(r,s)=>{
  const {t,seat,member,owner,org,agencyId,userId,config}=await context(r);
@@ -89,12 +142,15 @@ router.post(['/invite','/accept','/devices','/analyze'],endpoint(async(r,s)=>{
   if(t.seats.some(a=>a.userId===target)||t.seats.length>=t.plan.employees)return s.status(409).json({message:'Already invited or seat limit reached.'});
   t.seats.push({userId:target,status:'invited',devices:[]});await t.save();
   await Notification.create({userId:target,title:'CyberShield invitation',message:'Open Add-ons → CyberShield to review your invitation and consent.',type:'info'});
+  await recordCyberAudit(userId,'CYBER_SEAT_INVITED',agencyId,target);
   return s.json({invited:true});
  }
  if(!seat)return denied(s);
  if(r.path==='/accept'){
   z.object({consent:z.literal(true)}).strict().parse(r.body);
-  seat.status='accepted';seat.acceptedAt=new Date();await t.save();return s.json({accepted:true});
+  seat.status='accepted';seat.acceptedAt=new Date();await t.save();
+  await recordCyberAudit(userId,'CYBER_SEAT_ACCEPTED',agencyId,userId);
+  return s.json({accepted:true});
  }
  if(seat.status!=='accepted')return denied(s);
  if(r.path==='/devices'){
@@ -102,6 +158,7 @@ router.post(['/invite','/accept','/devices','/analyze'],endpoint(async(r,s)=>{
   if(seat.devices.length>=t.plan.devices)return s.status(409).json({message:'Device limit reached.'});
   const deviceId=randomUUID();
   seat.devices.push({id:deviceId,kind:d.kind,label:d.label,consentedAt:new Date()});await t.save();
+  await recordCyberAudit(userId,'CYBER_DEVICE_ENROLLED',agencyId,deviceId,{kind:d.kind});
   return s.json({id:deviceId});
  }
  const request=z.object({engine,deviceId:z.string().uuid(),input:z.record(z.string(),z.unknown())}).strict().parse(r.body);

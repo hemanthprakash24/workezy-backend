@@ -42,6 +42,35 @@ export const CyberIncident=model('CyberIncident',new Schema({
  agencyId:{type:String,required:true},userId:{type:String,required:true},engine:Number,findings:[String],
  at:{type:Date,default:Date.now,expires:30*86400}
 }).index({agencyId:1,userId:1,at:-1}));
+
+export const CyberAuditLog=model('CyberAuditLog',new Schema({
+ agencyId:{type:String,index:true},
+ actorUserId:{type:String,required:true},
+ action:{type:String,required:true},
+ targetId:{type:String},
+ metadata:{type:Schema.Types.Mixed},
+ at:{type:Date,default:Date.now,expires:365*86400}
+}).index({agencyId:1,at:-1}));
+
+export const CyberEmergencySos=model('CyberEmergencySos',new Schema({
+ agencyId:{type:String,required:true,index:true},
+ userId:{type:String,required:true},
+ incidentType:{type:String,required:true},
+ summary:{type:String,required:true},
+ trustedContactName:{type:String},
+ helplineProvided:{type:String,default:'1930 / https://cybercrime.gov.in'},
+ at:{type:Date,default:Date.now}
+}));
+
+export async function recordCyberAudit(
+ actorUserId:string,
+ action:string,
+ agencyId?:string,
+ targetId?:string,
+ metadata?:Record<string,unknown>
+){
+ return CyberAuditLog.create({actorUserId,action,agencyId,targetId,metadata});
+}
 export function isCurrent(t:InstanceType<typeof CyberTerm>|null,now=new Date()){
  return process.env.NODE_ENV==='test'&&(!process.env.APP_ENV||process.env.APP_ENV==='test')&&
  !!t&&!!t.orderId&&!!t.paymentId&&!t.revoked&&t.startsAt<=now&&now<t.expiresAt&&paidPlan.safeParse(t.plan).success;

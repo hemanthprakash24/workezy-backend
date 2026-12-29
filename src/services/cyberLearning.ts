@@ -1,4 +1,5 @@
 import {sign,verify,type KeyObject} from 'node:crypto';
+import {model,Schema} from 'mongoose';
 import {z} from 'zod';
 
 const domain=z.string().trim().toLowerCase().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/);
@@ -7,6 +8,15 @@ const feedback=z.array(z.strictObject({source,domain,falsePositive:z.boolean()})
 const rules=z.strictObject({version:z.int().positive(),domains:z.array(domain).min(1).max(5000),reviewer:source});
 type Bundle=z.infer<typeof rules>;
 const bytes=(bundle:Bundle)=>Buffer.from('CyberShield/domain-review/v1\n'+JSON.stringify(rules.parse(bundle)));
+
+export const CyberLearningState = model('CyberLearningState', new Schema({
+  key: { type: String, required: true, unique: true },
+  highestVersion: { type: Number, default: 0 },
+  activeDomains: { type: [String], default: [] },
+  pendingDomains: { type: [String], default: [] },
+  hasPending: { type: Boolean, default: false },
+  lastAction: { type: String, default: 'INIT' },
+}, { timestamps: true }));
 
 // The caller authenticates source identities. Never accept source IDs from an untrusted submission.
 export function candidates(events:unknown, permitted:ReadonlySet<string>){
@@ -52,5 +62,27 @@ export class DomainCanary {
     if(falsePositives){this.pending=undefined;return 'ROLLED_BACK'}
     if(samples<100) return 'CONTINUE';
     this.active=this.pending;this.pending=undefined;return 'PROMOTED';
+  }
+  async persistState(key='default'){
+    return CyberLearningState.findOneAndUpdate(
+      { key },
+      {
+        $set: {
+          highestVersion: this.highest,
+          activeDomains: [...this.active],
+          pendingDomains: this.pending ? [...this.pending] : [],
+          hasPending: Boolean(this.pending),
+          lastAction: this.pending ? 'STAGED' : 'SYNCED',
+        },
+      },
+      { upsert: true, new: true }
+    );
+  }
+  async loadState(key='default'){
+    const doc = await CyberLearningState.findOne({ key }).lean();
+    if (!doc) return;
+    this.highest = doc.highestVersion || 0;
+    this.active = new Set(doc.activeDomains || []);
+    this.pending = doc.hasPending ? new Set(doc.pendingDomains || []) : undefined;
   }
 }

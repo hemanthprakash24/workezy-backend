@@ -106,3 +106,30 @@ it('denies commercial activation outside isolated tests and supports revocation'
  await api(admin).post(base+'/admin/revoke').send({agencyId}).expect(200);
  expect((await api(owner).get(base+'/dashboard')).body.subscription.active).toBe(false);
 });
+
+it('supports offboarding, audit logs, SOS 1930 guidance, and fail-closed business action firewall',async()=>{
+ await CyberTerm.deleteMany({agencyId});
+ const next={...order,orderId:'D'};
+ const captured={...receipt,orderId:'D',paymentId:'P3'};
+ await applySettlement(next,captured);
+ await api(owner).post(base+'/invite').send({email:'b@example.org'}).expect(200);
+ await api(employee).post(base+'/accept').send({consent:true}).expect(200);
+ await api(employee).post(base+'/devices').send({label:'work-laptop',kind:'computer',consent:true}).expect(200);
+
+ // Non-owner cannot self-authorize high-impact firewall actions
+ const fwRes=await api(employee).post(base+'/firewall/evaluate').send({action:'payment',authorized:true,identified:true,authentic:true,inScope:true,unusual:false,threatMatch:false,destination:'trusted',deviceRisk:'low',accountRisk:'low',impact:'high',independentApproval:true}).expect(200);
+ expect(fwRes.body.decision).toBe('RESTRICT');
+
+ // Emergency SOS 1930 assistance
+ const sosRes=await api(employee).post(base+'/sos').send({incidentType:'digital_arrest',summary:'Caller claiming CBI demanded UPI transfer'}).expect(201);
+ expect(sosRes.body.helpline).toBe('1930');
+ expect(sosRes.body.checklist.length).toBeGreaterThanOrEqual(3);
+
+ // Offboard employee seat & devices + inspect audit log
+ const offRes=await api(owner).post(base+'/offboard').send({userId:employee}).expect(200);
+ expect(offRes.body.offboarded).toBe(true);
+ expect(offRes.body.removedDevices).toBe(1);
+
+ const auditRes=await api(owner).get(base+'/audit').expect(200);
+ expect(auditRes.body.logs.some((l:any)=>l.action==='CYBER_EMPLOYEE_OFFBOARDED')).toBe(true);
+});

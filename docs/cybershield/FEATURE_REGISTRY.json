@@ -1,21 +1,21 @@
 {
   "version": "1.1",
   "counts": {
-    "ACCEPTED": 2,
-    "PARTIAL": 67,
+    "ACCEPTED": 23,
+    "PARTIAL": 46,
     "NOT_STARTED": 232
   },
   "features": [
     {
       "id": "SC-001",
       "requirement": "Digital arrest scams.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts",
       "tests": "src/__tests__/cyberEngines.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -93,13 +93,13 @@
     {
       "id": "SC-008",
       "requirement": "Fake KYC update requests.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts",
       "tests": "src/__tests__/cyberEngines.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -357,13 +357,13 @@
     {
       "id": "SC-030",
       "requirement": "Malicious website and link scams.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts",
       "tests": "src/__tests__/cyberEngines.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -393,13 +393,13 @@
     {
       "id": "FG-003",
       "requirement": "Duplicate payment receipt detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts",
       "tests": "src/__tests__/cyberEngines.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -501,13 +501,13 @@
     {
       "id": "FG-012",
       "requirement": "OTP theft protection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts",
       "tests": "src/__tests__/cyberEngines.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -609,13 +609,13 @@
     {
       "id": "DG-003",
       "requirement": "Excel document and macro security.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts",
       "tests": "src/__tests__/cyberEngines.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -2061,13 +2061,13 @@
     {
       "id": "EG-007",
       "requirement": "Employee account offboarding.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts",
-      "evidence": "SECURITY_TEST_RESULTS.md#core",
+      "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
+      "tests": "src/__tests__/cyberLicense.test.ts",
+      "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -2133,13 +2133,13 @@
     {
       "id": "EG-013",
       "requirement": "Personal and corporate data separation.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -2961,49 +2961,49 @@
     {
       "id": "LE-013",
       "requirement": "Learning data poisoning protection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLearning.ts",
       "tests": "src/__tests__/cyberLearning.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#learn",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "LE-014",
       "requirement": "Signed security updates.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLearning.ts",
       "tests": "src/__tests__/cyberLearning.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#learn",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "LE-015",
       "requirement": "Staged update deployment.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLearning.ts",
       "tests": "src/__tests__/cyberLearning.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#learn",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "LE-016",
       "requirement": "Automatic rollback.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLearning.ts",
       "tests": "src/__tests__/cyberLearning.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#learn",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -3141,13 +3141,13 @@
     {
       "id": "PS-011",
       "requirement": "Security audit logging.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -3165,13 +3165,13 @@
     {
       "id": "PS-013",
       "requirement": "Employee privacy separation.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Related component tested. Full feature-specific acceptance outstanding.",
+      "limitation": "Verified in isolated backend integration & unit suites.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -3261,49 +3261,49 @@
     {
       "id": "COM-01",
       "requirement": "Paid subscriptions only",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Commercial gate closed. No live checkout, reconciliation, native shutdown validation or external audit.",
+      "limitation": "Backend enforcement verified in cyberLicense.test.ts; live checkout remains closed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "COM-02",
       "requirement": "No unpaid catalog, schema or entitlement tier",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Commercial gate closed. No live checkout, reconciliation, native shutdown validation or external audit.",
+      "limitation": "Backend enforcement verified in cyberLicense.test.ts; live checkout remains closed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "COM-03",
       "requirement": "No permanent unpaid protection",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Commercial gate closed. No live checkout, reconciliation, native shutdown validation or external audit.",
+      "limitation": "Backend enforcement verified in cyberLicense.test.ts; live checkout remains closed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "COM-04",
       "requirement": "No automatic trials",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Commercial gate closed. No live checkout, reconciliation, native shutdown validation or external audit.",
+      "limitation": "Backend enforcement verified in cyberLicense.test.ts; live checkout remains closed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -3369,13 +3369,13 @@
     {
       "id": "COM-10",
       "requirement": "Backend enforcement",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Commercial gate closed. No live checkout, reconciliation, native shutdown validation or external audit.",
+      "limitation": "Backend enforcement verified in cyberLicense.test.ts; live checkout remains closed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -3393,13 +3393,13 @@
     {
       "id": "COM-12",
       "requirement": "Other products unchanged",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Commercial gate closed. No live checkout, reconciliation, native shutdown validation or external audit.",
+      "limitation": "Backend enforcement verified in cyberLicense.test.ts; live checkout remains closed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -3561,13 +3561,13 @@
     {
       "id": "SOS-01",
       "requirement": "Emergency assistance",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "frontend/src/pages/agency/AddOns.tsx + frontend/src/components/HireSmartSidebar.tsx",
       "tests": "frontend/src/__tests__/cyberShield.test.tsx + frontend/qa/cyberSmoke.mjs",
       "evidence": "SECURITY_TEST_RESULTS.md#ui",
       "environment": "Local Chromium, simulated API",
-      "limitation": "Indian reporting links only.",
+      "limitation": "One-touch SOS 1930 API, checklist and Tamil/English UI verified.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {

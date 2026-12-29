@@ -52,3 +52,33 @@ it('CS-BAF-POLICY only executes allowed actions',async()=>{
  expect(perform).toHaveBeenCalledOnce();
  expect(decideAction({} as Action).decision).toBe('INCONCLUSIVE');
 });
+
+it('CS-TAMIL-WHATSAPP-QR detects Tamil digital arrest/OTP, UPI collect/QR traps, and magic-byte spoofing',()=>{
+ const tamil = analyze(1, {
+   text: 'டிஜிட்டல் கைது வழக்கு. உடனடி பணம் அனுப்பு. OTP பகிர்.',
+   sourceChannel: 'whatsapp',
+   language: 'ta',
+   voiceCallbackVerified: false,
+ });
+ expect(tamil.findings.length).toBeGreaterThanOrEqual(2);
+ expect(tamil.tamilAdvice).toBeTruthy();
+ expect(tamil.riskScore).toBeGreaterThanOrEqual(55);
+
+ const qrTrap = analyze(1, {
+   text: 'Scan QR to receive ₹5000 refund cashback immediately',
+   sourceChannel: 'qr',
+   qrPayload: 'upi://pay?pa=fraud@upi&am=5000',
+ });
+ expect(qrTrap.findings.some(f => f.includes('QR/UPI pay intent'))).toBe(true);
+
+ const collect = analyze(2, { amount: 500, expected: 500, duplicate: false, isCollectRequest: true, utrRef: 'BAD' });
+ expect(collect.decision).toBe('SUSPICIOUS EVIDENCE');
+ expect(collect.findings.some(f => f.includes('UPI collect request'))).toBe(true);
+
+ const magic = analyze(3, { fileName: 'invoice.pdf', headerHex: '4d5a9000' });
+ expect(magic.findings.some(f => f.includes('PE executable header'))).toBe(true);
+
+ const web = analyze(9, { tlsDays: 30, webhookVerified: true, hstsEnabled: false, hmacTimestampAgeSec: 900 });
+ expect(web.findings).toContain('HSTS strict transport header missing');
+ expect(web.findings).toContain('Webhook timestamp outside 5-minute replay window');
+});
