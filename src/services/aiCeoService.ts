@@ -61,11 +61,21 @@ export function calculateBackwardGoalPlan(input: {
 }
 
 export class AiCeoService {
-  static async assertEnabled() {
+  static async assertEnabled(agencyId?: string) {
     const settings = await SystemSettings.findOne().lean<any>();
     const enabled = settings?.workezzy3?.aiCeoEnabled !== false;
     if (!enabled) {
       throw new AiCeoError('AI CEO is currently disabled by platform administration.', 503, 'AI_CEO_DISABLED');
+    }
+    if (agencyId) {
+      const agency = await Agency.findById(agencyId).select('aiCeoRental').lean<any>();
+      const rental = agency?.aiCeoRental;
+      if (rental?.standaloneOnly && !rental.enabled) {
+        throw new AiCeoError('AI CEO standalone rental is paused for this company.', 402, 'AI_CEO_RENTAL_REQUIRED');
+      }
+      if (rental?.enabled && rental.expiresAt && new Date(rental.expiresAt).getTime() <= Date.now()) {
+        throw new AiCeoError('AI CEO rental period has expired. Please renew via Super Admin.', 402, 'AI_CEO_RENTAL_EXPIRED');
+      }
     }
     return settings?.workezzy3 || {};
   }
@@ -132,7 +142,7 @@ export class AiCeoService {
   }
 
   static async getDashboard(agencyId: string, viewerRole?: string) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     const agencyObjId = new mongoose.Types.ObjectId(agencyId);
     const today = todayIST();
     await ensureDays(agencyId);
@@ -277,6 +287,88 @@ export class AiCeoService {
     };
   }
 
+  static async runDailyCeoPulse(agencyId: string) {
+    await this.assertEnabled(agencyId);
+    const agencyObjId = new mongoose.Types.ObjectId(agencyId);
+    const today = todayIST();
+    const [employees, standups] = await Promise.all([
+      AiCeoEmployeeProfile.find({ agencyId: agencyObjId, active: true }).lean(),
+      AiCeoDailyStandup.find({ agencyId: agencyObjId, standupDate: today }).lean(),
+    ]);
+    const submittedIds = new Set(standups.map((s) => s.employeeId.toString()));
+    const missing = employees.filter((e) => !submittedIds.has(e._id.toString()));
+
+    const generatedQuestions: Array<{ employeeName: string; department: string; question: string }> = [];
+    for (const emp of missing) {
+      const q = `AI CEO Check-In for ${emp.fullName} (${emp.roleTitle}, ${emp.department}): No EOD status logged yet today against your target of ${emp.dailyTargetCount} ${emp.dailyTargetMetric}. What is your current progress and any blockers?`;
+      await AiCeoDailyTask.updateOne(
+        { idempotencyKey: `${agencyId}:${today}:missing_eod:${emp._id}` },
+        {
+          $setOnInsert: {
+            agencyId: agencyObjId,
+            idempotencyKey: `${agencyId}:${today}:missing_eod:${emp._id}`,
+            scheduledForDate: today,
+            title: q,
+            category: 'pipeline_checkin',
+            priority: 'high',
+          },
+        },
+        { upsert: true }
+      );
+      generatedQuestions.push({ employeeName: emp.fullName, department: emp.department, question: q });
+    }
+
+    const appreciationsCount = standups.filter((s) => s.ceoFeedbackType === 'appreciation').length;
+    const openQuestionsCount = standups.filter((s) => s.ceoFeedbackType === 'question' && !s.employeeReply).length;
+    return {
+      date: today,
+      totalEmployees: employees.length,
+      standupsSubmitted: standups.length,
+      missingStandupsCount: missing.length,
+      appreciationsCount,
+      openQuestionsCount,
+      generatedQuestions,
+    };
+  }
+
+  static async updateAgencyAiCeoRental(
+    agencyId: string,
+    input: {
+      enabled: boolean;
+      standaloneOnly?: boolean;
+      planName?: string;
+      monthlyPriceRupees?: number;
+      maxEmployees?: number;
+      durationDays?: number | null;
+    }
+  ) {
+    const expiresAt =
+      input.durationDays && Number(input.durationDays) > 0
+        ? new Date(Date.now() + Number(input.durationDays) * 86400000)
+        : null;
+    const updated = await Agency.findByIdAndUpdate(
+      agencyId,
+      {
+        $set: {
+          aiCeoRental: {
+            enabled: Boolean(input.enabled),
+            standaloneOnly: Boolean(input.standaloneOnly),
+            planName: String(input.planName || 'AI CEO Standalone').trim(),
+            monthlyPriceRupees: Math.max(0, Number(input.monthlyPriceRupees || 0)),
+            maxEmployees: Math.max(1, Number(input.maxEmployees || 50)),
+            expiresAt,
+            updatedAt: new Date(),
+          },
+        },
+      },
+      { new: true }
+    )
+      .select('name officialEmail aiCeoRental')
+      .lean();
+    if (!updated) throw new AiCeoError('Agency not found.', 404, 'AGENCY_NOT_FOUND');
+    return updated;
+  }
+
   static async upsertEmployee(
     agencyId: string,
     input: {
@@ -305,6 +397,13 @@ export class AiCeoService {
     }
     const rows=await AiCeoEmployeeProfile.find({agencyId,active:true}).select('email fullName managerId').lean();
     const self=rows.find(r=>r.email===cleanEmail);
+    if (!self) {
+      const agency = await Agency.findById(agencyId).select('aiCeoRental').lean<any>();
+      const maxEmp = agency?.aiCeoRental?.enabled ? Number(agency.aiCeoRental.maxEmployees || 0) : 0;
+      if (maxEmp > 0 && rows.length >= maxEmp) {
+        throw new AiCeoError(`Employee limit (${maxEmp}) reached for this AI CEO rental plan.`, 402, 'AI_CEO_EMPLOYEE_LIMIT');
+      }
+    }
     const managerId=input.managerId===undefined?self?.managerId?.toString():String(input.managerId||'');
     validateParent(rows,String(self?._id),managerId);
     const manager=rows.find(r=>String(r._id)===managerId) || rows.find(r=>r.fullName.toLowerCase()===String(input.reportingManagerName||'').trim().toLowerCase());

@@ -224,6 +224,40 @@ describe('Real-User Multi-Role E2E (1 Agency Admin + 2 Company Users + 1 Candida
     });
     expect(eodRes.status).toBe(201);
 
+    // 4B. Run AI CEO Daily Pulse -> asks missing EOD check-in question for Meera Lead (who hasn't submitted EOD yet)
+    const pulseRes = await apiFetch('/api/ai-ceo/pulse/run', adminToken, 'POST');
+    expect(pulseRes.status).toBe(200);
+    expect(pulseRes.data.missingStandupsCount).toBe(1);
+    expect(pulseRes.data.generatedQuestions[0].employeeName).toBe('Meera Lead');
+
+    // 4C. Super Admin grants & pauses Standalone AI CEO Rental for this company
+    const superAdminUser = await User.create({
+      fullName: 'Super Admin',
+      email: 'super@workezzy.example.com',
+      role: 'super_admin',
+      status: 'active',
+      isVerified: true,
+    });
+    const superToken = signToken(superAdminUser);
+    const rentalOn = await apiFetch(`/api/ai-ceo/admin/rentals/${agency._id}`, superToken, 'PUT', {
+      enabled: true,
+      standaloneOnly: true,
+      monthlyPriceRupees: 2999,
+      maxEmployees: 25,
+      durationDays: 30,
+    });
+    expect(rentalOn.status).toBe(200);
+    expect(rentalOn.data.agency.aiCeoRental.standaloneOnly).toBe(true);
+
+    const rentalOff = await apiFetch(`/api/ai-ceo/admin/rentals/${agency._id}`, superToken, 'PUT', {
+      enabled: false,
+      standaloneOnly: true,
+    });
+    expect(rentalOff.status).toBe(200);
+    const blockedDash = await apiFetch('/api/ai-ceo/dashboard', adminToken);
+    expect(blockedDash.status).toBe(402);
+    expect(blockedDash.data.code).toBe('AI_CEO_RENTAL_REQUIRED');
+
     // 5. Candidate workflow over real HTTP + JWT
     const candUser = await User.create({
       fullName: 'Asha Candidate',

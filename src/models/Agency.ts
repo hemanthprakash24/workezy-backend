@@ -21,6 +21,15 @@ export interface IAgency extends Document {
     teamLeadFeatures?: string[];
     userOverrides?: Record<string, string[]>;
   };
+  aiCeoRental?: {
+    enabled: boolean;
+    standaloneOnly?: boolean;
+    planName?: string;
+    monthlyPriceRupees?: number;
+    maxEmployees?: number;
+    expiresAt?: Date | null;
+    updatedAt?: Date;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -99,6 +108,15 @@ const AgencySchema = new Schema<IAgency>(
         default: ['dashboard', 'my_growth', 'requirements', 'pipeline', 'outcomes', 'team_ops'],
       },
       userOverrides: { type: Schema.Types.Mixed, default: {} },
+    },
+    aiCeoRental: {
+      enabled: { type: Boolean, default: false },
+      standaloneOnly: { type: Boolean, default: false },
+      planName: { type: String, default: 'AI CEO Standalone' },
+      monthlyPriceRupees: { type: Number, default: 0, min: 0 },
+      maxEmployees: { type: Number, default: 50, min: 1 },
+      expiresAt: { type: Date, default: null },
+      updatedAt: { type: Date },
     },
   },
   {

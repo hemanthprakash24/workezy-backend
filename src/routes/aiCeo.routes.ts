@@ -5,6 +5,7 @@ import { ROLES } from '../config/constants.js';
 import { AiCeoError, AiCeoService } from '../services/aiCeoService.js';
 
 import {User} from '../models/User.js';
+import { Agency } from '../models/Agency.js';
 import {AiCeoEmployeeProfile,AiCeoManagerAssignment,AiCeoDailyStandup} from '../models/AiCeo.js';
 import {todayIST,checkIn,dailyTeam} from '../services/teamGoals.js';
 import {Organization} from '../models/Organization.js';
@@ -240,6 +241,53 @@ router.put('/sidebar-permissions', async (req: AuthenticatedRequest, res, next) 
     }
     const updated = await AiCeoService.updateSidebarPermissions(req.user.agencyId, req.body || {});
     return res.json({ success: true, sidebarFeaturePermissions: updated });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
+router.post('/pulse/run', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId) return res.status(403).json({ success: false, message: 'Agency access required.' });
+    const summary = await AiCeoService.runDailyCeoPulse(req.user.agencyId);
+    return res.json({ success: true, ...summary });
+  } catch (err) {
+    return handleError(res, err, next);
+  }
+});
+
+router.get('/admin/rentals', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (req.user?.role !== ROLES.SUPER_ADMIN) {
+      return res.status(403).json({ success: false, message: 'Super Admin access required.' });
+    }
+    const agencies = await Agency.find({})
+      .select('name officialEmail city verificationStatus aiCeoRental')
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+    return res.json({ success: true, agencies });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.put('/admin/rentals/:agencyId', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (req.user?.role !== ROLES.SUPER_ADMIN) {
+      return res.status(403).json({ success: false, message: 'Super Admin access required.' });
+    }
+    const targetAgencyId = String(req.params.agencyId);
+    const body = req.body || {};
+    const updated = await AiCeoService.updateAgencyAiCeoRental(targetAgencyId, body);
+    if (body.standaloneOnly) {
+      const soloFeatures = ['dashboard', 'ai_ceo', 'team_ops', 'my_growth'];
+      await AiCeoService.updateSidebarPermissions(targetAgencyId, {
+        recruiterFeatures: ['dashboard', 'my_growth', 'team_ops'],
+        teamLeadFeatures: soloFeatures,
+      });
+    }
+    return res.json({ success: true, agency: updated });
   } catch (err) {
     return handleError(res, err, next);
   }
