@@ -55,23 +55,26 @@ router.route('/my-checkin').all(requireAuth,async(req:AuthenticatedRequest,res,n
       report:employee?await AiCeoDailyStandup.findOne({agencyId,employeeId:employee._id,standupDate:day}).lean():null});
   } catch(e){return handleError(res,e,next)}
 });
-router.use(requireAuth,async(req:AuthenticatedRequest,res,next)=>{
+const requireOwnerOrAdmin = async (req: AuthenticatedRequest, res: any, next: any) => {
   try {
-    const u=req.user;
-    if(!u?.agencyId || !['agency_admin','super_admin'].includes(u.role)) return res.sendStatus(403);
-    const org=await Organization.findOne({agencyId:u.agencyId}).select('owner').lean();
-    if(org && String(org.owner)!==u.userId) return res.sendStatus(403);
+    const u = req.user;
+    if (!u?.agencyId || !['agency_admin', 'super_admin'].includes(u.role)) return res.sendStatus(403);
+    const org = await Organization.findOne({ agencyId: u.agencyId }).select('owner').lean();
+    if (org && String(org.owner) !== u.userId && u.role !== 'super_admin') return res.sendStatus(403);
     next();
-  } catch(e){next(e)}
-});
-router.get('/executive-insights',async(req:AuthenticatedRequest,res,next)=>{
+  } catch (e) {
+    next(e);
+  }
+};
+router.use(requireAuth);
+router.get('/executive-insights', requireOwnerOrAdmin, async (req: AuthenticatedRequest, res, next) => {
   try {
     await AiCeoService.assertEnabled();
     res.set('Cache-Control','private, no-store');
     return res.json(await executiveInsights(req.user!.agencyId!));
   } catch(err){return handleError(res,err,next)}
 });
-router.post('/team/:userId/reply',async(req:AuthenticatedRequest,res,next)=>{
+router.post('/team/:userId/reply', requireOwnerOrAdmin, async (req: AuthenticatedRequest, res, next) => {
   try{
     await AiCeoService.assertEnabled();
     await checkIn(req.user!.agencyId!,String(req.params.userId),req.body,true);
