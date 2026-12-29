@@ -1,4 +1,4 @@
-import {createHash,sign,verify,type KeyObject} from 'node:crypto';
+import {createHash,createPrivateKey,createPublicKey,generateKeyPairSync,sign,verify,type KeyObject} from 'node:crypto';
 import {model,Schema} from 'mongoose';
 import {z} from 'zod';
 
@@ -144,3 +144,110 @@ export function trackDetectionEffectiveness(
   const recall = tp + fn > 0 ? Number((tp / (tp + fn)).toFixed(4)) : 1;
   return { tp, fp, fn, tn, precision, recall };
 }
+
+let cachedRuleSigningKeys: { publicKey: KeyObject; privateKey: KeyObject } | null = null;
+
+function getRuleSigningKeys(): { publicKey: KeyObject; privateKey: KeyObject } {
+  if (cachedRuleSigningKeys) return cachedRuleSigningKeys;
+  const envPem = process.env.CYBERSHIELD_RULE_SIGNING_PRIVATE_KEY_PEM;
+  if (envPem && envPem.includes('BEGIN PRIVATE KEY')) {
+    const privateKey = createPrivateKey(envPem);
+    const publicKey = createPublicKey(privateKey);
+    cachedRuleSigningKeys = { publicKey, privateKey };
+    return cachedRuleSigningKeys;
+  }
+  const pair = generateKeyPairSync('ed25519');
+  cachedRuleSigningKeys = pair;
+  return pair;
+}
+
+export function getRuleSigningPublicKeySpkiBase64(): string {
+  const { publicKey } = getRuleSigningKeys();
+  return (publicKey.export({ type: 'spki', format: 'der' }) as Buffer).toString('base64');
+}
+
+export interface SignedRuleBundle {
+  payload: {
+    version: number;
+    issuedAt: string;
+    expiresAt: string;
+    activeDomains: string[];
+    activeIps: string[];
+  };
+  canonicalPayload: string;
+  signatureBase64: string;
+  publicKeySpkiBase64: string;
+  algorithm: 'Ed25519';
+}
+
+export function signRuleDistributionBundle(input: {
+  version: number;
+  activeDomains: string[];
+  activeIps?: string[];
+  ttlSeconds?: number;
+}): SignedRuleBundle {
+  const { privateKey, publicKey } = getRuleSigningKeys();
+  const now = Date.now();
+  const ttlMs = Math.max(60, input.ttlSeconds ?? 86400) * 1000;
+  const payload = {
+    version: input.version,
+    issuedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + ttlMs).toISOString(),
+    activeDomains: [...input.activeDomains].map((d) => d.trim().toLowerCase()).filter(Boolean).sort(),
+    activeIps: [...(input.activeIps ?? [])].map((ip) => ip.trim()).filter(Boolean).sort(),
+  };
+  const canonicalPayload = `CyberShield/rule-bundle/v1\n${JSON.stringify(payload)}`;
+  const signatureBase64 = sign(null, Buffer.from(canonicalPayload, 'utf8'), privateKey).toString('base64');
+  const publicKeySpkiBase64 = (publicKey.export({ type: 'spki', format: 'der' }) as Buffer).toString('base64');
+  return {
+    payload,
+    canonicalPayload,
+    signatureBase64,
+    publicKeySpkiBase64,
+    algorithm: 'Ed25519',
+  };
+}
+
+export function verifyRuleDistributionBundle(
+  bundle: Pick<SignedRuleBundle, 'payload' | 'signatureBase64'>,
+  trustedPublicKeySpkiBase64: string,
+  minAcceptedVersion = 0,
+  now = new Date(),
+): { valid: boolean; reason?: string } {
+  if (bundle.payload.version <= minAcceptedVersion) {
+    return { valid: false, reason: 'REPLAY_OR_STALE_VERSION' };
+  }
+  const expiresMs = Date.parse(bundle.payload.expiresAt);
+  if (!Number.isFinite(expiresMs) || expiresMs <= now.getTime()) {
+    return { valid: false, reason: 'EXPIRED_BUNDLE' };
+  }
+  try {
+    const pubKey = createPublicKey({
+      key: Buffer.from(trustedPublicKeySpkiBase64, 'base64'),
+      format: 'der',
+      type: 'spki',
+    });
+    const canonical = `CyberShield/rule-bundle/v1\n${JSON.stringify(bundle.payload)}`;
+    const ok = verify(null, Buffer.from(canonical, 'utf8'), pubKey, Buffer.from(bundle.signatureBase64, 'base64'));
+    return ok ? { valid: true } : { valid: false, reason: 'INVALID_SIGNATURE' };
+  } catch {
+    return { valid: false, reason: 'MALFORMED_KEY_OR_SIGNATURE' };
+  }
+}
+
+export const CyberLearningScheduler = model(
+  'CyberLearningScheduler',
+  new Schema(
+    {
+      key: { type: String, required: true, unique: true },
+      enabled: { type: Boolean, default: true },
+      intervalMinutes: { type: Number, default: 60 },
+      lastRunAt: { type: Date },
+      nextRunAt: { type: Date },
+      consecutiveFailures: { type: Number, default: 0 },
+      lastError: { type: String, default: '' },
+      totalRuns: { type: Number, default: 0 },
+    },
+    { timestamps: true },
+  ),
+);

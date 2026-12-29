@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { model, Schema } from 'mongoose';
 
 const execFileAsync = promisify(execFile);
 
@@ -134,5 +135,86 @@ export async function scanBufferWithEndpointEngine(
     defenderCliAvailable: Boolean(defenderPath),
     defenderExitCode,
     findings,
+  };
+}
+
+export const CyberQuarantineItem = model(
+  'CyberQuarantineItem',
+  new Schema(
+    {
+      agencyId: { type: String, required: true, index: true },
+      userId: { type: String, required: true },
+      fileName: { type: String, required: true },
+      sha256: { type: String, required: true },
+      threatName: { type: String, required: true },
+      status: { type: String, enum: ['QUARANTINED', 'RESTORED'], default: 'QUARANTINED' },
+      isolatedPayloadBase64: { type: String, required: true },
+      quarantinedAt: { type: Date, default: Date.now },
+      restoredAt: { type: Date },
+    },
+    { timestamps: true },
+  ),
+);
+
+export async function quarantineSuspiciousFile(input: {
+  agencyId: string;
+  userId: string;
+  fileName: string;
+  contentBase64: string;
+  threatName: string;
+}) {
+  const buf = Buffer.from(input.contentBase64, 'base64');
+  const sha256 = createHash('sha256').update(buf).digest('hex');
+  return CyberQuarantineItem.create({
+    agencyId: input.agencyId,
+    userId: input.userId,
+    fileName: input.fileName.trim(),
+    sha256,
+    threatName: input.threatName,
+    status: 'QUARANTINED',
+    isolatedPayloadBase64: input.contentBase64,
+  });
+}
+
+export async function restoreQuarantinedFile(input: {
+  quarantineId: string;
+  agencyId: string;
+}) {
+  const doc = await CyberQuarantineItem.findOne({ _id: input.quarantineId, agencyId: input.agencyId });
+  if (!doc) throw new Error('Quarantined item not found.');
+  const buf = Buffer.from(doc.isolatedPayloadBase64, 'base64');
+  const sha256 = createHash('sha256').update(buf).digest('hex');
+  if (sha256 !== doc.sha256) throw new Error('Quarantined payload integrity mismatch.');
+  doc.status = 'RESTORED';
+  doc.restoredAt = new Date();
+  await doc.save();
+  return {
+    restored: true,
+    fileName: doc.fileName,
+    sha256,
+    contentBase64: doc.isolatedPayloadBase64,
+    restoredAt: doc.restoredAt,
+  };
+}
+
+export function detectRansomwareBehavior(telemetry: {
+  renameCountPerMinute: number;
+  highEntropyWrites: number;
+  canaryFileTouched: boolean;
+  suspiciousExtensionMutations: string[];
+}) {
+  const indicators: string[] = [];
+  if (telemetry.canaryFileTouched) indicators.push('Canary decoy file modified or encrypted');
+  if (telemetry.renameCountPerMinute >= 25) indicators.push(`Rapid file rename burst (${telemetry.renameCountPerMinute}/min)`);
+  if (telemetry.highEntropyWrites >= 15) indicators.push(`High-entropy write burst (${telemetry.highEntropyWrites} writes)`);
+  if (telemetry.suspiciousExtensionMutations.some((ext) => /\.(locked|enc|crypt|wannacry|ryuk)$/i.test(ext))) {
+    indicators.push('Known ransomware extension mutation detected');
+  }
+  const severity = telemetry.canaryFileTouched || indicators.length >= 2 ? 'CRITICAL' : indicators.length === 1 ? 'HIGH' : 'LOW';
+  return {
+    ransomwareSuspected: indicators.length > 0,
+    severity,
+    containmentRecommended: severity === 'CRITICAL' || severity === 'HIGH',
+    indicators,
   };
 }

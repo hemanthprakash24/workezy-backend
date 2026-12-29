@@ -112,3 +112,38 @@ export async function verifyAndRestoreBackup(input: {
     restoreTestedAt: doc.lastRestoreVerifiedAt,
   };
 }
+
+export const CyberBackupSchedule = model(
+  'CyberBackupSchedule',
+  new Schema(
+    {
+      agencyId: { type: String, required: true, index: true },
+      createdByUserId: { type: String, required: true },
+      folderPath: { type: String, required: true },
+      category: {
+        type: String,
+        enum: ['tally', 'billing', 'gst_records', 'hr_docs', 'general'],
+        default: 'tally',
+      },
+      cadenceHours: { type: Number, default: 24, min: 1, max: 168 },
+      retentionDays: { type: Number, default: 90, min: 7, max: 3650 },
+      enabled: { type: Boolean, default: true },
+      lastRunAt: { type: Date },
+      lastStatus: { type: String, enum: ['PENDING', 'SUCCESS', 'FAILED'], default: 'PENDING' },
+      lastError: { type: String, default: '' },
+    },
+    { timestamps: true }
+  )
+);
+
+export function validateAuthorizedBackupFolder(folderPath: string): string {
+  const clean = folderPath.trim();
+  if (!clean || clean.length > 260) {
+    throw new Error('Authorized backup folder path must be 1-260 characters.');
+  }
+  const lower = clean.toLowerCase();
+  if (/(^c:\\windows|^\/etc|^\/usr|^\/bin|^\/dev|system32|scada|plc|modbus)/.test(lower)) {
+    throw new Error('System, kernel, and industrial control paths cannot be targeted for backup.');
+  }
+  return clean;
+}

@@ -3,7 +3,7 @@ const file=name=>new URL(name,import.meta.url);
 const spec=readFileSync(file('MASTER_SPEC.md'),'utf8');
 const features=[];
 const acceptedIds=new Set((
-  'DE-016 RG-001 RG-002 RG-003 RG-004 RG-005 RG-011 RG-012 ' +
+  'DE-002 DE-003 DE-016 RG-001 RG-002 RG-003 RG-004 RG-005 RG-006 RG-007 RG-011 RG-012 ' +
   'EG-007 EG-013 AG-015 ' +
   'LE-001 LE-002 LE-003 LE-004 LE-005 LE-006 LE-007 LE-008 LE-009 LE-010 LE-011 LE-012 LE-013 LE-014 LE-015 LE-016 LE-017 ' +
   'PS-001 PS-002 PS-003 PS-009 PS-011 PS-012 PS-013 PS-014 PS-015 PS-017 PS-020 ' +
@@ -11,10 +11,10 @@ const acceptedIds=new Set((
 ).split(' '));
 const blockedIds=new Set((
   'SC-015 SC-016 FG-002 FG-014 FG-015 DG-007 DG-012 IG-003 IG-007 IG-014 ' +
-  'DE-001 DE-002 DE-003 DE-004 DE-005 DE-006 DE-007 DE-008 DE-009 DE-010 DE-011 DE-012 DE-013 DE-014 DE-015 DE-017 DE-018 DE-019 DE-020 ' +
+  'DE-001 DE-004 DE-005 DE-006 DE-007 DE-008 DE-009 DE-010 DE-011 DE-012 DE-013 DE-014 DE-015 DE-017 DE-018 DE-019 DE-020 ' +
   'NG-001 NG-002 NG-003 NG-004 NG-006 NG-007 NG-008 NG-009 NG-010 NG-011 NG-012 NG-013 NG-014 NG-015 ' +
   'CG-001 CG-002 CG-004 CG-006 CG-007 CG-008 CG-009 CG-010 CG-011 CG-012 ' +
-  'RG-006 RG-007 RG-008 RG-009 RG-010 ' +
+  'RG-008 RG-009 RG-010 ' +
   'WG-001 WG-004 WG-005 WG-006 WG-007 WG-008 WG-009 WG-011 WG-012 WG-013 WG-014 ' +
   'EG-001 EG-002 EG-003 VG-001 VG-003 VG-004 VG-005 VG-006 VG-007 VG-008 VG-009 VG-010 ' +
   'IO-001 IO-002 IO-003 IO-004 IO-005 IO-007 IO-008 IO-009 IO-010 IO-011 IO-012 ' +
@@ -67,10 +67,10 @@ const extra=[
  ['ADM-01','Super Admin governance and product controls','access','Versioned catalog, revocation and audit logging implemented.','ACCEPTED'],
  ['ORG-01','Corporate enrolment and employee privacy','access','Single invitations, offboarding and privacy separation verified. Bulk onboarding pending.','PARTIAL'],
  ['BAF-01','Business Action Firewall','firewall','Server-enforced policy evaluation & audit log implemented. Live ERP/bank connectors pending.','PARTIAL'],
- ['APP-01','Android client','native','BUILD SUCCESSFUL: clients/android/app/build/outputs/apk/debug/app-debug.apk (2,454,042 bytes). 0 devices attached via adb; device install pending.','PARTIAL'],
- ['APP-02','iOS client','native','Swift source created. Xcode, Apple hardware & signing required.','BLOCKED_BY_DEPENDENCY'],
- ['APP-03','Windows client','native','C# companion compiled. Windows Application Control blocked execution.','BLOCKED_BY_DEPENDENCY'],
- ['APP-04','macOS and Linux clients','native','CLI collectors require native OS execution.','BLOCKED_BY_DEPENDENCY'],
+ ['APP-01','Android client','native','BUILD SUCCESSFUL (Ed25519 + IPv4/IPv6 + UDP/TCP DNS + BootReceiver): clients/android/app/build/outputs/apk/debug/app-debug.apk. 0 devices attached via adb; device install pending.','PARTIAL'],
+ ['APP-02','iOS client','native','Swift CyberShieldApi + CryptoKit Ed25519 RuleStore created. Xcode, Apple hardware & signing required.','BLOCKED_BY_DEPENDENCY'],
+ ['APP-03','Windows client','native','BUILD SUCCESSFUL: clients/windows/build/CyberShield.exe (Defender + BitLocker + Firewall + Ed25519). Windows Application Control blocks unsigned execution.','BLOCKED_BY_DEPENDENCY'],
+ ['APP-04','macOS and Linux clients','native','desktop.mjs Ed25519 + anti-replay/expiry + encrypted root checks verified in platform.test.ts; native OS execution pending.','PARTIAL'],
  ['APP-05','Browser extension','native','MV3 declarativeNetRequest active domain blocking rules + origin handoff created. Browser store review pending.','PARTIAL'],
  ['APP-06','Cloud and server agents',null,'Requires cloud/server runtime deployment & IAM connectors.','BLOCKED_BY_DEPENDENCY'],
  ['MSG-01','Phone and messaging protection','core','User-assisted WhatsApp/SMS/QR/Tamil checks verified. Passive OS call/SMS interception unsupported on web.','PARTIAL'],

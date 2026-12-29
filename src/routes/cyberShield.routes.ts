@@ -7,9 +7,9 @@ import {Organization} from '../models/Organization.js';
 import {User} from '../models/User.js';
 import {Notification} from '../models/Notification.js';
 import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergencySos,CyberKillSwitch,recordCyberAudit,policy,isCurrent} from '../services/cyberLicensing.js';
-import {createEncryptedBackup,verifyAndRestoreBackup,CyberEncryptedBackup} from '../services/cyberBackup.js';
-import {CyberLearningState,normalizeThreatAdvisories,generateAndValidateCandidateRule,trackDetectionEffectiveness} from '../services/cyberLearning.js';
-import {scanBufferWithEndpointEngine} from '../services/cyberEndpoint.js';
+import {createEncryptedBackup,verifyAndRestoreBackup,CyberEncryptedBackup,CyberBackupSchedule,validateAuthorizedBackupFolder} from '../services/cyberBackup.js';
+import {CyberLearningState,CyberLearningScheduler,normalizeThreatAdvisories,generateAndValidateCandidateRule,trackDetectionEffectiveness,signRuleDistributionBundle} from '../services/cyberLearning.js';
+import {scanBufferWithEndpointEngine,quarantineSuspiciousFile,restoreQuarantinedFile,detectRansomwareBehavior} from '../services/cyberEndpoint.js';
 import {analyze,engineExamples} from '../services/cyberEngines.js';
 import {actionSchema,decideAction} from '../services/cyberAction.js';
 import {
@@ -136,6 +136,11 @@ router.post('/admin/learning/schedule-tick',endpoint(async(r,s)=>{
  }
  if(body.simulateFeedFailure){
   await CyberLearningState.findOneAndUpdate({key:'default'},{lastAction:'feed-error'},{upsert:true});
+  await CyberLearningScheduler.findOneAndUpdate(
+   {key:'default'},
+   {$set:{lastRunAt:new Date(),lastError:'Upstream feed unreachable'},$inc:{consecutiveFailures:1,totalRuns:1}},
+   {upsert:true}
+  );
   await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_FEED_FAILED',undefined,body.feedSource,{error:'Upstream feed unreachable'});
   return s.status(502).json({message:'Threat feed unavailable; existing signed rules preserved.',preserved:true});
  }
@@ -155,6 +160,11 @@ router.post('/admin/learning/schedule-tick',endpoint(async(r,s)=>{
   {key:'default'},
   {highestVersion:nextVersion,activeDomains:merged,pendingDomains:rejected,hasPending:rejected.length>0,lastAction:'scheduled-tick'},
   {upsert:true,new:true}
+ );
+ await CyberLearningScheduler.findOneAndUpdate(
+  {key:'default'},
+  {$set:{lastRunAt:new Date(),nextRunAt:new Date(Date.now()+3600000),consecutiveFailures:0,lastError:''},$inc:{totalRuns:1}},
+  {upsert:true}
  );
  await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_SCHEDULED_TICK',undefined,String(nextVersion),{feedSource:body.feedSource,accepted:accepted.length,rejected:rejected.length});
  return s.json({version:nextVersion,feedSource:body.feedSource,accepted,rejected,activeDomains:merged,llmCalls:0});
@@ -375,6 +385,54 @@ router.post('/endpoint/scan-file',endpoint(async(r,s)=>{
  await recordCyberAudit(userId,'CYBER_ENDPOINT_FILE_SCAN',agencyId,body.fileName,{clean:scan.clean,engine:scan.engine,threatName:scan.threatName});
  return s.json(scan);
 }));
+router.post('/endpoint/quarantine',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({fileName:z.string().trim().min(1).max(160),contentBase64:z.string().min(1).max(262144),threatName:z.string().trim().min(1).max(160)}).parse(r.body);
+ const item=await quarantineSuspiciousFile({agencyId:agencyId!,userId,...body});
+ await recordCyberAudit(userId,'CYBER_ENDPOINT_QUARANTINED',agencyId,String(item._id),{fileName:body.fileName,threatName:body.threatName});
+ return s.status(201).json({quarantineId:String(item._id),sha256:item.sha256,status:item.status});
+}));
+router.post('/endpoint/quarantine/:id/restore',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const quarantineId=id.parse(r.params.id);
+ const restored=await restoreQuarantinedFile({quarantineId,agencyId:agencyId!});
+ await recordCyberAudit(userId,'CYBER_ENDPOINT_QUARANTINE_RESTORED',agencyId,quarantineId,{sha256:restored.sha256});
+ return s.json(restored);
+}));
+router.post('/endpoint/ransomware-check',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const body=z.strictObject({
+  renameCountPerMinute:z.number().int().min(0).max(100000),
+  highEntropyWrites:z.number().int().min(0).max(100000),
+  canaryFileTouched:z.boolean(),
+  suspiciousExtensionMutations:z.array(z.string().trim().max(32)).max(100).default([])
+ }).parse(r.body);
+ const res=detectRansomwareBehavior(body);
+ if(res.ransomwareSuspected)await recordCyberAudit(userId,'CYBER_RANSOMWARE_ALERT',agencyId,undefined,{severity:res.severity,indicators:res.indicators});
+ return s.json(res);
+}));
+router.post('/backups/schedule',endpoint(async(r,s)=>{
+ const {t,owner,agencyId,userId}=await context(r);
+ if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
+ const body=z.strictObject({
+  folderPath:z.string().trim().min(1).max(260),
+  category:z.enum(['tally','billing','gst_records','hr_docs','general']).default('tally'),
+  cadenceHours:z.number().int().min(1).max(168).default(24),
+  retentionDays:z.number().int().min(7).max(3650).default(90)
+ }).parse(r.body);
+ let safePath:string;
+ try{safePath=validateAuthorizedBackupFolder(body.folderPath);}catch(err){return s.status(400).json({message:err instanceof Error?err.message:'Invalid backup folder'});}
+ const sched=await CyberBackupSchedule.findOneAndUpdate(
+  {agencyId:agencyId!,folderPath:safePath},
+  {createdByUserId:userId,category:body.category,cadenceHours:body.cadenceHours,retentionDays:body.retentionDays,enabled:true},
+  {upsert:true,new:true}
+ );
+ await recordCyberAudit(userId,'CYBER_BACKUP_SCHEDULED',agencyId,String(sched._id),{category:body.category,cadenceHours:body.cadenceHours});
+ return s.status(201).json({scheduleId:String(sched._id),folderPath:sched.folderPath,category:sched.category,cadenceHours:sched.cadenceHours,retentionDays:sched.retentionDays});
+}));
 router.get('/rules/bundle',endpoint(async(r,s)=>{
  const {t,member}=await context(r);
  if(!t||!member||!isCurrent(t))return denied(s,'An active paid subscription is required.');
@@ -382,12 +440,14 @@ router.get('/rules/bundle',endpoint(async(r,s)=>{
  const version=state?.highestVersion||1;
  const activeDomains=(state?.activeDomains||[]).slice().sort();
  const digestSha256=createHash('sha256').update(`${version}|${activeDomains.join(',')}|`).digest('hex');
+ const signedBundle=signRuleDistributionBundle({version,activeDomains});
  return s.json({
   version,
   activeDomains,
   digestSha256,
+  ...signedBundle,
   lastAction:state?.lastAction||'none',
-  signed:Boolean(state?.highestVersion)
+  signed:true
  });
 }));
 router.post(['/invite','/accept','/devices','/analyze'],endpoint(async(r,s)=>{

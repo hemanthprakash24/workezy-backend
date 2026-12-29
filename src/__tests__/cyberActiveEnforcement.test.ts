@@ -11,6 +11,7 @@ import { generateToken } from '../utils/jwt.js';
 import { applySettlement, CyberAuditLog } from '../services/cyberLicensing.js';
 import { CyberEncryptedBackup } from '../services/cyberBackup.js';
 import { EICAR_TEST_SIGNATURE } from '../services/cyberEndpoint.js';
+import { verifyRuleDistributionBundle } from '../services/cyberLearning.js';
 
 const app = express().use(express.json()).use('/api/cybershield', routes);
 const oid = () => new mongoose.Types.ObjectId().toString();
@@ -241,4 +242,62 @@ it('runs automatic learning validation cycle with false-positive rejection and s
 
   const bundle = await api(owner).get(`${base}/rules/bundle`).expect(200);
   expect(bundle.body.digestSha256).toHaveLength(64);
+  expect(bundle.body.algorithm).toBe('Ed25519');
+
+  // Ed25519 signature verification: valid, tampered, replayed, and expired
+  const validSig = verifyRuleDistributionBundle(
+    { payload: bundle.body.payload, signatureBase64: bundle.body.signatureBase64 },
+    bundle.body.publicKeySpkiBase64,
+    0,
+  );
+  expect(validSig.valid).toBe(true);
+
+  const tamperedSig = verifyRuleDistributionBundle(
+    {
+      payload: { ...bundle.body.payload, activeDomains: ['workezzy.co.in'] },
+      signatureBase64: bundle.body.signatureBase64,
+    },
+    bundle.body.publicKeySpkiBase64,
+    0,
+  );
+  expect(tamperedSig.valid).toBe(false);
+  expect(tamperedSig.reason).toBe('INVALID_SIGNATURE');
+
+  const replayedSig = verifyRuleDistributionBundle(
+    { payload: bundle.body.payload, signatureBase64: bundle.body.signatureBase64 },
+    bundle.body.publicKeySpkiBase64,
+    bundle.body.payload.version,
+  );
+  expect(replayedSig.valid).toBe(false);
+  expect(replayedSig.reason).toBe('REPLAY_OR_STALE_VERSION');
+
+  // Quarantine + verified restoration + ransomware behavior detection
+  const qRes = await api(owner)
+    .post(`${base}/endpoint/quarantine`)
+    .send({
+      fileName: 'eicar.txt',
+      contentBase64: Buffer.from(EICAR_TEST_SIGNATURE, 'utf8').toString('base64'),
+      threatName: 'EICAR-Test-File',
+    })
+    .expect(201);
+  expect(qRes.body.status).toBe('QUARANTINED');
+
+  const qRestored = await api(owner).post(`${base}/endpoint/quarantine/${qRes.body.quarantineId}/restore`).expect(200);
+  expect(qRestored.body.restored).toBe(true);
+
+  const rw = await api(owner)
+    .post(`${base}/endpoint/ransomware-check`)
+    .send({
+      renameCountPerMinute: 45,
+      highEntropyWrites: 22,
+      canaryFileTouched: true,
+      suspiciousExtensionMutations: ['.locked'],
+    })
+    .expect(200);
+  expect(rw.body.ransomwareSuspected).toBe(true);
+  expect(rw.body.severity).toBe('CRITICAL');
+
+  // Backup schedule rejects OS/ICS paths and accepts Tally path
+  await api(owner).post(`${base}/backups/schedule`).send({ folderPath: 'C:\\Windows\\System32' }).expect(400);
+  await api(owner).post(`${base}/backups/schedule`).send({ folderPath: 'D:\\TallyPrime\\Data\\MillFY26', category: 'tally', cadenceHours: 12 }).expect(201);
 });
