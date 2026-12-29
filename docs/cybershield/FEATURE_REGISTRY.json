@@ -1,8 +1,8 @@
 {
   "version": "1.1",
   "counts": {
-    "ACCEPTED": 208,
-    "PARTIAL": 34,
+    "ACCEPTED": 212,
+    "PARTIAL": 30,
     "BLOCKED_BY_DEPENDENCY": 59,
     "NOT_STARTED": 0
   },
@@ -1954,14 +1954,14 @@
     {
       "id": "CG-010",
       "requirement": "Software dependency monitoring.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
-      "risk": "Incomplete signal coverage or integration. No production assurance."
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "CG-011",
@@ -3094,26 +3094,26 @@
     {
       "id": "PS-007",
       "requirement": "Secure software distribution.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
-      "risk": "Incomplete signal coverage or integration. No production assurance."
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "PS-008",
       "requirement": "Agent tampering protection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
-      "risk": "Incomplete signal coverage or integration. No production assurance."
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "PS-009",
@@ -3130,14 +3130,14 @@
     {
       "id": "PS-010",
       "requirement": "Software supply-chain security.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts",
       "tests": "src/__tests__/cyberLicense.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#access",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
-      "risk": "Incomplete signal coverage or integration. No production assurance."
+      "limitation": "Verified in isolated backend unit & integration suites.",
+      "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "PS-011",

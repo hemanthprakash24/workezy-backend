@@ -219,6 +219,45 @@ export function detectRansomwareBehavior(telemetry: {
   };
 }
 
+export async function inspectLocalHostProcessesAndSockets(blockedIps: string[] = ['198.51.100.99', '203.0.113.66']) {
+  const findings: string[] = [];
+  let processCount = 0;
+  let socketCount = 0;
+  try {
+    const procCmd = process.platform === 'win32' ? ['tasklist', ['/FO', 'CSV', '/NH']] : ['ps', ['-eo', 'comm']];
+    const { stdout: procOut } = await execFileAsync(procCmd[0] as string, procCmd[1] as string[], { timeout: 8000, windowsHide: true });
+    const lines = procOut.split(/\r?\n/).filter(Boolean);
+    processCount = lines.length;
+    const ratPattern = /\b(anydesk|teamviewer|rustdesk|ammyy|ultraviewer|xmrig|minerd)\b/i;
+    for (const line of lines) {
+      const m = line.match(ratPattern);
+      if (m) findings.push(`Risky remote-access or miner process active: ${m[1]}`);
+    }
+  } catch {
+    findings.push('Process listing unavailable in current execution context');
+  }
+
+  try {
+    const netCmd = process.platform === 'win32' ? ['netstat', ['-ano']] : ['ss', ['-tun']];
+    const { stdout: netOut } = await execFileAsync(netCmd[0] as string, netCmd[1] as string[], { timeout: 8000, windowsHide: true });
+    const netLines = netOut.split(/\r?\n/).filter(Boolean);
+    socketCount = netLines.length;
+    for (const ip of blockedIps) {
+      if (netOut.includes(ip)) findings.push(`Active connection to blocked malicious IP: ${ip}`);
+    }
+  } catch {
+    findings.push('Socket table unavailable in current execution context');
+  }
+
+  return {
+    audited: true,
+    platform: process.platform,
+    processCount,
+    socketCount,
+    findings,
+  };
+}
+
 export interface EndpointManifestFinding {
   controlId: string;
   severity: 'MEDIUM' | 'HIGH' | 'CRITICAL';

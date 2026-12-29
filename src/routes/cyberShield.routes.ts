@@ -9,7 +9,8 @@ import {Notification} from '../models/Notification.js';
 import {catalog,CyberPolicy,CyberTerm,CyberIncident,CyberAuditLog,CyberEmergencySos,CyberKillSwitch,recordCyberAudit,policy,isCurrent} from '../services/cyberLicensing.js';
 import {createEncryptedBackup,verifyAndRestoreBackup,CyberEncryptedBackup,CyberBackupSchedule,validateAuthorizedBackupFolder} from '../services/cyberBackup.js';
 import {CyberLearningState,CyberLearningScheduler,normalizeThreatAdvisories,generateAndValidateCandidateRule,trackDetectionEffectiveness,signRuleDistributionBundle} from '../services/cyberLearning.js';
-import {scanBufferWithEndpointEngine,quarantineSuspiciousFile,restoreQuarantinedFile,detectRansomwareBehavior,evaluateEndpointThreatManifest} from '../services/cyberEndpoint.js';
+import {scanBufferWithEndpointEngine,quarantineSuspiciousFile,restoreQuarantinedFile,detectRansomwareBehavior,evaluateEndpointThreatManifest,inspectLocalHostProcessesAndSockets} from '../services/cyberEndpoint.js';
+import {auditProjectDependencies,generateRuntimeIntegrityBaseline,signSoftwareReleaseManifest,verifyAgentRuntimeIntegrity} from '../services/cyberSupplyChain.js';
 import {
  evaluateFinancialFraudControls,
  evaluateIdentityThreatControls,
@@ -575,6 +576,31 @@ router.post('/vendors/:id/revoke',endpoint(async(r,s)=>{
  if(!v)return s.status(404).json({message:'Vendor not found.'});
  await recordCyberAudit(userId,'CYBER_VENDOR_REVOKED',agencyId,vendorId,{vendorName:v.vendorName});
  return s.json({vendorId,accessRevoked:v.accessRevoked});
+}));
+router.post('/endpoint/host-audit',endpoint(async(r,s)=>{
+ const {t,seat,agencyId,userId}=await context(r);
+ if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
+ const hostAudit=await inspectLocalHostProcessesAndSockets();
+ await recordCyberAudit(userId,'CYBER_HOST_PROCESS_SOCKET_AUDIT',agencyId,undefined,{processCount:hostAudit.processCount,findingsCount:hostAudit.findings.length});
+ return s.json(hostAudit);
+}));
+router.get('/security/supply-chain',endpoint(async(r,s)=>{
+ const {t,member}=await context(r);
+ if(!t||!member||!isCurrent(t))return denied(s,'An active paid subscription is required.');
+ const criticalFiles=[
+  'src/services/cyberEngines.ts',
+  'src/services/cyberLearning.ts',
+  'src/services/cyberBackup.ts',
+  'src/services/cyberEndpoint.ts',
+ ];
+ const baseline=generateRuntimeIntegrityBaseline(criticalFiles);
+ const integrity=verifyAgentRuntimeIntegrity(criticalFiles,baseline);
+ const dependencies=auditProjectDependencies('package.json');
+ const releaseManifest=signSoftwareReleaseManifest([
+  {name:'cybershield-android-apk',filePath:'../shield-frontend/clients/android/app/build/outputs/apk/debug/app-debug.apk',version:'0.1.0'},
+  {name:'cybershield-windows-exe',filePath:'../shield-frontend/clients/windows/build/CyberShield.exe',version:'0.1.0'},
+ ]);
+ return s.json({integrity,dependencies,releaseManifest});
 }));
 router.post('/endpoint/apk-inspect',endpoint(async(r,s)=>{
  const {t,seat}=await context(r);

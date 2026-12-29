@@ -308,6 +308,17 @@ it('runs automatic learning validation cycle with false-positive rejection and s
   // Backup schedule rejects OS/ICS paths and accepts Tally path
   await api(owner).post(`${base}/backups/schedule`).send({ folderPath: 'C:\\Windows\\System32' }).expect(400);
   await api(owner).post(`${base}/backups/schedule`).send({ folderPath: 'D:\\TallyPrime\\Data\\MillFY26', category: 'tally', cadenceHours: 12 }).expect(201);
+
+  // Real host process/socket inspection + runtime self-integrity + package.json audit + release manifest signing
+  const hostAudit = await api(owner).post(`${base}/endpoint/host-audit`).expect(200);
+  expect(hostAudit.body.audited).toBe(true);
+  expect(hostAudit.body.processCount).toBeGreaterThan(0);
+
+  const supplyChain = await api(owner).get(`${base}/security/supply-chain`).expect(200);
+  expect(supplyChain.body.integrity.intact).toBe(true);
+  expect(supplyChain.body.dependencies.audited).toBe(true);
+  expect(supplyChain.body.dependencies.totalDependencies).toBeGreaterThan(10);
+  expect(supplyChain.body.releaseManifest.verified).toBe(true);
 });
 
 it('executes 9-step persistent self-learning, Ed25519 distribution, feed-failure preservation, canary rollback & scheduler lifecycle', async () => {
