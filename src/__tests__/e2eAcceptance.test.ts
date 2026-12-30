@@ -200,7 +200,7 @@ describe('Workessy End-to-End Acceptance Verification (Section 15 Master Bluepri
       const res = await request(app).get('/api/health');
       expect(res.status).toBe(200);
       expect(res.body.status).toBe('healthy');
-      expect(res.body.platform).toBe('Workessy Recruitment Intelligence & Automation');
+      expect(res.body.platform).toBe('Workezzy | HireSmart, AI Chiefs & Cyber THaD');
     });
   });
 });

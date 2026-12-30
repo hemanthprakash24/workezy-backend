@@ -182,7 +182,7 @@ app.get('/api/health', async (req, res) => {
 
   res.status(statusCode).json({
     status: isHealthy ? 'healthy' : 'degraded',
-    platform: 'Workessy Recruitment Intelligence & Automation',
+    platform: 'Workezzy | HireSmart, AI Chiefs & Cyber THaD',
     version: '1.0.0',
     revision: process.env.RENDER_GIT_COMMIT?.slice(0, 12),
     database: dbConnected ? 'connected' : 'disconnected',
