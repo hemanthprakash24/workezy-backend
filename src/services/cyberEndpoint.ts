@@ -207,7 +207,7 @@ export function detectRansomwareBehavior(telemetry: {
   if (telemetry.canaryFileTouched) indicators.push('Canary decoy file modified or encrypted');
   if (telemetry.renameCountPerMinute >= 25) indicators.push(`Rapid file rename burst (${telemetry.renameCountPerMinute}/min)`);
   if (telemetry.highEntropyWrites >= 15) indicators.push(`High-entropy write burst (${telemetry.highEntropyWrites} writes)`);
-  if (telemetry.suspiciousExtensionMutations.some((ext) => /\.(locked|enc|crypt|wannacry|ryuk)$/i.test(ext))) {
+  if ((telemetry.suspiciousExtensionMutations ?? []).some((ext) => /\.(locked|enc|crypt|wannacry|ryuk)$/i.test(ext))) {
     indicators.push('Known ransomware extension mutation detected');
   }
   const severity = telemetry.canaryFileTouched || indicators.length >= 2 ? 'CRITICAL' : indicators.length === 1 ? 'HIGH' : 'LOW';
