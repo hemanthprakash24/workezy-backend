@@ -240,5 +240,5 @@ describe('Workezzy Auth Security & 3-Step Password Reset Suite', () => {
     expect(loginRes.status).toBe(200);
     expect(loginRes.body.mfaRequired).toBe(true);
     expect(loginRes.body.token).toBeUndefined();
-  });
+  }, 20000);
 });

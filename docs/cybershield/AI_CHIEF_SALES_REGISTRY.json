@@ -1,0 +1,34 @@
+{
+  "version": "1.0",
+  "module": "AI Chief Sales Officer (AI CSO)",
+  "counts": {
+    "ACCEPTED": 22,
+    "PARTIAL": 0,
+    "BLOCKED_BY_DEPENDENCY": 0,
+    "NOT_STARTED": 0
+  },
+  "features": [
+    { "id": "CSO-01", "requirement": "AI CSO workspace onboarding with company name, industry, annual revenue target, and sales strategy", "status": "ACCEPTED", "implementation": "POST /api/ai-cso/onboard + AiCsoWorkspace", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-02", "requirement": "Paid-only entitlement gating (subscriptionStatus active required for operational endpoints)", "status": "ACCEPTED", "implementation": "assertAiCsoEntitled in aiChiefSales.ts", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-03", "requirement": "Super Admin configurable AI CSO pricing and per-agency subscription override", "status": "ACCEPTED", "implementation": "GET/PUT /api/ai-cso/admin/pricing + AiCsoPricingConfig", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-04", "requirement": "Workspace configuration retrieval and owner/admin update", "status": "ACCEPTED", "implementation": "GET/PUT /api/ai-cso/config", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-05", "requirement": "Revenue target decomposition per sales rep, manager, and partner manager", "status": "ACCEPTED", "implementation": "POST /api/ai-cso/targets + AiCsoEmployeeTarget", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-06", "requirement": "Daily call and meeting activity targets per sales employee", "status": "ACCEPTED", "implementation": "AiCsoEmployeeTarget (dailyCallTarget, dailyMeetingTarget)", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-07", "requirement": "CRM lead creation with customer, company, phone, stage, value, and next follow-up date", "status": "ACCEPTED", "implementation": "POST /api/ai-cso/leads + AiCsoLead", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-08", "requirement": "CRM lead follow-up logging with stage progression and won-revenue attribution", "status": "ACCEPTED", "implementation": "POST /api/ai-cso/leads/:id/followup", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-09", "requirement": "Persistent scheduled sales pulse scanning overdue leads & target gaps even when owner is offline", "status": "ACCEPTED", "implementation": "runPersistentSalesPulse + POST /api/ai-cso/pulse/run", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-10", "requirement": "Persistent scheduler state tracking and automatic recovery after service restart", "status": "ACCEPTED", "implementation": "AiCsoSchedulerState + startAiCsoScheduler", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-11", "requirement": "Automatic employee questioning on missed follow-ups, target gaps, and daily pulse", "status": "ACCEPTED", "implementation": "AiCsoPulseQuestion (missed_followup, target_gap, daily_pulse)", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-12", "requirement": "Employee response submission with corrective action and commitment due date", "status": "ACCEPTED", "implementation": "POST /api/ai-cso/pulse/respond", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-13", "requirement": "Automatic escalation to management when employee commitment is missed past due date", "status": "ACCEPTED", "implementation": "runPersistentSalesPulse commitmentStatus=missed + escalatedToManager=true", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-14", "requirement": "Deduplication with AI CEO notifications when both AI CEO and AI CSO are active", "status": "ACCEPTED", "implementation": "isAiCeoActiveForAgency + deduplicatedWithAiCeo flag", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-15", "requirement": "Stage-weighted sales pipeline forecasting and pacing status (on_track, at_risk, behind)", "status": "ACCEPTED", "implementation": "GET /api/ai-cso/forecast + computeSalesForecast", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-16", "requirement": "Automated recovery plan generation for revenue gaps, overdue leads, and at-risk reps", "status": "ACCEPTED", "implementation": "GET /api/ai-cso/recovery-plan + buildRecoveryPlan", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-17", "requirement": "Partner channel management for reseller, referral, OEM, and consultant partners", "status": "ACCEPTED", "implementation": "GET/POST /api/ai-cso/partners + AiCsoPartner", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-18", "requirement": "Human-approval gate blocking autonomous termination, >15% discounts, and contract changes", "status": "ACCEPTED", "implementation": "AiCsoApprovalRequest + /approvals + /approvals/:id/decide + /leads/:id/followup gate", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-19", "requirement": "Strict role separation between Owner/Manager dashboard and Employee dashboard", "status": "ACCEPTED", "implementation": "GET /api/ai-cso/dashboard/owner vs /dashboard/employee + isOwnerOrManager", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-20", "requirement": "Strict multi-tenant agency isolation across all leads, targets, questions, and approvals", "status": "ACCEPTED", "implementation": "agencyId scoping across all queries in aiChiefSales.routes.ts", "tests": "aiChiefSalesOfficer.test.ts" },
+    { "id": "CSO-21", "requirement": "AI Chief Sales Officer frontend workspace with Owner/Manager and Employee views", "status": "ACCEPTED", "implementation": "shield-frontend/src/pages/agency/AiChiefSalesPage.tsx", "tests": "TypeScript check + App route" },
+    { "id": "CSO-22", "requirement": "Public AI Chiefs catalog and /agency/ai-cso route wiring", "status": "ACCEPTED", "implementation": "App.tsx + AiChiefsPublic.tsx + workezzyCatalog.ts", "tests": "TypeScript check" }
+  ]
+}
