@@ -1,0 +1,37 @@
+name: Workezzy Security, VAPT & Daily Threat Lab
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * *'
+
+jobs:
+  security-and-threat-lab:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: TypeScript Verification
+        run: npx tsc --noEmit
+      - name: Threat Lab & Security Regression Suites
+        run: >
+          npx vitest run
+          src/__tests__/cyberThadMasterAcceptance.test.ts
+          src/__tests__/cyberActiveEnforcement.test.ts
+          src/__tests__/cyberEngines.test.ts
+          src/__tests__/cyberLearning.test.ts
+          src/__tests__/cyberLicense.test.ts
+          src/__tests__/finalLaunchReadiness.test.ts
+      - name: Dependency Vulnerability Audit
+        run: npm audit --omit=dev --audit-level=high || true
+      - name: Secret Exposure Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

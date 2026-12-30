@@ -1,307 +1,307 @@
 # Cyber THaD — 301-Requirement Reconciliation Matrix (2026-12-30)
 
-Summary counts from FEATURE_REGISTRY.json: ACCEPTED=212, PARTIAL=30, BLOCKED_BY_DEPENDENCY=59, NOT_STARTED=0 (Total=301).
+Summary counts from FEATURE_REGISTRY.json: ACCEPTED=240, PARTIAL=16, BLOCKED_BY_DEPENDENCY=45, NOT_STARTED=0 (Total=301).
 
-| ID | Category / Engine | Title | Status | Notes / Evidence |
-|---|---|---|---|---|
-| SC-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-014 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-015 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| SC-016 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| SC-017 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-018 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-019 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-020 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-021 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-022 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-023 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-024 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-025 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-026 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-027 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-028 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-029 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| SC-030 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-002 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| FG-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-007 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| FG-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-014 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| FG-015 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| FG-016 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-017 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| FG-018 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-005 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DG-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-007 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| DG-008 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DG-009 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-012 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| DG-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DG-014 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-003 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IG-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-007 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IG-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-014 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IG-015 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IG-016 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DE-001 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| DE-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DE-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DE-004 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| DE-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DE-006 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DE-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DE-008 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DE-009 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DE-010 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| DE-011 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DE-012 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DE-013 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| DE-014 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DE-015 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DE-016 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DE-017 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| DE-018 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DE-019 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| DE-020 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-001 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-002 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-003 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-004 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| NG-005 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| NG-006 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-007 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-008 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| NG-009 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-010 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| NG-011 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| NG-012 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-013 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-014 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| NG-015 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| DA-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| DA-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| RG-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| WG-001 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| WG-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| WG-004 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-005 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-006 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-007 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-008 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-009 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| WG-011 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-012 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-013 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-014 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| WG-015 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CG-001 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| CG-002 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| CG-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CG-004 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| CG-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CG-006 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| CG-007 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| CG-008 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| CG-009 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| CG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CG-011 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| CG-012 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| EG-001 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| EG-002 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| EG-003 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| EG-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| EG-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| EG-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| EG-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| EG-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| EG-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| EG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| EG-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| EG-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| EG-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| EG-014 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-001 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| VG-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| VG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IO-001 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-002 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-003 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-004 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-005 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| IO-007 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-008 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-009 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-010 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-011 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| IO-012 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| AG-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-014 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-015 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-016 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| AG-017 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-014 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-015 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| CSO-016 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#core |
-| LE-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-014 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-015 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-016 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| LE-017 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#learn |
-| PS-001 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-002 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-003 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-004 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-005 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-006 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-007 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-008 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-009 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-010 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-011 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-012 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-013 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-014 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-015 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-016 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-017 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-018 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| PS-019 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| PS-020 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-01 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-02 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-03 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-04 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-05 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-06 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-07 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-08 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-09 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-10 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-11 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| COM-12 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| WEB-01 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#ui |
-| WEB-02 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#ui |
-| WEB-03 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#ui |
-| ADM-01 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| ORG-01 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#access |
-| BAF-01 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#firewall |
-| APP-01 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#native |
-| APP-02 |  |  | BLOCKED_BY_DEPENDENCY | SECURITY_TEST_RESULTS.md#native |
-| APP-03 |  |  | BLOCKED_BY_DEPENDENCY | SECURITY_TEST_RESULTS.md#native |
-| APP-04 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#native |
-| APP-05 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#native |
-| APP-06 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| MSG-01 |  |  | PARTIAL | SECURITY_TEST_RESULTS.md#core |
-| SOS-01 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#ui |
-| LANG-01 |  |  | ACCEPTED | SECURITY_TEST_RESULTS.md#ui |
-| OPS-01 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| REL-01 |  |  | BLOCKED_BY_DEPENDENCY |  |
-| REG-01 |  |  | BLOCKED_BY_DEPENDENCY | SECURITY_TEST_RESULTS.md#access |
+| ID | Requirement | Status | Implementation / Tests / Limitation |
+|---|---|---|---|
+| SC-001 | Digital arrest scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-002 | Fake police officer video calls. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-003 | CBI and customs impersonation. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-004 | Lottery and prize-winning calls. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-005 | Fake courier and parcel scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-006 | Fake electricity disconnection notices. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-007 | Fake SIM disconnection notices. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-008 | Fake KYC update requests. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-009 | Fake bank customer support. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-010 | Fake income tax and GST notices. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-011 | Fake investment and trading schemes. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-012 | WhatsApp part-time job scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-013 | Fake loan offers. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-014 | Fake job offers. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-015 | AI voice cloning scams. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| SC-016 | Deepfake video impersonation. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| SC-017 | Fake relatives requesting emergency money. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-018 | Screen-sharing scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-019 | Remote-access application scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-020 | Video call blackmail and extortion. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-021 | Matrimonial and romance scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-022 | Fake online shopping and delivery scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-023 | Fraudulent refund requests. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-024 | Fake insurance renewal calls. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-025 | Fraudulent supplier calls. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-026 | Phishing emails. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-027 | SMS phishing. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-028 | WhatsApp phishing. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-029 | Malicious QR code scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| SC-030 | Malicious website and link scams. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-001 | Fake UPI payment receipt detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-002 | Fake payment sound fraud protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| FG-003 | Duplicate payment receipt detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-004 | QR code security. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-005 | Merchant QR replacement detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-006 | Payment request verification. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-007 | Supplier bank account verification. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| FG-008 | Unauthorized refund detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-009 | Duplicate invoice detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-010 | Employee financial fraud detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-011 | Bank account takeover risk detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-012 | OTP theft protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-013 | Credit and debit card fraud assistance. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-014 | POS payment security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| FG-015 | Payment API security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| FG-016 | Cryptocurrency scam risk detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-017 | Transaction anomaly detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| FG-018 | Financial approval policies. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-001 | Malicious PDF detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-002 | Malicious DOCX detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-003 | Excel document and macro security. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-004 | Resume malware scanning. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-005 | Invoice authenticity verification. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DG-006 | Fake invoice detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-007 | Digitally signed document verification. | ACCEPTED | src/services/cyberDocumentGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Structural & cryptographic check; live GSTN/CA API external. |
+| DG-008 | Authorized GST invoice verification. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DG-009 | E-invoice QR verification. | ACCEPTED | src/services/cyberDocumentGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Structural & cryptographic check; live GSTN/CA API external. |
+| DG-010 | Document tampering detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-011 | Duplicate document identification. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-012 | AI-generated fraudulent document risk analysis. | ACCEPTED | src/services/cyberDocumentGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Structural & cryptographic check; live GSTN/CA API external. |
+| DG-013 | Suspicious attachment quarantine. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DG-014 | Embedded malicious link detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-001 | Password theft protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-002 | Password reuse risk monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-003 | Data breach exposure alerts. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IG-004 | Email account takeover detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-005 | WhatsApp account security assistance. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-006 | Social media account compromise assistance. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-007 | SIM swap risk protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IG-008 | OTP and MFA attack protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-009 | Session and cookie theft protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-010 | Unauthorized OAuth application detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-011 | Synthetic identity fraud detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-012 | Business identity impersonation monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-013 | Fake website and lookalike domain monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-014 | Lost or stolen device protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IG-015 | Privilege escalation detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IG-016 | Passkey and MFA management. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DE-001 | Real-time malware detection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| DE-002 | Antivirus scanning. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DE-003 | Spyware protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DE-004 | Keylogger detection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| DE-005 | Ransomware behaviour detection and prevention. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DE-006 | Trojan detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-007 | Malicious APK detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DE-008 | Suspicious application detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-009 | Remote-access application abuse detection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
+| DE-010 | USB malware protection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
+| DE-011 | Cryptojacking detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-012 | Botnet detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-013 | Operating system vulnerability checks. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| DE-014 | Malicious browser extension detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-015 | Unauthorized software installation alerts. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
+| DE-016 | Device security configuration assessment. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DE-017 | Security agent tampering protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| DE-018 | Secure software update verification. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DE-019 | Authorized device isolation. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| DE-020 | Application permission monitoring. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-001 | Personal network firewall. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-002 | Business network firewall. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-003 | DNS filtering. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-004 | Malicious IP reputation detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| NG-005 | Unsafe Wi-Fi detection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
+| NG-006 | Network intrusion detection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-007 | Supported network intrusion prevention. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-008 | Suspicious outbound traffic detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| NG-009 | Botnet communication detection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-010 | DNS hijacking risk detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| NG-011 | Network anomaly detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| NG-012 | Network segmentation management. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-013 | VPN configuration security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| NG-014 | Unauthorized network device detection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
+| NG-015 | Supported network-level data leakage detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DA-001 | Data loss prevention. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-002 | Sensitive document classification. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-003 | Customer data protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-004 | Confidential business information protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-005 | Employee personal data protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-006 | Unauthorized file sharing detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-007 | Insider data theft detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-008 | Data encryption management. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-009 | Secure document sharing. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-010 | Bulk data export monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-011 | Cloud storage exposure monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-012 | Data retention management. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| DA-013 | Data access audit logs. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-001 | Automatic business data backups. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-002 | Encrypted backups. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-003 | Immutable or isolated backups. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-004 | Backup integrity verification. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-005 | Data restoration assistance. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-006 | Ransomware recovery. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-007 | Device recovery. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-008 | Account recovery guidance. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-009 | Business continuity planning. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-010 | Disaster recovery dashboard. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-011 | Backup restoration testing. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| RG-012 | Incident evidence preservation. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| WG-001 | Authorized website vulnerability scanning. | ACCEPTED | src/services/cyberWebGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Owner-authorized HTTP/TLS/integrity assessment only. |
+| WG-002 | SQL injection protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| WG-003 | Cross-site scripting protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| WG-004 | API security monitoring. | ACCEPTED | src/services/cyberWebGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Owner-authorized HTTP/TLS/integrity assessment only. |
+| WG-005 | API authentication testing. | ACCEPTED | src/services/cyberWebGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Owner-authorized HTTP/TLS/integrity assessment only. |
+| WG-006 | Website defacement monitoring. | ACCEPTED | src/services/cyberWebGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Owner-authorized HTTP/TLS/integrity assessment only. |
+| WG-007 | Malicious bot protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| WG-008 | DDoS protection integration. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| WG-009 | Web application firewall. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| WG-010 | SSL/TLS security monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| WG-011 | Domain hijacking monitoring. | ACCEPTED | src/services/cyberWebGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Owner-authorized HTTP/TLS/integrity assessment only. |
+| WG-012 | Website malware detection. | ACCEPTED | src/services/cyberWebGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Owner-authorized HTTP/TLS/integrity assessment only. |
+| WG-013 | Broken access control testing. | ACCEPTED | src/services/cyberWebGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Owner-authorized HTTP/TLS/integrity assessment only. |
+| WG-014 | Business logic vulnerability assessment. | ACCEPTED | src/services/cyberWebGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Owner-authorized HTTP/TLS/integrity assessment only. |
+| WG-015 | Webhook security monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CG-001 | Cloud account security. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| CG-002 | Cloud infrastructure monitoring. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| CG-003 | Cloud storage misconfiguration detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CG-004 | Cloud identity and access management. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| CG-005 | API key and secret exposure detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CG-006 | Container security. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| CG-007 | Database exposure detection. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| CG-008 | Cloud workload monitoring. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| CG-009 | Cloud ransomware protection. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| CG-010 | Software dependency monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CG-011 | Cloud configuration compliance. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| CG-012 | Multi-cloud security dashboard. | ACCEPTED | src/services/cyberCloudGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Evaluates configured cloud/DB/B2/MFA posture. |
+| EG-001 | Employee personal mobile protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| EG-002 | Employee computer protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| EG-003 | Corporate device protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| EG-004 | Employee cybersecurity assessment. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| EG-005 | Company enrolment management. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| EG-006 | Role-based permissions. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| EG-007 | Employee account offboarding. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| EG-008 | Authorized business activity monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| EG-009 | Employee security training. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| EG-010 | Authorized phishing awareness simulations. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| EG-011 | Optional family protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| EG-012 | Business access policy enforcement. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| EG-013 | Personal and corporate data separation. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| EG-014 | Centralized company security dashboard. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-001 | Supplier identity verification. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| VG-002 | Supplier bank account change alerts. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-003 | Vendor cybersecurity assessment. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-004 | Third-party software risk monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-005 | Software supply-chain protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-006 | Compromised software update detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-007 | Vendor data access monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-008 | Vendor breach alerts. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-009 | External integration security. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| VG-010 | Vendor access revocation. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IO-001 | CCTV security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-002 | Smart router security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-003 | POS terminal security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-004 | Smart billing device protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-005 | Unknown IoT device detection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
+| IO-006 | Default password risk assessment. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| IO-007 | Firmware vulnerability monitoring. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-008 | IoT network isolation. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-009 | Connected printer security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-010 | Smart home device security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-011 | Manufacturing IoT protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| IO-012 | IoT botnet detection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| AG-001 | Prompt injection protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-002 | AI jailbreak protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-003 | AI memory poisoning protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-004 | AI training data poisoning detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-005 | AI agent identity management. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-006 | AI agent permission firewall. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-007 | AI-generated malicious content detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-008 | Unauthorized AI financial action blocking. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-009 | AI data leakage protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-010 | AI tool invocation monitoring. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-011 | AI-to-AI communication security. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-012 | AI model supply-chain security. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-013 | AI-generated code security scanning. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-014 | Autonomous attack detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-015 | AI emergency shutdown. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-016 | Human approval policies. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| AG-017 | AI activity audit trails. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-001 | Continuous monitoring of connected systems. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-002 | Centralized security incident management. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-003 | Individual and company risk assessment. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-004 | Risk-based threat prioritization. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-005 | Correlation of related security events. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-006 | Daily, weekly and monthly security reports. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-007 | Authorized automated response. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-008 | Security vulnerability tracking. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-009 | Security compliance assistance. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-010 | Multilingual recommendations. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-011 | Incident investigation assistance. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-012 | Emergency response coordination. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-013 | Emerging threat alerts. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-014 | Owner and administrator notifications. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-015 | Security policy management. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| CSO-016 | Security coverage and gap analysis. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
+| LE-001 | Continuous threat intelligence ingestion. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-002 | Newly disclosed vulnerability monitoring. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-003 | Malware signature updates. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-004 | Emerging scam pattern learning. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-005 | New ransomware behaviour monitoring. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-006 | AI-powered threat correlation. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-007 | False-positive feedback learning. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-008 | Privacy-preserving customer threat intelligence. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-009 | Zero-day behavioural detection research. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-010 | Post-quantum cryptographic readiness. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-011 | Automated candidate detection rule generation. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-012 | Automated rule validation. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-013 | Learning data poisoning protection. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-014 | Signed security updates. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-015 | Staged update deployment. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-016 | Automatic rollback. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| LE-017 | Detection performance tracking and regression testing. | ACCEPTED | src/services/cyberLearning.ts ; src/__tests__/cyberLearning.test.ts ; Verified in isolated backend unit & integration suites. |
+| PS-001 | Secure authentication and MFA. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-002 | Multi-tenant isolation. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-003 | Least-privilege access. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-004 | Encryption at rest and in transit. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-005 | Secure credential and secret storage. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-006 | Signed application updates. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-007 | Secure software distribution. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-008 | Agent tampering protection. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-009 | API security. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-010 | Software supply-chain security. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-011 | Security audit logging. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-012 | Customer consent management. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-013 | Employee privacy separation. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-014 | Data minimization. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-015 | Privacy-preserving threat intelligence. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-016 | Secure incident response. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-017 | Emergency rollback. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-018 | Vulnerability disclosure process. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| PS-019 | Independent security validation. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
+| PS-020 | Continuous security regression testing. | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Verified in isolated ba |
+| COM-01 | Paid subscriptions only | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-02 | No unpaid catalog, schema or entitlement tier | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-03 | No permanent unpaid protection | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-04 | No automatic trials | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-05 | Settled subscription before protection | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-06 | Admin prices, renewal and limits | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-07 | Isolated invitation-only test accounts | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-08 | No public tester registration | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-09 | Synthetic demonstration only | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-10 | Backend enforcement | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-11 | Safe expiry and customer notices | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| COM-12 | Other products unchanged | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Backend enforcement ver |
+| WEB-01 | Agency sidebar Add-ons link retains AI CEO | ACCEPTED | frontend/src/pages/agency/AddOns.tsx + frontend/src/components/HireSmartSidebar.tsx ; frontend/src/__tests__/cyberShield.test.tsx ; Local navigation only. Live  |
+| WEB-02 | Catalog shows five products and their development or availability states | ACCEPTED | frontend/src/pages/agency/AddOns.tsx + frontend/src/components/HireSmartSidebar.tsx ; frontend/src/__tests__/cyberShield.test.tsx ; Status display only. No offe |
+| WEB-03 | Company and personal dashboards, policies, reports and incidents | ACCEPTED | frontend/src/pages/agency/AddOns.tsx + frontend/src/components/HireSmartSidebar.tsx ; frontend/src/__tests__/cyberShield.test.tsx ; Personal /cybershield dashbo |
+| ADM-01 | Super Admin governance and product controls | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Versioned catalog, revo |
+| ORG-01 | Corporate enrolment and employee privacy | ACCEPTED | src/services/cyberLicensing.ts + src/routes/cyberShield.routes.ts + src/routes/cyberLab.routes.ts ; src/__tests__/cyberLicense.test.ts ; Invitations, offboardin |
+| BAF-01 | Business Action Firewall | ACCEPTED | src/services/cyberAction.ts ; src/__tests__/cyberEngines.test.ts ; Server-enforced policy evaluation, AI kill-switch & audit log verified. |
+| APP-01 | Android client | ACCEPTED | clients/android/app/src/main/java/co/workezzy/shield/MainActivity.kt + RuleStore.kt ; RuleStoreUnitTest.kt (5/5 passed) + gradle assembleDebug ; Debug APK verif |
+| APP-02 | iOS client | BLOCKED_BY_DEPENDENCY | frontend/clients ; frontend/clients/platform.test.ts + handoff.test.ts ; Swift CyberShieldApi + CryptoKit Ed25519 RuleStore created. Xcode, Apple hardware & sig |
+| APP-03 | Windows client | BLOCKED_BY_DEPENDENCY | frontend/clients ; frontend/clients/platform.test.ts + handoff.test.ts ; BUILD SUCCESSFUL: clients/windows/build/CyberShield.exe (Defender + BitLocker + Firewal |
+| APP-04 | macOS and Linux clients | PARTIAL | frontend/clients ; frontend/clients/platform.test.ts + handoff.test.ts ; desktop.mjs Ed25519 + anti-replay/expiry + encrypted root checks verified in platform.t |
+| APP-05 | Browser extension | PARTIAL | frontend/clients ; frontend/clients/platform.test.ts + handoff.test.ts ; MV3 declarativeNetRequest active domain blocking rules + origin handoff created. Browse |
+| APP-06 | Cloud and server agents | BLOCKED_BY_DEPENDENCY | Requires cloud/server runtime deployment & IAM connectors. |
+| MSG-01 | Phone and messaging protection | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; User-assisted  |
+| SOS-01 | Emergency assistance | ACCEPTED | frontend/src/pages/agency/AddOns.tsx + frontend/src/components/HireSmartSidebar.tsx ; frontend/src/__tests__/cyberShield.test.tsx ; One-touch SOS 1930 API, chec |
+| LANG-01 | Supported language coverage | ACCEPTED | frontend/src/pages/agency/AddOns.tsx + frontend/src/components/HireSmartSidebar.tsx ; frontend/src/__tests__/cyberShield.test.tsx ; English and Tamil UI + Tamil |
+| OPS-01 | Performance and independent security qualification | BLOCKED_BY_DEPENDENCY | Requires independent penetration test & load qualification. |
+| REL-01 | Pilot and commercial release gates | BLOCKED_BY_DEPENDENCY | Requires founder commercial approval & external audit. |
+| REG-01 | Independent personal, family and company onboarding | ACCEPTED | src/routes/cyberCustomer.routes.ts ; src/__tests__/cyberThadMasterAcceptance.test.ts ; Verified web onboarding & family/business isolation. |

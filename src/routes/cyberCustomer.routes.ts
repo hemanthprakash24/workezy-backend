@@ -19,11 +19,30 @@ import {
 import { recordCyberAudit } from '../services/cyberLicensing.js';
 import { CyberCheckoutError, cyberCheckoutMode, quoteCyberPurchase, createCyberOrder, verifyCyberOrder, getCyberOrderStatus, isCyberCustomerActive, getCyberPurchasePlan, addCalendarMonths, syncCyberFamilySubscription } from '../services/cyberCustomerBilling.js';
 
-import { createCyberDevicePairing, activateCyberDevice, heartbeatCyberDevice, revokeCyberDevice, publicCyberDevice, getEffectiveDeviceLimit, requireActiveCyberCustomer } from '../services/cyberCustomerDevices.js';
+import { createCyberDevicePairing, activateCyberDevice, heartbeatCyberDevice, authenticateCyberDevice, revokeCyberDevice, publicCyberDevice, getEffectiveDeviceLimit, requireActiveCyberCustomer } from '../services/cyberCustomerDevices.js';
+import {
+  buildAutomatedCsoDigest,
+  deviceEventSchema,
+  getCustomerIncidents,
+  ingestDeviceSecurityEvent,
+  resolveCustomerIncident,
+} from '../services/cyberTelemetryAndCso.js';
 
 import { getCyberCustomerPlanCatalog,loadCyberMonthlyPrices,saveCyberMonthlyPrices,sameCyberPlanTier } from '../services/cyberCustomerPricing.js';
 
-import {customerScamSchema,customerHealthSchema,analyzeCustomerScam,saveCustomerHealthReport} from '../services/cyberCustomerProtection.js';
+import {
+  analyzeCustomerScam,
+  analyzeNetworkCctvRisk,
+  analyzePrivacyDataRisk,
+  analyzeUpiPaymentRisk,
+  buildCustomerSecuritySummary,
+  customerHealthSchema,
+  customerScamSchema,
+  networkCctvCheckSchema,
+  privacyDataCheckSchema,
+  saveCustomerHealthReport,
+  upiRiskCheckSchema,
+} from '../services/cyberCustomerProtection.js';
 
 const router = Router();
 router.use('/customer',(_req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
@@ -213,6 +232,72 @@ router.post('/customer/checks/health',customerCheckLimit,async(req:Request,res:R
   try{
     const body=customerHealthSchema.parse(req.body);
     return res.json({success:true,report:await saveCustomerHealthReport(auth.cyberCustomerId,body)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.post('/customer/checks/upi',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    const body=upiRiskCheckSchema.parse(req.body);
+    return res.json({success:true,report:await analyzeUpiPaymentRisk(auth.cyberCustomerId,body)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.post('/customer/checks/network-cctv',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    const body=networkCctvCheckSchema.parse(req.body);
+    return res.json({success:true,report:await analyzeNetworkCctvRisk(auth.cyberCustomerId,body)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.post('/customer/checks/privacy',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    const body=privacyDataCheckSchema.parse(req.body);
+    return res.json({success:true,report:await analyzePrivacyDataRisk(auth.cyberCustomerId,body)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.get('/customer/security-summary',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    return res.json({success:true,summary:await buildCustomerSecuritySummary(auth.cyberCustomerId)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.post('/customer/devices/:deviceId/events',customerCheckLimit,async(req:Request,res:Response)=>{
+  const header=req.headers.authorization||'';
+  const cred=header.startsWith('Bearer ')?header.slice(7).trim():'';
+  if(!cred)return res.status(401).json({message:'Device credential required.'});
+  try{
+    const deviceId=z.string().uuid().parse(req.params.deviceId);
+    const devAuth=await authenticateCyberDevice(deviceId,cred);
+    const body=deviceEventSchema.parse(req.body);
+    const result=await ingestDeviceSecurityEvent(devAuth.customerId,deviceId,body);
+    return res.status(result.deduplicated?200:201).json({success:true,...result});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.get('/customer/incidents',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    return res.json({success:true,incidents:await getCustomerIncidents(auth.cyberCustomerId)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.post('/customer/incidents/:id/resolve',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    const falsePositive=Boolean(req.body?.falsePositive);
+    const incident=await resolveCustomerIncident(auth.cyberCustomerId,String(req.params.id),falsePositive);
+    return res.json({success:true,incident});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.get('/customer/cso-summary',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    return res.json({success:true,cso:await buildAutomatedCsoDigest(auth.cyberCustomerId)});
   }catch(e){return replyCustomerCheckError(res,e);}
 });
 router.post('/customer/devices', async (req: Request, res: Response) => {

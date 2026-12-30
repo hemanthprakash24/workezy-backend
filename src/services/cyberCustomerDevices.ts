@@ -67,6 +67,13 @@ export async function heartbeatCyberDevice(deviceId:string,credential:string) {
   if(!updated.matchedCount)throw new CyberCheckoutError(403,'Device subscription changed.');
   return {status:'connected',subscriptionExpiresAt:account.annualExpiresAt,lastSeenAt:now};
 }
+export async function authenticateCyberDevice(deviceId: string, credential: string) {
+  const now = new Date(), credentialHash = digest(credential);
+  const account = await CyberCustomerAccount.findOne({ devices: { $elemMatch: { id: deviceId, credentialHash } } }).lean();
+  if (!account) throw new CyberCheckoutError(401, 'Invalid or revoked device credential.');
+  await requireActiveCyberCustomer(account, now);
+  return { customerId: String(account._id), deviceId, account };
+}
 export async function revokeCyberDevice(customerId:string,deviceId:string) {
   const updated=await CyberCustomerAccount.updateOne({_id:customerId,'devices.id':deviceId},{$pull:{devices:{id:deviceId}}});
   if(!updated.modifiedCount)throw new CyberCheckoutError(404,'Device not found.');
