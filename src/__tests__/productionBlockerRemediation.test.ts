@@ -248,6 +248,7 @@ describe('Workezzy Production Blocker Remediation & Security Verification Suite'
     });
 
     it('rejects /api/payments/verify when client-submitted amount mismatches server record', async () => {
+      process.env.RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || 'rzp_test_secret_123456';
       const token = generateToken({ userId, email: 'a@agency.com', role: ROLES.AGENCY_ADMIN, agencyId });
       vi.spyOn(Payment, 'findOne').mockResolvedValue({
         orderId: 'order_verify_tamper',
@@ -259,13 +260,18 @@ describe('Workezzy Production Blocker Remediation & Security Verification Suite'
         status: 'created',
       } as any);
 
+      const validVerifySig = crypto
+        .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+        .update('order_verify_tamper|pay_123')
+        .digest('hex');
+
       const res = await request(app)
         .post('/api/payments/verify')
         .set('Authorization', `Bearer ${token}`)
         .send({
           orderId: 'order_verify_tamper',
           paymentId: 'pay_123',
-          signature: 'sig_123',
+          signature: validVerifySig,
           amountRupees: 999999,
         });
 

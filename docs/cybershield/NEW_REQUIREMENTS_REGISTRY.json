@@ -1,0 +1,23 @@
+{
+  "version": "1.0-extension",
+  "note": "New customer-access and distribution-partner requirements registered separately from the 301-item Master Specification V1.1.",
+  "counts": {
+    "ACCEPTED": 11,
+    "PARTIAL": 0,
+    "BLOCKED_BY_DEPENDENCY": 0,
+    "NOT_STARTED": 0
+  },
+  "features": [
+    { "id": "CUST-01", "requirement": "Public /cybershield product & pricing page without HireSmart login", "status": "ACCEPTED", "implementation": "shield-frontend/src/pages/CyberShieldPublic.tsx + shield-backend/src/routes/cyberCustomer.routes.ts", "tests": "cyberCustomer.test.tsx + cyberCustomerAndPartner.test.ts" },
+    { "id": "CUST-02", "requirement": "Dedicated customer registration & login (6 account types)", "status": "ACCEPTED", "implementation": "shield-backend/src/services/cyberCustomer.ts", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "CUST-03", "requirement": "Dedicated Personal Cybersecurity Dashboard & device enrolment", "status": "ACCEPTED", "implementation": "GET /api/cybershield/customer/dashboard + POST /customer/devices", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "CUST-04", "requirement": "Family Administrator & consented Family Member grouping with privacy boundary", "status": "ACCEPTED", "implementation": "POST /customer/family/invite + /customer/family/accept", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "CUST-05", "requirement": "Independent Shop/MSME/Business registration without HireSmart", "status": "ACCEPTED", "implementation": "CyberCustomerAccount (shop_owner, business_admin)", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "CUST-06", "requirement": "100% paid enforcement (zero free plans, zero automatic trials)", "status": "ACCEPTED", "implementation": "subscriptionStatus=inactive until paid activation", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "PART-01", "requirement": "Distribution partner registration (mobile, computer, CCTV, Tally/ERP, reseller)", "status": "ACCEPTED", "implementation": "POST /api/cybershield/partners/register", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "PART-02", "requirement": "Super Admin partner approval & configurable initial/renewal commission", "status": "ACCEPTED", "implementation": "POST /api/cybershield/admin/partners/:id/approve", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "PART-03", "requirement": "Partner referral code & annual subscription activation", "status": "ACCEPTED", "implementation": "POST /api/cybershield/partners/activate", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "PART-04", "requirement": "Sales & commission tracking ledger", "status": "ACCEPTED", "implementation": "CyberPartnerActivation + CyberPartner totals", "tests": "cyberCustomerAndPartner.test.ts" },
+    { "id": "PART-05", "requirement": "Partner privacy boundary (zero private customer data exposed)", "status": "ACCEPTED", "implementation": "cyberCustomer.routes.ts /partners/activate response", "tests": "cyberCustomerAndPartner.test.ts" }
+  ]
+}

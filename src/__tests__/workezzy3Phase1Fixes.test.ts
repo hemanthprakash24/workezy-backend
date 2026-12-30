@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
 import { BillingService } from '../services/billingService.js';
 import { safeDistributionWithSuppression } from '../services/premiumAccess.js';
-import { deliverPaidOrder } from '../routes/payment.routes.js';
+import { deliverPackages } from '../routes/payment.routes.js';
 import { ScreeningCreditService } from '../services/screeningCreditService.js';
 
 describe('Workezzy 3.0 Phase 1 — Payment Quantity, Unassigned Packages & Free Aggregate Preview', () => {
@@ -40,7 +40,7 @@ describe('Workezzy 3.0 Phase 1 — Payment Quantity, Unassigned Packages & Free 
       };
     });
 
-    const result: any = await deliverPaidOrder(
+    const result: any = await deliverPackages(
       {
         orderId: 'order_multi_2',
         paymentId: 'pay_multi_2',
@@ -49,7 +49,7 @@ describe('Workezzy 3.0 Phase 1 — Payment Quantity, Unassigned Packages & Free 
         userId,
         amountRupees: 798,
         gstAmountRupees: 143.64,
-        metadata: { packageType: 'pkg_10', quantity: 2 },
+        metadata: { packageType: 'pkg_10', quantity: 2, paidPackageCount: 2 },
       },
       userId
     );
@@ -73,7 +73,7 @@ describe('Workezzy 3.0 Phase 1 — Payment Quantity, Unassigned Packages & Free 
       lot: { _id: new mongoose.Types.ObjectId(), remainingCredits: 50 },
     } as any);
 
-    const result: any = await deliverPaidOrder(
+    const result: any = await deliverPackages(
       {
         orderId: 'order_screen_2',
         paymentId: 'pay_screen_2',
@@ -81,7 +81,7 @@ describe('Workezzy 3.0 Phase 1 — Payment Quantity, Unassigned Packages & Free 
         agencyId,
         userId,
         amountRupees: 998,
-        metadata: { packageType: 'screen_50', quantity: 2, scopeSource: 'external_app' },
+        metadata: { packageType: 'screen_50', quantity: 2, paidPackageCount: 2, scopeSource: 'external_app' },
       },
       userId
     );

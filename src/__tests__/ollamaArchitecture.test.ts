@@ -1,5 +1,6 @@
 import { isolatedDatabase } from './isolatedDatabase.js';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import http from 'node:http';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
@@ -16,12 +17,54 @@ import { BillingService } from '../services/billingService.js';
 import { MATCH_RULES } from '../config/constants.js';
 
 let mongod: MongoMemoryServer;
+let mockOllamaServer: http.Server | null = null;
 
 beforeAll(async () => {
   await mongoose.connect(isolatedDatabase('workessy_test'));
+  await new Promise<void>((resolve) => {
+    const server = http.createServer((req, res) => {
+      if (req.method === 'GET' && req.url === '/api/tags') {
+        setTimeout(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ models: [{ name: 'qwen2.5:3b', model: 'qwen2.5:3b' }] }));
+        }, 5);
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/generate') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          setTimeout(() => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              model: 'qwen2.5:3b',
+              response: JSON.stringify({ skills: ['Java', 'Spring Boot', 'Kafka'] }),
+              done: true,
+              prompt_eval_count: 10,
+              eval_count: 20,
+            }));
+          }, 5);
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    server.once('error', () => {
+      // Port 11434 already in use (e.g., local Ollama running)
+      resolve();
+    });
+    server.listen(11434, '127.0.0.1', () => {
+      mockOllamaServer = server;
+      resolve();
+    });
+  });
 });
 
 afterAll(async () => {
+  if (mockOllamaServer) {
+    await new Promise<void>((resolve) => mockOllamaServer!.close(() => resolve()));
+  }
   await mongoose.disconnect();
 });
 

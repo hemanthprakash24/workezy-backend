@@ -42,7 +42,7 @@ const inFlightOrders = new Set<string>();
 const ORDER_TTL_MS = 30 * 60 * 1000;
 const MAX_PACKAGES = 100;
 
-async function deliverPackages(...args: Parameters<typeof deliverPaidOrder>) {
+export async function deliverPackages(...args: Parameters<typeof deliverPaidOrder>) {
   const [order] = args;
   // Legacy package orders stored a quantity even though they only charged for one.
   const count = order.metadata?.paidPackageCount ?? 1;
@@ -57,7 +57,7 @@ async function deliverPackages(...args: Parameters<typeof deliverPaidOrder>) {
     const result = await deliverPaidOrder(...args);
     packageIds.push((result.profilePackage ?? result.lot)._id);
   }
-  return { packageIds, count };
+  return { packageIds, count, quantity: count };
 }
 
 async function fulfillPaymentOrder(...args: Parameters<typeof deliverPaidOrder>) {
@@ -149,23 +149,19 @@ export async function deliverPaidOrder(
   if (itemType === 'profile_package') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
     if (!targetAgencyId) throw new Error('Agency ID required.');
-    const lots = [];
-    for (let i = 0; i < quantity; i++) {
-      const pkgResult = await BillingService.purchaseProfilePackage(
-        targetAgencyId,
-        requirementId,
-        packageType,
-        effectiveUserId,
-        { paymentMethod: 'razorpay', skipLedger: true }
-      );
-      lots.push(pkgResult);
-    }
-    if (requirementId && lots.length > 0) {
+    const pkgResult = await BillingService.purchaseProfilePackage(
+      targetAgencyId,
+      requirementId,
+      packageType,
+      effectiveUserId,
+      { paymentMethod: 'razorpay', skipLedger: true }
+    );
+    if (requirementId) {
       await JobRequirement.findByIdAndUpdate(requirementId, {
-        activePackageId: lots[lots.length - 1].profilePackage._id,
+        activePackageId: pkgResult.profilePackage._id,
       });
     }
-    return lots.length === 1 ? lots[0] : { profilePackage: lots[0].profilePackage, lots, quantity };
+    return pkgResult;
   }
   if (itemType === 'screening_package') {
     const targetAgencyId = paymentRecord.agencyId?.toString() || overrides?.agencyId;
@@ -176,12 +172,8 @@ export async function deliverPaidOrder(
       | 'screen_500'
       | 'screen_1000';
     if (!targetAgencyId) throw new Error('Agency ID required for screening package fulfillment.');
-    const lots = [];
-    for (let i = 0; i < quantity; i++) {
-      lots.push(await ScreeningCreditService.purchaseScreeningPackage(targetAgencyId, screeningPkg, effectiveUserId,
-        { requirementId, pendingAssignment: !requirementId, scopeSource: paymentRecord.metadata?.scopeSource }));
-    }
-    return lots.length === 1 ? lots[0] : { lot: lots[0].lot || lots[0], lots, quantity };
+    return ScreeningCreditService.purchaseScreeningPackage(targetAgencyId, screeningPkg, effectiveUserId,
+      { requirementId, pendingAssignment: !requirementId, scopeSource: paymentRecord.metadata?.scopeSource });
   }
   if (itemType === 'job_assist') {
     const cand = await Candidate.findOne({ userId: paymentRecord.userId || actorUserId });

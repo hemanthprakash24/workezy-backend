@@ -28,6 +28,11 @@ import challengeRoutes from './routes/challenge.routes.js';
 import partnerRoutes from './routes/partner.routes.js';
 import exchangeRoutes from './routes/exchange.routes.js';
 import aiCeoRoutes from './routes/aiCeo.routes.js';
+import aiChiefSalesRoutes from './routes/aiChiefSales.routes.js';
+import { startAiCsoScheduler } from './services/aiChiefSales.js';
+import cyberShield from './routes/cyberShield.routes.js';
+import workezzyPackagesRoutes from './routes/workezzyPackages.routes.js';
+import cyberLab,{labEnabled} from './routes/cyberLab.routes.js';
 import careerAgentRoutes from './routes/careerAgent.routes.js';
 import { seedInitialData } from './utils/seed.js';
 import { seedAcademyCatalog } from './services/academySeed.js';
@@ -208,6 +213,10 @@ app.use('/api/growth/challenge', challengeRoutes);
 app.use('/api/growth/partners', partnerRoutes);
 app.use('/api/exchange', exchangeRoutes);
 app.use('/api/ai-ceo', aiCeoRoutes);
+app.use('/api/ai-cso', aiChiefSalesRoutes);
+app.use('/api/cybershield', cyberShield);
+app.use('/api/packages', workezzyPackagesRoutes);
+if(labEnabled())app.use('/api/internal/cybershield',cyberLab);
 app.use('/api/career-agent', careerAgentRoutes);
 
 // Central Error Handler
@@ -250,6 +259,9 @@ async function startServer() {
   const tick=()=>import('./services/companyDay.js').then(m=>m.runCompanyClock()).catch(()=>console.warn('Company review will retry next cycle.'));
   void tick();
   const reviews=setInterval(tick,15*60*1000);
+  const notify=()=>import('./services/cyberLicensing.js').then(m=>m.sendExpiryNotices()).catch(()=>console.warn('CyberShield notice delivery will retry.'));
+  void notify();
+  setInterval(notify,15*60*1000).unref();
   reviews.unref();
   const server = app.listen(PORT, HOST, () => {
     console.log(`[Workessy Server] Server running on http://${HOST}:${PORT}`);
@@ -270,6 +282,7 @@ async function startServer() {
 
         console.log('[Workessy Server] Initializing background processing queues...');
         await BackgroundProcessingEngine.initialize();
+        startAiCsoScheduler();
         console.log('[Workessy Server] Background processing engine initialized.');
       } catch (initErr: any) {
         console.error('[Workessy Server] Post-bind initialization warning:', sanitizeMongoError(initErr));
