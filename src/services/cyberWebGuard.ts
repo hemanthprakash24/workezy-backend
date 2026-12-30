@@ -282,3 +282,41 @@ export function computePageIntegrityHash(html: string, baselineHash?: string): P
     computedAt: new Date().toISOString(),
   };
 }
+
+/**
+ * WG-007, WG-008, WG-009: Zero-cost Cloudflare Free edge protection policy & header verifier.
+ * Generates Bot Fight Mode, rate-limiting, and WAF posture recommendations at ₹0 licensing cost.
+ */
+export function generateCloudflareFreeEdgePolicy(input: {
+  domain: string;
+  proxiedThroughCloudflare?: boolean;
+  headers?: Record<string, string | undefined>;
+  authorizedDomains?: string[];
+}) {
+  const cleanDomain = (input.domain || '').trim().toLowerCase();
+  const normalizedHeaders: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.headers || {})) {
+    if (typeof v === 'string') normalizedHeaders[k.toLowerCase()] = v;
+  }
+
+  const cfRayDetected = Boolean(normalizedHeaders['cf-ray'] || input.proxiedThroughCloudflare);
+  const securityHeaders = assessSecurityHeaders(normalizedHeaders, `https://${cleanDomain}`, {
+    authorizedDomains: input.authorizedDomains,
+  });
+
+  return {
+    controlIds: ['WG-007', 'WG-008', 'WG-009'] as const,
+    domain: cleanDomain,
+    cloudflareFreeEligible: true,
+    edgeProxyActive: cfRayDetected,
+    recommendedFreeControls: [
+      { id: 'WG-007', feature: 'Cloudflare Bot Fight Mode (Free)', action: 'Enable under Security → Bots' },
+      { id: 'WG-008', feature: 'Cloudflare Unmetered L3/L4/L7 DDoS Protection (Free)', action: 'Proxy DNS (Orange Cloud)' },
+      { id: 'WG-009', feature: 'Cloudflare Free WAF Managed Ruleset + 1 Free Rate-Limiting Rule', action: 'Enable under Security → WAF' },
+    ],
+    originHeaderScore: securityHeaders.score,
+    limitation: cfRayDetected
+      ? 'Edge proxy detected; verify Bot Fight Mode and WAF rules in Cloudflare dashboard.'
+      : 'Edge DDoS/WAF scrubbing requires proxying domain DNS through Cloudflare Free (Orange Cloud).',
+  };
+}

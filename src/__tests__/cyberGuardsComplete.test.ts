@@ -3,9 +3,11 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import {
   CyberFinancialIdentifier,
+  analyzeVoiceAndDeepfakeRisk,
   hashFinancialIdentifier,
   validateSupplierBankFormat,
 } from '../services/cyberFinancialIntel.js';
+import { generateCloudflareFreeEdgePolicy } from '../services/cyberWebGuard.js';
 import { validateGstInvoiceDeterministically } from '../services/cyberDocumentGuard.js';
 import {
   SECURITY_EVENT_TYPES,
@@ -221,6 +223,34 @@ describe('Cyber Guards Complete (FG-007, DG-005, DG-008, Telemetry Event Types)'
       expect(res.deduplicated).toBe(false);
       expect(res.event.eventType).toBe('cryptojacking_risk');
       expect(res.event.severity).toBe('high');
+    });
+  });
+
+  describe('SC-015, SC-016 & WG-007..009: Zero-Cost Voice/Deepfake & Cloudflare Free Guards', () => {
+    it('flags synthetic voice-cloning & deepfake video coercion accurately (SC-015, SC-016)', () => {
+      const res = analyzeVoiceAndDeepfakeRisk({
+        transcriptOrNotes: 'Urgent CBI digital arrest video call, keep secret, robotic cloned voice demanding transfer',
+        claimedIdentity: 'CBI Officer',
+        mediaChannel: 'video_call',
+        lipSyncMismatch: true,
+        roboticCadence: true,
+        requestsSecrecyOrUrgentTransfer: true,
+      });
+      expect(res.riskLevel).toBe('CRITICAL');
+      expect(res.riskScore).toBe(100);
+      expect(res.indicators.length).toBeGreaterThanOrEqual(4);
+      expect(res.liveStreamInterceptionAvailable).toBe(false);
+    });
+
+    it('generates zero-cost Cloudflare Free WAF/Bot/DDoS policy and detects cf-ray (WG-007..009)', () => {
+      const res = generateCloudflareFreeEdgePolicy({
+        domain: 'www.workezzy.co.in',
+        authorizedDomains: ['www.workezzy.co.in'],
+        headers: { 'cf-ray': '8f123abc-MAA', 'strict-transport-security': 'max-age=31536000' },
+      });
+      expect(res.cloudflareFreeEligible).toBe(true);
+      expect(res.edgeProxyActive).toBe(true);
+      expect(res.recommendedFreeControls).toHaveLength(3);
     });
   });
 });

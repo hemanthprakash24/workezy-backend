@@ -225,3 +225,57 @@ export async function validateSupplierBankFormat(params: {
     summary,
   };
 }
+
+/**
+ * SC-015 & SC-016: Deterministic zero-cost voice cloning & deepfake impersonation risk analysis.
+ * Clearly distinguishes risk analysis from OS-restricted live call-audio/video stream interception.
+ */
+export function analyzeVoiceAndDeepfakeRisk(input: {
+  transcriptOrNotes?: string;
+  claimedIdentity?: string;
+  mediaChannel?: 'voice_call' | 'voice_note' | 'video_call' | 'unknown';
+  lipSyncMismatch?: boolean;
+  roboticCadence?: boolean;
+  requestsSecrecyOrUrgentTransfer?: boolean;
+}) {
+  const text = (input.transcriptOrNotes || '').trim();
+  const lower = text.toLowerCase();
+  const indicators: string[] = [];
+
+  if (/\b(cbi|ed|police|customs|arrest|warrant|digital arrest|court|trai|aadhaar)\b/i.test(lower)) {
+    indicators.push('Government or law-enforcement impersonation language detected');
+  }
+  if (/\b(ceo|director|boss|manager|emergency|hospital|accident|bail|otp|pin|transfer|wire)\b/i.test(lower)) {
+    indicators.push('Urgent financial/OTP/authority coercion indicator detected');
+  }
+  if (/\b(don'?t tell|keep secret|stay on video|do not disconnect|screen share|anydesk|teamviewer)\b/i.test(lower)) {
+    indicators.push('Isolation or remote-access coercion indicator detected');
+  }
+  if (input.roboticCadence || /\b(robotic|glitch|ai voice|cloned voice|synthetic)\b/i.test(lower)) {
+    indicators.push('Synthetic voice cadence / AI voice-cloning indicator reported');
+  }
+  if (input.lipSyncMismatch || /\b(lip[- ]?sync|deepfake|blurred face|frozen video)\b/i.test(lower)) {
+    indicators.push('Deepfake video artifact / lip-sync mismatch reported');
+  }
+  if (input.requestsSecrecyOrUrgentTransfer) {
+    indicators.push('Caller requested secrecy or immediate transfer');
+  }
+
+  const riskScore = Math.min(100, indicators.length * 25);
+  const riskLevel = riskScore >= 75 ? 'CRITICAL' : riskScore >= 50 ? 'HIGH' : riskScore >= 25 ? 'MEDIUM' : 'LOW';
+
+  return {
+    controlIds: ['SC-015', 'SC-016'] as const,
+    riskLevel,
+    riskScore,
+    claimedIdentity: input.claimedIdentity?.trim() || null,
+    mediaChannel: input.mediaChannel || 'unknown',
+    indicators,
+    recommendedAction:
+      indicators.length > 0
+        ? 'Hang up immediately and verify via a known saved number or in-person contact. Never transfer money or share OTPs.'
+        : 'No impersonation indicators found in provided details. Stay cautious with unexpected urgent requests.',
+    liveStreamInterceptionAvailable: false,
+    limitation: 'Analyzes user-submitted details and metadata; OS restricts live call-audio/video stream interception.',
+  };
+}

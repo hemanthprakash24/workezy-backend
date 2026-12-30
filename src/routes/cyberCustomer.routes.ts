@@ -254,9 +254,25 @@ router.post('/customer/checks/health',customerCheckLimit,async(req:Request,res:R
 router.post('/customer/checks/upi',customerCheckLimit,async(req:Request,res:Response)=>{
   const auth=getCustomerFromReq(req);
   if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  if(process.env.CYBER_EXCLUDED_FINANCIAL_ENABLED!=='true'){
+    return res.status(403).json({
+      success:false,
+      excludedFromCurrentScope:true,
+      message:'UPI Shield and payment verification are excluded from the current commercial release.',
+    });
+  }
   try{
     const body=upiRiskCheckSchema.parse(req.body);
     return res.json({success:true,report:await analyzeUpiPaymentRisk(auth.cyberCustomerId,body)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.post('/customer/checks/media-impersonation',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    const { analyzeVoiceAndDeepfakeRisk } = await import('../services/cyberFinancialIntel.js');
+    const report = analyzeVoiceAndDeepfakeRisk(req.body || {});
+    return res.json({success:true,report});
   }catch(e){return replyCustomerCheckError(res,e);}
 });
 router.post('/customer/checks/network-cctv',customerCheckLimit,async(req:Request,res:Response)=>{

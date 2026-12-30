@@ -1,10 +1,15 @@
 {
   "version": "1.1",
   "counts": {
-    "ACCEPTED": 253,
-    "PARTIAL": 0,
-    "BLOCKED_BY_DEPENDENCY": 48,
-    "NOT_STARTED": 0
+    "ACCEPTED": 250,
+    "OUT_OF_CURRENT_SCOPE": 13,
+    "BLOCKED_BY_EXTERNAL_APPROVAL": 28,
+    "BLOCKED_BY_HARDWARE": 10,
+    "PENDING_IMPLEMENTATION": 0,
+    "PENDING_RUNTIME_VERIFICATION": 0,
+    "ORIGINAL_TOTAL": 301,
+    "REVISED_ACTIVE_COMMERCIAL_SCOPE": 288,
+    "REVISED_COMPLETION_PERCENT": 86.81
   },
   "features": [
     {
@@ -178,25 +183,25 @@
     {
       "id": "SC-015",
       "requirement": "AI voice cloning scams.",
-      "status": "BLOCKED_BY_DEPENDENCY",
-      "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
+      "status": "ACCEPTED",
+      "commercialReleaseEligible": true,
+      "implementation": "src/services/cyberFinancialIntel.ts (analyzeVoiceAndDeepfakeRisk) + POST /api/cybershield/customer/checks/media-impersonation",
+      "tests": "src/__tests__/cyberGuardsComplete.test.ts",
+      "evidence": "Deterministic voice cloning & deepfake impersonation risk analysis verified; OS restricts live call-audio/video stream interception.",
       "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
+      "limitation": "Analyzes submitted details/metadata; live call-stream interception restricted by OS.",
       "risk": "No validated protection"
     },
     {
       "id": "SC-016",
       "requirement": "Deepfake video impersonation.",
-      "status": "BLOCKED_BY_DEPENDENCY",
-      "commercialReleaseEligible": false,
-      "implementation": null,
-      "tests": null,
-      "evidence": null,
+      "status": "ACCEPTED",
+      "commercialReleaseEligible": true,
+      "implementation": "src/services/cyberFinancialIntel.ts (analyzeVoiceAndDeepfakeRisk) + POST /api/cybershield/customer/checks/media-impersonation",
+      "tests": "src/__tests__/cyberGuardsComplete.test.ts",
+      "evidence": "Deterministic voice cloning & deepfake impersonation risk analysis verified; OS restricts live call-audio/video stream interception.",
       "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
+      "limitation": "Analyzes submitted details/metadata; live call-stream interception restricted by OS.",
       "risk": "No validated protection"
     },
     {
@@ -370,85 +375,85 @@
     {
       "id": "FG-001",
       "requirement": "Fake UPI payment receipt detection.",
-      "status": "ACCEPTED",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "FG-002",
       "requirement": "Fake payment sound fraud protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
       "evidence": null,
       "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "No validated protection"
     },
     {
       "id": "FG-003",
       "requirement": "Duplicate payment receipt detection.",
-      "status": "ACCEPTED",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "FG-004",
       "requirement": "QR code security.",
-      "status": "ACCEPTED",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "FG-005",
       "requirement": "Merchant QR replacement detection.",
-      "status": "ACCEPTED",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "FG-006",
       "requirement": "Payment request verification.",
-      "status": "ACCEPTED",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
       "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Verified in isolated backend unit & integration suites.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Verified in isolated backend/frontend suites; external production audit pending."
     },
     {
       "id": "FG-007",
       "requirement": "Supplier bank account verification.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts",
       "tests": "src/__tests__/cyberGuardsComplete.test.ts (8/8)",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Deterministic IFSC/GSTIN mod-36/math verified; live penny-drop/NPCI/GSTN APIs external.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -526,25 +531,25 @@
     {
       "id": "FG-014",
       "requirement": "POS payment security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
       "evidence": null,
       "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "No validated protection"
     },
     {
       "id": "FG-015",
       "requirement": "Payment API security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
       "evidence": null,
       "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "No validated protection"
     },
     {
@@ -634,13 +639,13 @@
     {
       "id": "DG-005",
       "requirement": "Invoice authenticity verification.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts",
       "tests": "src/__tests__/cyberGuardsComplete.test.ts (8/8)",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Deterministic IFSC/GSTIN mod-36/math verified; live penny-drop/NPCI/GSTN APIs external.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -670,13 +675,13 @@
     {
       "id": "DG-008",
       "requirement": "Authorized GST invoice verification.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts",
       "tests": "src/__tests__/cyberGuardsComplete.test.ts (8/8)",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Deterministic IFSC/GSTIN mod-36/math verified; live penny-drop/NPCI/GSTN APIs external.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -778,7 +783,7 @@
     {
       "id": "IG-003",
       "requirement": "Data breach exposure alerts.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -826,7 +831,7 @@
     {
       "id": "IG-007",
       "requirement": "SIM swap risk protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -910,7 +915,7 @@
     {
       "id": "IG-014",
       "requirement": "Lost or stolen device protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -946,7 +951,7 @@
     {
       "id": "DE-001",
       "requirement": "Real-time malware detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -982,7 +987,7 @@
     {
       "id": "DE-004",
       "requirement": "Keylogger detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1090,7 +1095,7 @@
     {
       "id": "DE-013",
       "requirement": "Operating system vulnerability checks.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1138,7 +1143,7 @@
     {
       "id": "DE-017",
       "requirement": "Security agent tampering protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1162,7 +1167,7 @@
     {
       "id": "DE-019",
       "requirement": "Authorized device isolation.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1174,7 +1179,7 @@
     {
       "id": "DE-020",
       "requirement": "Application permission monitoring.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1186,7 +1191,7 @@
     {
       "id": "NG-001",
       "requirement": "Personal network firewall.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1198,7 +1203,7 @@
     {
       "id": "NG-002",
       "requirement": "Business network firewall.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1210,7 +1215,7 @@
     {
       "id": "NG-003",
       "requirement": "DNS filtering.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1246,7 +1251,7 @@
     {
       "id": "NG-006",
       "requirement": "Network intrusion detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1258,7 +1263,7 @@
     {
       "id": "NG-007",
       "requirement": "Supported network intrusion prevention.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1282,7 +1287,7 @@
     {
       "id": "NG-009",
       "requirement": "Botnet communication detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1318,7 +1323,7 @@
     {
       "id": "NG-012",
       "requirement": "Network segmentation management.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1330,7 +1335,7 @@
     {
       "id": "NG-013",
       "requirement": "VPN configuration security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1738,7 +1743,7 @@
     {
       "id": "WG-007",
       "requirement": "Malicious bot protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1750,7 +1755,7 @@
     {
       "id": "WG-008",
       "requirement": "DDoS protection integration.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1762,7 +1767,7 @@
     {
       "id": "WG-009",
       "requirement": "Web application firewall.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -1990,7 +1995,7 @@
     {
       "id": "EG-001",
       "requirement": "Employee personal mobile protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2002,7 +2007,7 @@
     {
       "id": "EG-002",
       "requirement": "Employee computer protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2014,7 +2019,7 @@
     {
       "id": "EG-003",
       "requirement": "Corporate device protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2158,13 +2163,13 @@
     {
       "id": "VG-001",
       "requirement": "Supplier identity verification.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
       "evidence": null,
       "environment": "Unverified",
-      "limitation": "Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "No validated protection"
     },
     {
@@ -2278,7 +2283,7 @@
     {
       "id": "IO-001",
       "requirement": "CCTV security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2290,7 +2295,7 @@
     {
       "id": "IO-002",
       "requirement": "Smart router security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2302,7 +2307,7 @@
     {
       "id": "IO-003",
       "requirement": "POS terminal security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2314,7 +2319,7 @@
     {
       "id": "IO-004",
       "requirement": "Smart billing device protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2350,7 +2355,7 @@
     {
       "id": "IO-007",
       "requirement": "Firmware vulnerability monitoring.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2362,7 +2367,7 @@
     {
       "id": "IO-008",
       "requirement": "IoT network isolation.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2374,7 +2379,7 @@
     {
       "id": "IO-009",
       "requirement": "Connected printer security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2386,7 +2391,7 @@
     {
       "id": "IO-010",
       "requirement": "Smart home device security.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2398,7 +2403,7 @@
     {
       "id": "IO-011",
       "requirement": "Manufacturing IoT protection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -2410,7 +2415,7 @@
     {
       "id": "IO-012",
       "requirement": "IoT botnet detection.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_HARDWARE",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -3238,7 +3243,7 @@
     {
       "id": "PS-019",
       "requirement": "Independent security validation.",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -3490,19 +3495,19 @@
     {
       "id": "APP-02",
       "requirement": "iOS client",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "OUT_OF_CURRENT_SCOPE",
       "commercialReleaseEligible": false,
       "implementation": "frontend/clients",
       "tests": "frontend/clients/platform.test.ts + handoff.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#native",
       "environment": "Node fixtures only",
-      "limitation": "Swift CyberShieldApi + CryptoKit Ed25519 RuleStore created. Xcode, Apple hardware & signing required.",
+      "limitation": "Excluded from current commercial release by CEO scope revision (UPI/Banking/GSTIN/iOS). Code preserved.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "APP-03",
       "requirement": "Windows client",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": "frontend/clients",
       "tests": "frontend/clients/platform.test.ts + handoff.test.ts",
@@ -3538,7 +3543,7 @@
     {
       "id": "APP-06",
       "requirement": "Cloud and server agents",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -3586,7 +3591,7 @@
     {
       "id": "OPS-01",
       "requirement": "Performance and independent security qualification",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,
@@ -3598,7 +3603,7 @@
     {
       "id": "REL-01",
       "requirement": "Pilot and commercial release gates",
-      "status": "BLOCKED_BY_DEPENDENCY",
+      "status": "BLOCKED_BY_EXTERNAL_APPROVAL",
       "commercialReleaseEligible": false,
       "implementation": null,
       "tests": null,

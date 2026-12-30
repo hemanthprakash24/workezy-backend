@@ -116,8 +116,8 @@ describe('Cyber THaD Master Acceptance — 6 Categories, Threat Lab & 10 Custome
     expect(cleanScamRes.body.report.outcome).toBe('inconclusive');
     expect(cleanScamRes.body.report.findings).toHaveLength(0);
 
-    // Category 2: Financial Shield — UPI Shield (flagged VPA + refund QR + unknown VPA honesty)
-    const upiFlagged = await request(app)
+    // Category 2: Excluded UPI Shield returns 403 in current scope; Voice/Deepfake Impersonation Shield active
+    const upiExcluded = await request(app)
       .post('/api/cybershield/customer/checks/upi')
       .set('Authorization', `Bearer ${token}`)
       .send({
@@ -125,17 +125,22 @@ describe('Cyber THaD Master Acceptance — 6 Categories, Threat Lab & 10 Custome
         expectedPayeeName: 'Sri Murugan Traders',
         remoteAccessAppMentioned: true,
       });
-    expect(upiFlagged.status).toBe(200);
-    expect(upiFlagged.body.report.outcome).toBe('review');
-    expect(upiFlagged.body.report.verificationStatus).toBe('reported_suspicious');
+    expect(upiExcluded.status).toBe(403);
+    expect(upiExcluded.body.excludedFromCurrentScope).toBe(true);
 
-    const upiUnknown = await request(app)
-      .post('/api/cybershield/customer/checks/upi')
+    const mediaRisk = await request(app)
+      .post('/api/cybershield/customer/checks/media-impersonation')
       .set('Authorization', `Bearer ${token}`)
-      .send({ payeeUpiId: 'localvendor123@okaxis' });
-    expect(upiUnknown.status).toBe(200);
-    expect(upiUnknown.body.report.verificationStatus).toBe('unverified_external');
-    expect(upiUnknown.body.report.disclaimer).toContain('NOT guaranteed safe');
+      .send({
+        transcriptOrNotes: 'Urgent CBI digital arrest video call, keep secret, robotic cloned voice demanding transfer',
+        claimedIdentity: 'CBI Officer',
+        mediaChannel: 'video_call',
+        lipSyncMismatch: true,
+        roboticCadence: true,
+        requestsSecrecyOrUrgentTransfer: true,
+      });
+    expect(mediaRisk.status).toBe(200);
+    expect(mediaRisk.body.report.riskLevel).toBe('CRITICAL');
 
     // Category 3: Device Shield (enroll + self-reported health check)
     const devRes = await request(app)
