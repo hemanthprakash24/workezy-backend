@@ -4,7 +4,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import app from '../index.js';
 import { generateToken } from '../utils/jwt.js';
-import { signCustomerToken } from '../services/cyberCustomer.js';
+import { signCustomerToken, CyberCustomerAccount } from '../services/cyberCustomer.js';
 import { CyberAuditLog, CyberTerm } from '../services/cyberLicensing.js';
 import { Subscription } from '../models/Subscription.js';
 import { Agency } from '../models/Agency.js';
@@ -551,4 +551,17 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
     status=await request(app).get('/api/packages/my-products').set('Authorization','Bearer '+token);
     expect(status.body.activeProducts.map((p:any)=>p.productCode)).toEqual(['hiresmart']);
   });
+  it('only displays a Cyber family member product while their paid sponsor remains active',async()=>{
+    const expiresAt=new Date(Date.now()+86400000);
+    const familyGroupId=String(new mongoose.Types.ObjectId());
+    const sponsor=await CyberCustomerAccount.create({email:'sponsor-access@example.test',fullName:'Synthetic Sponsor',accountType:'family_admin',passwordHash:'test-only',subscriptionStatus:'active',annualExpiresAt:expiresAt,familyGroupId});
+    const member=await CyberCustomerAccount.create({email:'member-access@example.test',fullName:'Synthetic Member',accountType:'family_member',passwordHash:'test-only',subscriptionStatus:'active',annualExpiresAt:expiresAt,familyGroupId,invitedByCustomerId:String(sponsor._id)});
+    const auth='Bearer '+signCustomerToken(String(member._id),'family_member');
+    let r=await request(app).get('/api/packages/my-products').set('Authorization',auth).expect(200);
+    expect(r.body.activeProducts.map((p:any)=>p.productCode)).toEqual(['cybershield']);
+    await CyberCustomerAccount.updateOne({_id:sponsor._id},{$set:{subscriptionStatus:'inactive'}});
+    r=await request(app).get('/api/packages/my-products').set('Authorization',auth).expect(200);
+    expect(r.body.activeProducts).toEqual([]);
+  });
+
 });
