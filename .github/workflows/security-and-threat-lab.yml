@@ -37,6 +37,7 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
 
   owasp-zap-passive-scan:
     name: OWASP ZAP Passive Website Scan
