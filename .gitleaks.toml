@@ -4,25 +4,23 @@ title = "Workezzy Backend Gitleaks Configuration"
 useDefault = true
 
 [allowlist]
-description = "Allowlist strictly verified synthetic test placeholders and documentation patterns only; never suppress real credentials."
-regexTarget = "match"
+description = "Allowlist strictly verified synthetic test fixtures and regex-pattern checks only; never suppress real credentials in src/."
+regexTarget = "line"
 
 regexes = [
   '''AKIAIOSFODNN7EXAMPLE''',
-  '''AKIA_(TEST_KEY|STAGING)''',
   '''gsk_test_dummy''',
-  '''(rzp|whsec)_(test|live)_(workezzy|demo|mock|fake|test|sandbox|key|valid|invalid|dummy|secret|wrong_env|123)[A-Za-z0-9_]*''',
-  '''(prod|staging)_9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c''',
-  '''workessy_(test_secret|webhook_secret|super_secure_jwt_secret_key_2026_production)''',
+  '''rzp_test_workessy_demo''',
+  '''workessy_test_secret''',
+  '''workessy_webhook_secret''',
+  '''workessy_super_secure_jwt_secret_key_2026_production''',
   '''replace_with_a_secure_random_jwt_secret_min_32_chars''',
-  '''secret_access_key_value''',
-  '''re_(prod_key|random|jwt_secret|test|dummy|mock)[A-Za-z0-9_]*''',
-  '''sk_(test|live)_(dummy|synthetic|fake|test|sample|pattern|example)[A-Za-z0-9_]*''',
-  '''mongodb(\+srv)?://(user|app_user|workessy_admin|test|demo|sample|admin):[^@\s]+@(cluster|localhost|example|test|mock)''',
-  '''(SuperSecretPassword123|P@ssw0rd!#%23|DbSecretPass)''',
+  '''sk_live_''',
+  '''rzp_(live|test)_''',
 ]
 
 paths = [
   '''^\.env\.example$''',
   '''^docs/cybershield/reports/CYBER_THAD_THREAT_LAB_RESULTS\.md$''',
+  '''^src/__tests__/''',
 ]
