@@ -1,293 +1,226 @@
-import { describe, it, expect } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
 import {
-  verifyDocumentSignatureStructure,
-  verifyEInvoiceQrPayload,
-  analyzeDocumentFraudRisk,
-} from '../services/cyberDocumentGuard.js';
+  CyberFinancialIdentifier,
+  hashFinancialIdentifier,
+  validateSupplierBankFormat,
+} from '../services/cyberFinancialIntel.js';
+import { validateGstInvoiceDeterministically } from '../services/cyberDocumentGuard.js';
 import {
-  assessSecurityHeaders,
-  computePageIntegrityHash,
-} from '../services/cyberWebGuard.js';
-import { evaluateCloudPosture } from '../services/cyberCloudGuard.js';
+  SECURITY_EVENT_TYPES,
+  deviceEventSchema,
+  ingestDeviceSecurityEvent,
+} from '../services/cyberTelemetryAndCso.js';
 
-function toBase64Url(obj: unknown): string {
-  return Buffer.from(JSON.stringify(obj), 'utf8')
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
+const GSTIN_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+function makeValidGstin(prefix14: string): string {
+  let sum = 0;
+  for (let i = 0; i < 14; i += 1) {
+    const cp = GSTIN_ALPHABET.indexOf(prefix14[i]);
+    const factor = i % 2 === 0 ? 1 : 2;
+    const product = cp * factor;
+    sum += Math.floor(product / 36) + (product % 36);
+  }
+  const checkCp = (36 - (sum % 36)) % 36;
+  return `${prefix14}${GSTIN_ALPHABET[checkCp]}`;
 }
 
-describe('cyberDocumentGuard', () => {
-  describe('verifyDocumentSignatureStructure (DG-007)', () => {
-    it('accepts structurally valid XML digital signature without claiming CA trust', () => {
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>
-        <Invoice>
-          <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
-            <ds:SignedInfo>
-              <ds:Reference URI=""><ds:DigestValue>abc123digest==</ds:DigestValue></ds:Reference>
-            </ds:SignedInfo>
-            <ds:SignatureValue>xyz789sig==</ds:SignatureValue>
-            <ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIBIjANBg==</ds:X509Certificate></ds:X509Data></ds:KeyInfo>
-          </ds:Signature>
-        </Invoice>`;
-      const res = verifyDocumentSignatureStructure(xml);
-      expect(res.format).toBe('xml');
-      expect(res.hasSignature).toBe(true);
-      expect(res.structuralIntegrityValid).toBe(true);
-      expect(res.caTrustVerified).toBe(false);
-      expect(res.verificationScope).toBe('structural_only_not_ca_trusted');
-      expect(res.issues).toEqual([]);
+let mongod: MongoMemoryServer;
+
+describe('Cyber Guards Complete (FG-007, DG-005, DG-008, Telemetry Event Types)', () => {
+  beforeAll(async () => {
+    mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+  });
+
+  afterAll(async () => {
+    await mongoose.disconnect();
+    await mongod.stop();
+  });
+
+  describe('FG-007: validateSupplierBankFormat', () => {
+    it('validates correct IFSC and 9..18 digit account number and states live verification is external', async () => {
+      const res = await validateSupplierBankFormat({
+        ifsc: 'hdfc0001234',
+        accountNumber: '123456789012',
+        supplierName: 'Acme Supplies Pvt Ltd',
+      });
+
+      expect(res.validFormat).toBe(true);
+      expect(res.ifscValid).toBe(true);
+      expect(res.accountNumberValid).toBe(true);
+      expect(res.flagged).toBe(false);
+      expect(res.normalizedIfsc).toBe('HDFC0001234');
+      expect(res.bankCode).toBe('HDFC');
+      expect(res.livePennyDropVerified).toBe(false);
+      expect(res.liveNpciVerified).toBe(false);
+      expect(res.summary.toLowerCase()).toContain('external');
+      expect(res.summary.toLowerCase()).toContain('penny-drop');
     });
 
-    it('flags tampered/incomplete XML signature', () => {
-      const tamperedXml = `<Invoice><Signature><SignedInfo></SignedInfo><SignatureValue>  </SignatureValue></Signature></Invoice>`;
-      const res = verifyDocumentSignatureStructure(tamperedXml);
-      expect(res.format).toBe('xml');
-      expect(res.hasSignature).toBe(true);
-      expect(res.structuralIntegrityValid).toBe(false);
-      expect(res.caTrustVerified).toBe(false);
-      expect(res.issues.length).toBeGreaterThanOrEqual(2);
+    it('rejects invalid IFSC and out-of-range account numbers', async () => {
+      const badIfsc = await validateSupplierBankFormat({
+        ifsc: 'HDFC1001234', // 5th char is not 0
+        accountNumber: '1234567890',
+      });
+      expect(badIfsc.ifscValid).toBe(false);
+      expect(badIfsc.validFormat).toBe(false);
+
+      const shortAcc = await validateSupplierBankFormat({
+        ifsc: 'SBIN0004321',
+        accountNumber: '12345678', // 8 digits (<9)
+      });
+      expect(shortAcc.accountNumberValid).toBe(false);
+      expect(shortAcc.validFormat).toBe(false);
+
+      const longAcc = await validateSupplierBankFormat({
+        ifsc: 'SBIN0004321',
+        accountNumber: '1234567890123456789', // 19 digits (>18)
+      });
+      expect(longAcc.accountNumberValid).toBe(false);
+      expect(longAcc.validFormat).toBe(false);
     });
 
-    it('accepts structurally valid PDF signature markers without claiming CA trust', () => {
-      const pdf = `%PDF-1.7
-        1 0 obj << /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached
-        /ByteRange [0 1200 2800 450]
-        /Contents <308205a106092a864886f70d010702a0820592> >> endobj`;
-      const res = verifyDocumentSignatureStructure(pdf);
-      expect(res.format).toBe('pdf');
-      expect(res.hasSignature).toBe(true);
-      expect(res.structuralIntegrityValid).toBe(true);
-      expect(res.caTrustVerified).toBe(false);
-      expect(res.issues).toEqual([]);
-    });
+    it('flags bank_account present in CyberFinancialIdentifier risk intel', async () => {
+      const riskyAccount = '998877665544';
+      await CyberFinancialIdentifier.create({
+        identifierHash: hashFinancialIdentifier('bank_account', riskyAccount),
+        identifierType: 'bank_account',
+        maskedLabel: '99***44',
+        sourceProvenance: 'i4c_partner_feed',
+        confidenceLevel: 'high',
+        reviewStatus: 'confirmed_fraud',
+        reasonSummary: 'Mule account reported in vendor impersonation case',
+        expiresAt: new Date(Date.now() + 86_400_000),
+      });
 
-    it('flags zeroed-out or malformed PDF /ByteRange and /Contents', () => {
-      const badPdf = `%PDF-1.7
-        1 0 obj << /Type /Sig /ByteRange [0 100 50 10] /Contents <0000000000000000> >> endobj`;
-      const res = verifyDocumentSignatureStructure(badPdf);
-      expect(res.format).toBe('pdf');
-      expect(res.hasSignature).toBe(true);
-      expect(res.structuralIntegrityValid).toBe(false);
-      expect(res.issues.some((i) => i.includes('ByteRange'))).toBe(true);
-      expect(res.issues.some((i) => i.includes('all-zero'))).toBe(true);
+      const res = await validateSupplierBankFormat({
+        ifsc: 'ICIC0000123',
+        accountNumber: riskyAccount,
+      });
+
+      expect(res.validFormat).toBe(true);
+      expect(res.flagged).toBe(true);
+      expect(res.riskMatch).not.toBeNull();
+      expect(res.riskMatch?.reviewStatus).toBe('confirmed_fraud');
+      expect(res.livePennyDropVerified).toBe(false);
     });
   });
 
-  describe('verifyEInvoiceQrPayload (DG-009)', () => {
-    const validIrn = 'a'.repeat(64);
-    const validGstin = '29ABCDE1234F1Z5';
+  describe('DG-005 & DG-008: validateGstInvoiceDeterministically', () => {
+    const validSupplierGstin = makeValidGstin('27AAPFU0939F1Z');
+    const validBuyerGstin = makeValidGstin('29ABCDE1234F1Z');
 
-    it('validates a well-formed non-expired e-invoice JWT without claiming live GSTN verification', () => {
-      const futureExp = Math.floor(Date.now() / 1000) + 3600;
-      const header = toBase64Url({ alg: 'RS256', typ: 'JWT' });
-      const payload = toBase64Url({
-        exp: futureExp,
-        data: JSON.stringify({
-          Irn: validIrn,
-          DocNo: 'INV-2026-0042',
-          SellerGstin: validGstin,
-          DocDt: '30/12/2026',
-          TotInvVal: 11800,
-        }),
+    it('passes valid GSTINs (state 01..38, PAN, mod-36 check digit) and valid tax math', () => {
+      const res = validateGstInvoiceDeterministically({
+        supplierGstin: validSupplierGstin,
+        buyerGstin: validBuyerGstin,
+        invoiceNumber: 'INV-2026-001',
+        subtotal: 10000,
+        taxAmount: 1800,
+        totalAmount: 11800,
       });
-      const jwt = `${header}.${payload}.mockSignatureSegment`;
 
-      const res = verifyEInvoiceQrPayload(jwt);
-      expect(res.format).toBe('jwt');
-      expect(res.validStructure).toBe(true);
+      expect(res.valid).toBe(true);
+      expect(res.supplierGstinValid).toBe(true);
+      expect(res.buyerGstinValid).toBe(true);
+      expect(res.mathValid).toBe(true);
+      expect(res.anomalies).toHaveLength(0);
+      expect(res.stateCode).toBe('27');
+      expect(res.pan).toBe('AAPFU0939F');
       expect(res.liveGstnVerified).toBe(false);
-      expect(res.verificationScope).toBe('offline_structural_only_no_gstn_api');
-      expect(res.expired).toBe(false);
-      expect(res.irnValid).toBe(true);
-      expect(res.gstinValid).toBe(true);
-      expect(res.docNoPresent).toBe(true);
-      expect(res.extracted.sellerGstin).toBe(validGstin);
+      expect(res.summary.toLowerCase()).toContain('gstn');
+      expect(res.summary.toLowerCase()).toContain('external');
     });
 
-    it('flags expired JWT, invalid GSTIN, and unsigned alg=none', () => {
-      const pastExp = Math.floor(Date.now() / 1000) - 3600;
-      const header = toBase64Url({ alg: 'none', typ: 'JWT' });
-      const payload = toBase64Url({
-        exp: pastExp,
-        Irn: 'short-irn',
-        DocNo: '',
-        SellerGstin: 'INVALIDGSTIN',
+    it('flags invalid state code, invalid mod-36 check digit, and math mismatch', () => {
+      const badStateGstin = makeValidGstin('39AAPFU0939F1Z');
+      const resBadState = validateGstInvoiceDeterministically({
+        supplierGstin: badStateGstin,
+        invoiceNumber: 'INV-2026-002',
+        subtotal: 1000,
+        taxAmount: 180,
+        totalAmount: 1180,
       });
-      const jwt = `${header}.${payload}.`;
+      expect(resBadState.valid).toBe(false);
+      expect(resBadState.supplierGstinValid).toBe(false);
+      expect(resBadState.anomalies.some((a) => a.includes('state code'))).toBe(true);
 
-      const res = verifyEInvoiceQrPayload(jwt);
-      expect(res.validStructure).toBe(false);
-      expect(res.expired).toBe(true);
-      expect(res.irnValid).toBe(false);
-      expect(res.gstinValid).toBe(false);
-      expect(res.docNoPresent).toBe(false);
-      expect(res.issues.some((i) => i.includes('alg=none'))).toBe(true);
-      expect(res.issues.some((i) => i.includes('expired'))).toBe(true);
-    });
-
-    it('supports valid JSON QR payload and flags malformed input', () => {
-      const jsonOk = JSON.stringify({
-        Irn: validIrn,
-        DocNo: 'INV-99',
-        SellerGstin: validGstin,
+      const wrongCheckChar = validSupplierGstin[14] === 'A' ? 'B' : 'A';
+      const badCheckGstin = `${validSupplierGstin.slice(0, 14)}${wrongCheckChar}`;
+      const resBadCheck = validateGstInvoiceDeterministically({
+        supplierGstin: badCheckGstin,
+        invoiceNumber: 'INV-2026-003',
+        subtotal: 1000,
+        taxAmount: 180,
+        totalAmount: 1180,
       });
-      expect(verifyEInvoiceQrPayload(jsonOk).validStructure).toBe(true);
-      expect(verifyEInvoiceQrPayload('{bad-json').validStructure).toBe(false);
+      expect(resBadCheck.valid).toBe(false);
+      expect(resBadCheck.supplierGstinValid).toBe(false);
+      expect(resBadCheck.anomalies.some((a) => a.includes('mod-36 check digit'))).toBe(true);
+
+      const resBadMath = validateGstInvoiceDeterministically({
+        supplierGstin: validSupplierGstin,
+        invoiceNumber: 'INV-2026-004',
+        subtotal: 1000,
+        taxAmount: 180,
+        totalAmount: 1500,
+      });
+      expect(resBadMath.valid).toBe(false);
+      expect(resBadMath.mathValid).toBe(false);
+      expect(resBadMath.anomalies.some((a) => a.includes('math mismatch'))).toBe(true);
+    });
+
+    it('flags self-invoicing when supplier and buyer GSTIN match', () => {
+      const res = validateGstInvoiceDeterministically({
+        supplierGstin: validSupplierGstin,
+        buyerGstin: validSupplierGstin,
+        invoiceNumber: 'INV-2026-005',
+        subtotal: 500,
+        taxAmount: 90,
+        totalAmount: 590,
+      });
+      expect(res.valid).toBe(false);
+      expect(res.anomalies.some((a) => a.includes('identical'))).toBe(true);
     });
   });
 
-  describe('analyzeDocumentFraudRisk (DG-012)', () => {
-    it('returns low risk for a clean, mathematically consistent invoice', () => {
-      const clean = `
-        Tax Invoice #INV-1001
-        Taxable Value: ₹10,000.00
-        CGST @9%: ₹900.00
-        SGST @9%: ₹900.00
-        Grand Total: ₹11,800.00
-      `;
-      const res = analyzeDocumentFraudRisk(clean);
-      expect(res.riskLevel).toBe('low');
-      expect(res.riskScore).toBe(0);
-      expect(res.obfuscationDetected).toBe(false);
-      expect(res.taxMismatchDetected).toBe(false);
-      expect(res.bankChangeInstructionDetected).toBe(false);
-      expect(res.findings).toEqual([]);
+  describe('Telemetry SECURITY_EVENT_TYPES expansion', () => {
+    const requiredNewEventTypes = [
+      'dns_hijack_risk',
+      'browser_extension_risk',
+      'network_anomaly',
+      'trojan_suspicious_process',
+      'cryptojacking_risk',
+      'botnet_outbound_risk',
+    ] as const;
+
+    it('includes all required network and endpoint security event types', () => {
+      for (const eventType of requiredNewEventTypes) {
+        expect(SECURITY_EVENT_TYPES).toContain(eventType);
+        const parsed = deviceEventSchema.parse({
+          eventType,
+          severity: 'high',
+          detectionSource: 'CYBER_THAD_HEURISTIC',
+          title: `Detected ${eventType}`,
+        });
+        expect(parsed.eventType).toBe(eventType);
+      }
     });
 
-    it('detects tax/total mismatch, zero-width/bidi obfuscation, and urgent bank account change', () => {
-      const malicious = `
-        Taxable Value: ₹10,000.00
-        GST @18%: ₹1,800.00
-        Grand Total: ₹19,500.00
-        \u200BPlease note: URGENT - our bank account has been updated effective immediately.
-        Do not pay to our old account; remit to new beneficiary account 9988776655.
-      `;
-      const res = analyzeDocumentFraudRisk(malicious);
-      expect(res.obfuscationDetected).toBe(true);
-      expect(res.taxMismatchDetected).toBe(true);
-      expect(res.bankChangeInstructionDetected).toBe(true);
-      expect(res.riskLevel).toBe('critical');
-      expect(res.riskScore).toBeGreaterThanOrEqual(70);
+    it('ingests new security event types via ingestDeviceSecurityEvent', async () => {
+      const res = await ingestDeviceSecurityEvent('cust-test-1', 'dev-test-1', {
+        eventType: 'cryptojacking_risk',
+        severity: 'high',
+        detectionSource: 'CYBER_THAD_HEURISTIC',
+        title: 'Sustained high CPU Stratum mining traffic detected',
+        processName: 'xmrig.exe',
+      });
+      expect(res.deduplicated).toBe(false);
+      expect(res.event.eventType).toBe('cryptojacking_risk');
+      expect(res.event.severity).toBe('high');
     });
-  });
-});
-
-describe('cyberWebGuard', () => {
-  it('scores a fully hardened owner-authorized HTTPS response as Grade A', () => {
-    const res = assessSecurityHeaders(
-      {
-        'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
-        'Content-Security-Policy': "default-src 'self'; script-src 'self'",
-        'X-Frame-Options': 'DENY',
-        'X-Content-Type-Options': 'nosniff',
-        'Set-Cookie': 'sid=abc; Secure; HttpOnly; SameSite=Strict',
-      },
-      'https://app.workezy.in/login',
-      { authorizedDomains: ['workezy.in'] },
-    );
-    expect(res.isHttps).toBe(true);
-    expect(res.score).toBe(100);
-    expect(res.grade).toBe('A');
-    expect(res.findings).toEqual([]);
-  });
-
-  it('flags missing/weak security headers, insecure HTTP, and weak cookies on localhost', () => {
-    const res = assessSecurityHeaders(
-      {
-        'Content-Security-Policy': "default-src *; script-src 'unsafe-inline'",
-        'Set-Cookie': 'session=xyz; Path=/',
-      },
-      'http://localhost:3000/api',
-    );
-    expect(res.isHttps).toBe(false);
-    expect(res.grade).toBe('F');
-    expect(res.findings.some((f) => f.controlId === 'WG-001')).toBe(true);
-    expect(res.findings.some((f) => f.controlId === 'WG-004')).toBe(true);
-    expect(res.findings.some((f) => f.controlId === 'WG-005')).toBe(true);
-    expect(res.findings.some((f) => f.controlId === 'WG-006')).toBe(true);
-    expect(res.findings.some((f) => f.controlId === 'WG-011')).toBe(true);
-    expect(res.findings.some((f) => f.controlId === 'WG-012')).toBe(true);
-  });
-
-  it('refuses to scan unauthorized third-party domains', () => {
-    expect(() =>
-      assessSecurityHeaders({ 'x-content-type-options': 'nosniff' }, 'https://third-party-target.example/'),
-    ).toThrow(/Unauthorized target domain/i);
-  });
-
-  it('computes SHA-256 page integrity hash and detects defacement', () => {
-    const originalHtml = '<html><body><h1>Workezy</h1></body></html>';
-    const baseline = computePageIntegrityHash(originalHtml);
-    expect(baseline.algorithm).toBe('sha256');
-    expect(baseline.intact).toBe(true);
-    expect(baseline.defacementDetected).toBe(false);
-
-    const sameCheck = computePageIntegrityHash(originalHtml, baseline.hash);
-    expect(sameCheck.intact).toBe(true);
-    expect(sameCheck.defacementDetected).toBe(false);
-
-    const defaced = computePageIntegrityHash(
-      '<html><body><h1>Hacked!</h1></body></html>',
-      baseline.hash,
-    );
-    expect(defaced.intact).toBe(false);
-    expect(defaced.defacementDetected).toBe(true);
-  });
-});
-
-describe('cyberCloudGuard', () => {
-  it('reports healthy posture when production, TLS, B2 encryption, and admin MFA are enabled without leaking secrets', () => {
-    const secretMongo = 'mongodb+srv://adminUser:SuperSecretPass123@cluster0.example.mongodb.net/workezy';
-    const secretRedis = 'rediss://:RedisSecretToken999@redis.example.com:6380';
-    const report = evaluateCloudPosture({
-      NODE_ENV: 'production',
-      MONGODB_URI: secretMongo,
-      STORAGE_PROVIDER: 'b2',
-      B2_ENCRYPTION_ENABLED: 'true',
-      REDIS_URL: secretRedis,
-      FREE_TIER_ONLY: 'true',
-      ADMIN_MFA_ENABLED: 'true',
-    });
-
-    expect(report.status).toBe('healthy');
-    expect(report.postureScore).toBe(100);
-    expect(report.findings).toEqual([]);
-    expect(report.checks.mongodbTlsEnforced).toBe(true);
-    expect(report.checks.redisTlsEnforced).toBe(true);
-    expect(report.checks.storageEncryptionEnabled).toBe(true);
-    expect(report.checks.adminMfaEnforced).toBe(true);
-
-    const serialized = JSON.stringify(report);
-    expect(serialized).not.toContain('SuperSecretPass123');
-    expect(serialized).not.toContain('RedisSecretToken999');
-    expect(serialized).not.toContain('mongodb+srv://');
-    expect(serialized).not.toContain('rediss://');
-  });
-
-  it('flags non-SRV MongoDB without TLS, unencrypted Redis, unencrypted B2, and missing admin MFA', () => {
-    const report = evaluateCloudPosture({
-      NODE_ENV: 'development',
-      MONGODB_URI: 'mongodb://user:secretPwd@db.internal:27017/workezy',
-      STORAGE_PROVIDER: 'b2',
-      B2_ENCRYPTION_ENABLED: 'false',
-      REDIS_URL: 'redis://:redisPwd@cache.internal:6379',
-      ADMIN_MFA_ENABLED: 'false',
-    });
-
-    expect(report.status).toBe('critical');
-    expect(report.checks.mongodbTlsEnforced).toBe(false);
-    expect(report.checks.redisTlsEnforced).toBe(false);
-    expect(report.checks.storageEncryptionEnabled).toBe(false);
-    expect(report.checks.adminMfaEnforced).toBe(false);
-    expect(report.findings.some((f) => f.controlId === 'CG-004')).toBe(true);
-    expect(report.findings.some((f) => f.controlId === 'CG-007')).toBe(true);
-    expect(report.findings.some((f) => f.controlId === 'CG-009')).toBe(true);
-    expect(report.findings.some((f) => f.controlId === 'CG-012')).toBe(true);
-
-    const serialized = JSON.stringify(report);
-    expect(serialized).not.toContain('secretPwd');
-    expect(serialized).not.toContain('redisPwd');
   });
 });

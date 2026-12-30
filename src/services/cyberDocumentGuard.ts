@@ -46,6 +46,171 @@ export interface DocumentFraudRiskResult {
   findings: DocumentFraudFinding[];
 }
 
+export interface GstInvoiceDeterministicValidationResult {
+  valid: boolean;
+  supplierGstinValid: boolean;
+  buyerGstinValid: boolean | null;
+  mathValid: boolean;
+  liveGstnVerified: false;
+  verificationScope: 'offline_deterministic_only_external_gstn_api_required';
+  supplierGstin: string;
+  buyerGstin?: string;
+  invoiceNumber: string;
+  stateCode?: string;
+  pan?: string;
+  anomalies: string[];
+  summary: string;
+}
+
+const GSTIN_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+function computeGstinCheckDigit(gstin14: string): string | null {
+  if (gstin14.length !== 14) return null;
+  let sum = 0;
+  for (let i = 0; i < 14; i += 1) {
+    const cp = GSTIN_ALPHABET.indexOf(gstin14[i]);
+    if (cp === -1) return null;
+    const factor = i % 2 === 0 ? 1 : 2;
+    const product = cp * factor;
+    sum += Math.floor(product / 36) + (product % 36);
+  }
+  const checkCp = (36 - (sum % 36)) % 36;
+  return GSTIN_ALPHABET[checkCp];
+}
+
+function validateSingleGstin(
+  rawGstin: string,
+  roleLabel: string,
+): { valid: boolean; normalized: string; stateCode?: string; pan?: string; issues: string[] } {
+  const normalized = (rawGstin || '').trim().toUpperCase();
+  const issues: string[] = [];
+
+  if (normalized.length !== 15) {
+    issues.push(`${roleLabel} GSTIN must be 15 characters.`);
+    return { valid: false, normalized, issues };
+  }
+
+  if (!GSTIN_REGEX.test(normalized)) {
+    issues.push(`${roleLabel} GSTIN does not match 15-character GSTIN format.`);
+  }
+
+  const stateCode = normalized.slice(0, 2);
+  const stateNum = Number.parseInt(stateCode, 10);
+  if (!Number.isInteger(stateNum) || stateNum < 1 || stateNum > 38) {
+    issues.push(`${roleLabel} GSTIN state code (${stateCode}) must be between 01 and 38.`);
+  }
+
+  const pan = normalized.slice(2, 12);
+  if (!PAN_REGEX.test(pan)) {
+    issues.push(`${roleLabel} GSTIN embedded PAN (${pan}) has invalid structure.`);
+  }
+
+  const expectedCheck = computeGstinCheckDigit(normalized.slice(0, 14));
+  if (!expectedCheck || normalized[14] !== expectedCheck) {
+    issues.push(
+      `${roleLabel} GSTIN mod-36 check digit mismatch (got '${normalized[14]}', expected '${expectedCheck ?? '?'}').`,
+    );
+  }
+
+  return {
+    valid: issues.length === 0,
+    normalized,
+    stateCode,
+    pan,
+    issues,
+  };
+}
+
+/**
+ * DG-005, DG-008: Deterministically validates GSTIN structure (15-char format, state code 01..38,
+ * embedded PAN, mod-36 check digit), invoice subtotal + tax == total math, and flags anomalies.
+ * Live GSTN portal API verification is external.
+ */
+export function validateGstInvoiceDeterministically(params: {
+  supplierGstin: string;
+  buyerGstin?: string;
+  invoiceNumber: string;
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+}): GstInvoiceDeterministicValidationResult {
+  const anomalies: string[] = [];
+  const invoiceNumber = (params.invoiceNumber || '').trim();
+
+  if (!invoiceNumber) {
+    anomalies.push('Invoice number is missing.');
+  } else if (invoiceNumber.length > 16) {
+    anomalies.push('Invoice number exceeds standard 16-character GST limit.');
+  }
+
+  const supplierCheck = validateSingleGstin(params.supplierGstin, 'Supplier');
+  anomalies.push(...supplierCheck.issues);
+
+  let buyerGstinValid: boolean | null = null;
+  let normalizedBuyerGstin: string | undefined;
+  if (params.buyerGstin !== undefined && params.buyerGstin.trim() !== '') {
+    const buyerCheck = validateSingleGstin(params.buyerGstin, 'Buyer');
+    buyerGstinValid = buyerCheck.valid;
+    normalizedBuyerGstin = buyerCheck.normalized;
+    anomalies.push(...buyerCheck.issues);
+    if (buyerCheck.normalized === supplierCheck.normalized) {
+      anomalies.push('Supplier GSTIN and Buyer GSTIN are identical (self-invoicing anomaly).');
+    }
+  }
+
+  const { subtotal, taxAmount, totalAmount } = params;
+  let mathValid = true;
+  if (
+    !Number.isFinite(subtotal) ||
+    !Number.isFinite(taxAmount) ||
+    !Number.isFinite(totalAmount)
+  ) {
+    mathValid = false;
+    anomalies.push('Invoice amounts must be finite numbers.');
+  } else {
+    if (subtotal < 0 || taxAmount < 0 || totalAmount <= 0) {
+      mathValid = false;
+      anomalies.push('Invoice contains negative subtotal/tax or non-positive total amount.');
+    }
+    const expectedTotal = subtotal + taxAmount;
+    if (Math.abs(expectedTotal - totalAmount) > 0.01) {
+      mathValid = false;
+      anomalies.push(
+        `Invoice math mismatch: subtotal (${subtotal}) + tax (${taxAmount}) = ${expectedTotal.toFixed(2)}, but totalAmount is ${totalAmount}.`,
+      );
+    }
+  }
+
+  const valid =
+    supplierCheck.valid &&
+    (buyerGstinValid === null || buyerGstinValid) &&
+    mathValid &&
+    anomalies.length === 0;
+
+  const externalNote =
+    'Live GSTN portal API verification is external and not performed by this deterministic check.';
+  const summary = valid
+    ? `GST invoice passed deterministic GSTIN (state code, PAN, mod-36 check digit) and math checks. ${externalNote}`
+    : `GST invoice flagged ${anomalies.length} deterministic anomaly/anomalies. ${externalNote}`;
+
+  return {
+    valid,
+    supplierGstinValid: supplierCheck.valid,
+    buyerGstinValid,
+    mathValid,
+    liveGstnVerified: false,
+    verificationScope: 'offline_deterministic_only_external_gstn_api_required',
+    supplierGstin: supplierCheck.normalized,
+    buyerGstin: normalizedBuyerGstin,
+    invoiceNumber,
+    stateCode: supplierCheck.stateCode,
+    pan: supplierCheck.pan,
+    anomalies,
+    summary,
+  };
+}
+
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const IRN_HEX_REGEX = /^[0-9a-fA-F]{64}$/;
 

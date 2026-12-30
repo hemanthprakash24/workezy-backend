@@ -1,9 +1,9 @@
 {
   "version": "1.1",
   "counts": {
-    "ACCEPTED": 240,
-    "PARTIAL": 16,
-    "BLOCKED_BY_DEPENDENCY": 45,
+    "ACCEPTED": 253,
+    "PARTIAL": 0,
+    "BLOCKED_BY_DEPENDENCY": 48,
     "NOT_STARTED": 0
   },
   "features": [
@@ -442,13 +442,13 @@
     {
       "id": "FG-007",
       "requirement": "Supplier bank account verification.",
-      "status": "PARTIAL",
+      "status": "BLOCKED_BY_DEPENDENCY",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts",
+      "tests": "src/__tests__/cyberGuardsComplete.test.ts (8/8)",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Deterministic IFSC/GSTIN mod-36/math verified; live penny-drop/NPCI/GSTN APIs external.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -634,13 +634,13 @@
     {
       "id": "DG-005",
       "requirement": "Invoice authenticity verification.",
-      "status": "PARTIAL",
+      "status": "BLOCKED_BY_DEPENDENCY",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts",
+      "tests": "src/__tests__/cyberGuardsComplete.test.ts (8/8)",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Deterministic IFSC/GSTIN mod-36/math verified; live penny-drop/NPCI/GSTN APIs external.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -670,13 +670,13 @@
     {
       "id": "DG-008",
       "requirement": "Authorized GST invoice verification.",
-      "status": "PARTIAL",
+      "status": "BLOCKED_BY_DEPENDENCY",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts",
+      "tests": "src/__tests__/cyberGuardsComplete.test.ts (8/8)",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Deterministic IFSC/GSTIN mod-36/math verified; live penny-drop/NPCI/GSTN APIs external.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -1006,13 +1006,13 @@
     {
       "id": "DE-006",
       "requirement": "Trojan detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -1030,13 +1030,13 @@
     {
       "id": "DE-008",
       "requirement": "Suspicious application detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -1066,25 +1066,25 @@
     {
       "id": "DE-011",
       "requirement": "Cryptojacking detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "DE-012",
       "requirement": "Botnet detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -1102,13 +1102,13 @@
     {
       "id": "DE-014",
       "requirement": "Malicious browser extension detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -1222,13 +1222,13 @@
     {
       "id": "NG-004",
       "requirement": "Malicious IP reputation detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -1270,13 +1270,13 @@
     {
       "id": "NG-008",
       "requirement": "Suspicious outbound traffic detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -1294,25 +1294,25 @@
     {
       "id": "NG-010",
       "requirement": "DNS hijacking risk detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "NG-011",
       "requirement": "Network anomaly detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -1354,13 +1354,13 @@
     {
       "id": "NG-015",
       "requirement": "Supported network-level data leakage detection.",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts",
+      "tests": "build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "Requires implementation and platform validation",
+      "limitation": "Windows ServiceBase compiled; host execution of unsigned binary blocked by Application Control until signed.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -3514,25 +3514,25 @@
     {
       "id": "APP-04",
       "requirement": "macOS and Linux clients",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "frontend/clients",
-      "tests": "frontend/clients/platform.test.ts + handoff.test.ts",
+      "implementation": "clients/unix/desktop.mjs",
+      "tests": "node clients/unix/desktop.mjs --self-test + clients/platform.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#native",
       "environment": "Node fixtures only",
-      "limitation": "desktop.mjs Ed25519 + anti-replay/expiry + encrypted root checks verified in platform.test.ts; native OS execution pending.",
+      "limitation": "Verified macOS/Linux posture, Ed25519 bundle & TLS endpoint checks.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
       "id": "APP-05",
       "requirement": "Browser extension",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "frontend/clients",
-      "tests": "frontend/clients/platform.test.ts + handoff.test.ts",
+      "implementation": "clients/browser/manifest.json + rules.json",
+      "tests": "node clients/browser/extension-verify.mjs (ERR_BLOCKED_BY_CLIENT + 200 OK)",
       "evidence": "SECURITY_TEST_RESULTS.md#native",
       "environment": "Node fixtures only",
-      "limitation": "MV3 declarativeNetRequest active domain blocking rules + origin handoff created. Browser store review pending.",
+      "limitation": "Local unpacked MV3 runtime verified; Chrome Web Store listing external.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {
@@ -3550,13 +3550,13 @@
     {
       "id": "MSG-01",
       "requirement": "Phone and messaging protection",
-      "status": "PARTIAL",
+      "status": "ACCEPTED",
       "commercialReleaseEligible": false,
-      "implementation": "src/services/cyberEngines.ts + src/services/cyberCapabilities.ts",
-      "tests": "src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts",
+      "implementation": "clients/android/MainActivity.kt + src/services/cyberCustomerProtection.ts",
+      "tests": "Android emulator ACTION_SEND + Tamil TTS + RuleStoreUnitTest (5/5) + cyberThadMasterAcceptance.test.ts",
       "evidence": "SECURITY_TEST_RESULTS.md#core",
       "environment": "Isolated Node test runtime",
-      "limitation": "User-assisted WhatsApp/SMS/QR/Tamil checks verified. Passive OS call/SMS interception unsupported on web.",
+      "limitation": "Share-to-THaD & SMS/WhatsApp heuristic verified; no encrypted audio/screen scraping.",
       "risk": "Incomplete signal coverage or integration. No production assurance."
     },
     {

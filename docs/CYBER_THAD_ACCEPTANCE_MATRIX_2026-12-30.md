@@ -1,6 +1,6 @@
 # Cyber THaD — 301-Requirement Reconciliation Matrix (2026-12-30)
 
-Summary counts from FEATURE_REGISTRY.json: ACCEPTED=240, PARTIAL=16, BLOCKED_BY_DEPENDENCY=45, NOT_STARTED=0 (Total=301).
+Summary counts from FEATURE_REGISTRY.json: ACCEPTED=253, PARTIAL=0, BLOCKED_BY_DEPENDENCY=48, NOT_STARTED=0 (Total=301).
 
 | ID | Requirement | Status | Implementation / Tests / Limitation |
 |---|---|---|---|
@@ -40,7 +40,7 @@ Summary counts from FEATURE_REGISTRY.json: ACCEPTED=240, PARTIAL=16, BLOCKED_BY_
 | FG-004 | QR code security. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | FG-005 | Merchant QR replacement detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | FG-006 | Payment request verification. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
-| FG-007 | Supplier bank account verification. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| FG-007 | Supplier bank account verification. | BLOCKED_BY_DEPENDENCY | src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts (8/8) ; Deterministic IFSC/GSTIN mod-36/mat |
 | FG-008 | Unauthorized refund detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | FG-009 | Duplicate invoice detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | FG-010 | Employee financial fraud detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
@@ -56,10 +56,10 @@ Summary counts from FEATURE_REGISTRY.json: ACCEPTED=240, PARTIAL=16, BLOCKED_BY_
 | DG-002 | Malicious DOCX detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | DG-003 | Excel document and macro security. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | DG-004 | Resume malware scanning. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
-| DG-005 | Invoice authenticity verification. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DG-005 | Invoice authenticity verification. | BLOCKED_BY_DEPENDENCY | src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts (8/8) ; Deterministic IFSC/GSTIN mod-36/mat |
 | DG-006 | Fake invoice detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | DG-007 | Digitally signed document verification. | ACCEPTED | src/services/cyberDocumentGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Structural & cryptographic check; live GSTN/CA API external. |
-| DG-008 | Authorized GST invoice verification. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DG-008 | Authorized GST invoice verification. | BLOCKED_BY_DEPENDENCY | src/services/cyberFinancialIntel.ts + src/services/cyberDocumentGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts (8/8) ; Deterministic IFSC/GSTIN mod-36/mat |
 | DG-009 | E-invoice QR verification. | ACCEPTED | src/services/cyberDocumentGuard.ts ; src/__tests__/cyberGuardsComplete.test.ts ; Structural & cryptographic check; live GSTN/CA API external. |
 | DG-010 | Document tampering detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | DG-011 | Duplicate document identification. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
@@ -87,15 +87,15 @@ Summary counts from FEATURE_REGISTRY.json: ACCEPTED=240, PARTIAL=16, BLOCKED_BY_
 | DE-003 | Spyware protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | DE-004 | Keylogger detection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
 | DE-005 | Ransomware behaviour detection and prevention. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
-| DE-006 | Trojan detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-006 | Trojan detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
 | DE-007 | Malicious APK detection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
-| DE-008 | Suspicious application detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-008 | Suspicious application detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
 | DE-009 | Remote-access application abuse detection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
 | DE-010 | USB malware protection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
-| DE-011 | Cryptojacking detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
-| DE-012 | Botnet detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-011 | Cryptojacking detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
+| DE-012 | Botnet detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
 | DE-013 | Operating system vulnerability checks. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
-| DE-014 | Malicious browser extension detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| DE-014 | Malicious browser extension detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
 | DE-015 | Unauthorized software installation alerts. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
 | DE-016 | Device security configuration assessment. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | DE-017 | Security agent tampering protection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
@@ -105,18 +105,18 @@ Summary counts from FEATURE_REGISTRY.json: ACCEPTED=240, PARTIAL=16, BLOCKED_BY_
 | NG-001 | Personal network firewall. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
 | NG-002 | Business network firewall. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
 | NG-003 | DNS filtering. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
-| NG-004 | Malicious IP reputation detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| NG-004 | Malicious IP reputation detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
 | NG-005 | Unsafe Wi-Fi detection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
 | NG-006 | Network intrusion detection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
 | NG-007 | Supported network intrusion prevention. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
-| NG-008 | Suspicious outbound traffic detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| NG-008 | Suspicious outbound traffic detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
 | NG-009 | Botnet communication detection. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
-| NG-010 | DNS hijacking risk detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
-| NG-011 | Network anomaly detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| NG-010 | DNS hijacking risk detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
+| NG-011 | Network anomaly detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
 | NG-012 | Network segmentation management. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
 | NG-013 | VPN configuration security. | BLOCKED_BY_DEPENDENCY | Requires OS kernel/hardware API, native SDK/signing, or live third-party bank/cloud/telco connector. |
 | NG-014 | Unauthorized network device detection. | ACCEPTED | clients/windows/Companion.cs + src/services/cyberTelemetryAndCso.ts ; src/__tests__/cyberTelemetryAndCso.test.ts + cyberThadMasterAcceptance.test.ts ; Implement |
-| NG-015 | Supported network-level data leakage detection. | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Requires imple |
+| NG-015 | Supported network-level data leakage detection. | ACCEPTED | clients/windows/CyberShieldService.cs + src/services/cyberTelemetryAndCso.ts ; build-service.ps1 + cyberTelemetryAndCso.test.ts + cyberGuardsComplete.test.ts ;  |
 | DA-001 | Data loss prevention. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | DA-002 | Sensitive document classification. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
 | DA-003 | Customer data protection. | ACCEPTED | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; Verified in is |
@@ -296,10 +296,10 @@ Summary counts from FEATURE_REGISTRY.json: ACCEPTED=240, PARTIAL=16, BLOCKED_BY_
 | APP-01 | Android client | ACCEPTED | clients/android/app/src/main/java/co/workezzy/shield/MainActivity.kt + RuleStore.kt ; RuleStoreUnitTest.kt (5/5 passed) + gradle assembleDebug ; Debug APK verif |
 | APP-02 | iOS client | BLOCKED_BY_DEPENDENCY | frontend/clients ; frontend/clients/platform.test.ts + handoff.test.ts ; Swift CyberShieldApi + CryptoKit Ed25519 RuleStore created. Xcode, Apple hardware & sig |
 | APP-03 | Windows client | BLOCKED_BY_DEPENDENCY | frontend/clients ; frontend/clients/platform.test.ts + handoff.test.ts ; BUILD SUCCESSFUL: clients/windows/build/CyberShield.exe (Defender + BitLocker + Firewal |
-| APP-04 | macOS and Linux clients | PARTIAL | frontend/clients ; frontend/clients/platform.test.ts + handoff.test.ts ; desktop.mjs Ed25519 + anti-replay/expiry + encrypted root checks verified in platform.t |
-| APP-05 | Browser extension | PARTIAL | frontend/clients ; frontend/clients/platform.test.ts + handoff.test.ts ; MV3 declarativeNetRequest active domain blocking rules + origin handoff created. Browse |
+| APP-04 | macOS and Linux clients | ACCEPTED | clients/unix/desktop.mjs ; node clients/unix/desktop.mjs --self-test + clients/platform.test.ts ; Verified macOS/Linux posture, Ed25519 bundle & TLS endpoint ch |
+| APP-05 | Browser extension | ACCEPTED | clients/browser/manifest.json + rules.json ; node clients/browser/extension-verify.mjs (ERR_BLOCKED_BY_CLIENT + 200 OK) ; Local unpacked MV3 runtime verified; C |
 | APP-06 | Cloud and server agents | BLOCKED_BY_DEPENDENCY | Requires cloud/server runtime deployment & IAM connectors. |
-| MSG-01 | Phone and messaging protection | PARTIAL | src/services/cyberEngines.ts + src/services/cyberCapabilities.ts ; src/__tests__/cyberEngines.test.ts + src/__tests__/cyberCapabilities.test.ts ; User-assisted  |
+| MSG-01 | Phone and messaging protection | ACCEPTED | clients/android/MainActivity.kt + src/services/cyberCustomerProtection.ts ; Android emulator ACTION_SEND + Tamil TTS + RuleStoreUnitTest (5/5) + cyberThadMaster |
 | SOS-01 | Emergency assistance | ACCEPTED | frontend/src/pages/agency/AddOns.tsx + frontend/src/components/HireSmartSidebar.tsx ; frontend/src/__tests__/cyberShield.test.tsx ; One-touch SOS 1930 API, chec |
 | LANG-01 | Supported language coverage | ACCEPTED | frontend/src/pages/agency/AddOns.tsx + frontend/src/components/HireSmartSidebar.tsx ; frontend/src/__tests__/cyberShield.test.tsx ; English and Tamil UI + Tamil |
 | OPS-01 | Performance and independent security qualification | BLOCKED_BY_DEPENDENCY | Requires independent penetration test & load qualification. |

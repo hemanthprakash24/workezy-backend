@@ -131,3 +131,97 @@ export async function lookupFinancialIdentifierRisk(
     lastUpdatedAt: record.lastUpdatedAt,
   };
 }
+
+export interface SupplierBankFormatValidationResult {
+  validFormat: boolean;
+  ifscValid: boolean;
+  accountNumberValid: boolean;
+  flagged: boolean;
+  livePennyDropVerified: false;
+  liveNpciVerified: false;
+  verificationScope: 'offline_format_and_intel_only_external_penny_drop_required';
+  normalizedIfsc: string;
+  bankCode?: string;
+  maskedAccount?: string;
+  supplierName?: string;
+  riskMatch: Awaited<ReturnType<typeof lookupFinancialIdentifierRisk>>;
+  issues: string[];
+  summary: string;
+}
+
+const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+/**
+ * FG-007: Validates supplier bank IFSC and account number format and checks
+ * reviewed bank_account risk intelligence. Live penny-drop / NPCI verification is external.
+ */
+export async function validateSupplierBankFormat(params: {
+  ifsc: string;
+  accountNumber: string;
+  supplierName?: string;
+}): Promise<SupplierBankFormatValidationResult> {
+  const normalizedIfsc = (params.ifsc || '').trim().toUpperCase();
+  const normalizedAccount = (params.accountNumber || '').replace(/[\s-]+/g, '').trim();
+  const supplierName = params.supplierName?.trim() || undefined;
+  const issues: string[] = [];
+
+  const ifscValid = IFSC_REGEX.test(normalizedIfsc);
+  if (!ifscValid) {
+    issues.push('Invalid IFSC format (expected 11 characters matching ^[A-Z]{4}0[A-Z0-9]{6}$).');
+  }
+
+  const accountLengthValid = normalizedAccount.length >= 9 && normalizedAccount.length <= 18;
+  const accountDigitsValid = /^[0-9]+$/.test(normalizedAccount);
+  const accountNumberValid = accountLengthValid && accountDigitsValid;
+  if (!normalizedAccount) {
+    issues.push('Bank account number is required.');
+  } else if (!accountDigitsValid) {
+    issues.push('Bank account number must contain only digits.');
+  } else if (!accountLengthValid) {
+    issues.push('Bank account number length must be between 9 and 18 digits.');
+  }
+
+  let riskMatch = await lookupFinancialIdentifierRisk('bank_account', normalizedAccount);
+  if (!riskMatch && normalizedIfsc && normalizedAccount) {
+    riskMatch = await lookupFinancialIdentifierRisk(
+      'bank_account',
+      `${normalizedIfsc}:${normalizedAccount}`,
+    );
+  }
+  const flagged = Boolean(riskMatch);
+  if (riskMatch) {
+    issues.push(
+      `Bank account matched reviewed risk intel (${riskMatch.reviewStatus}: ${riskMatch.reasonSummary}).`,
+    );
+  }
+
+  const validFormat = ifscValid && accountNumberValid;
+  const externalNote =
+    'Live penny-drop and NPCI bank account verification are external and not performed here.';
+
+  let summary: string;
+  if (flagged) {
+    summary = `Supplier bank account flagged by reviewed risk intelligence (${riskMatch!.reviewStatus}). ${externalNote}`;
+  } else if (validFormat) {
+    summary = `Supplier IFSC and bank account format are valid with no local risk match. ${externalNote}`;
+  } else {
+    summary = `Supplier bank format validation failed (${issues.join(' ')}). ${externalNote}`;
+  }
+
+  return {
+    validFormat,
+    ifscValid,
+    accountNumberValid,
+    flagged,
+    livePennyDropVerified: false,
+    liveNpciVerified: false,
+    verificationScope: 'offline_format_and_intel_only_external_penny_drop_required',
+    normalizedIfsc,
+    bankCode: ifscValid ? normalizedIfsc.slice(0, 4) : undefined,
+    maskedAccount: normalizedAccount ? maskIdentifier(normalizedAccount) : undefined,
+    supplierName,
+    riskMatch,
+    issues,
+    summary,
+  };
+}
