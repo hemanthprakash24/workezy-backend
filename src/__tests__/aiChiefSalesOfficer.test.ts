@@ -6,6 +6,10 @@ import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import aiChiefSalesRoutes from '../routes/aiChiefSales.routes.js';
 import { User } from '../models/User.js';
+import { Agency } from '../models/Agency.js';
+import type { IPayment } from '../models/Payment.js';
+import { quoteAiChiefsPurchase, fulfillAiChiefsPurchase, revokeAiChiefsPurchaseAfterRefund } from '../services/aiChiefsBilling.js';
+import { financialTransaction } from '../services/financialTransaction.js';
 import { Organization } from '../models/Organization.js';
 import { AiCeoGoalPlan } from '../models/AiCeo.js';
 import { generateToken } from '../utils/jwt.js';
@@ -19,6 +23,7 @@ import {
   AiCsoSchedulerState,
   AiCsoWorkspace,
   runPersistentSalesPulse,
+  assertAiCsoEntitled,
 } from '../services/aiChiefSales.js';
 
 const app = express().use(express.json()).use('/api/ai-cso', aiChiefSalesRoutes);
@@ -163,12 +168,43 @@ async function onboardAndActivateAgencyA(annualRevenueTargetPaise = 100000000) {
 
   await request(app)
     .post('/api/ai-cso/activate')
-    .set('Authorization', `Bearer ${ownerAToken}`)
-    .send({ paymentReference: 'PAY_RAZOR_12345' })
+    .set('Authorization', `Bearer ${superAdminToken}`)
+    .send({ agencyId: agencyAId })
     .expect(200);
 }
 
 describe('AI Chief Sales Officer (AI CSO)', () => {
+  it('purchases and renews CSO without a HireSmart membership; expires and refunds safely', async () => {
+    const business = await Agency.create({
+      name: 'Standalone paid CSO', officialEmail:'paid-cso@example.test',
+      phone:'0000000000', city:'Test', verificationStatus:'verified',
+    });
+    const agencyId = String(business._id);
+    const quote = await quoteAiChiefsPurchase(agencyId,'ai-cso','monthly');
+    expect(quote.amountRupees).toBe(3999);
+    const order = {
+      itemType:'ai_chiefs_subscription', itemId:'ai-cso', agencyId,
+      status:'paid', paymentMethod:'razorpay', currency:'INR',
+      amountRupees:quote.amountRupees, gstAmountRupees:0, totalAmountRupees:quote.amountRupees,
+      metadata: {sku:quote.sku,period:quote.period,months:quote.months},
+      orderId:'order_test_term1', paymentId:'pay_test_term1'
+    } as unknown as IPayment;
+    const grant = await financialTransaction(() => fulfillAiChiefsPurchase(order));
+    expect(grant.expiresAt).toBeInstanceOf(Date);
+    expect(await assertAiCsoEntitled(agencyId)).toMatchObject({subscriptionStatus:'active',companyName:'Standalone paid CSO'});
+    const renew = {...order,orderId:'order_test_term2',paymentId:'pay_test_term2'} as IPayment;
+    const second = await financialTransaction(()=>fulfillAiChiefsPurchase(renew));
+    expect(second.expiresAt!.getTime()).toBeGreaterThan(grant.expiresAt!.getTime());
+    const replay = await financialTransaction(()=>fulfillAiChiefsPurchase(renew));
+    expect(replay).toMatchObject({alreadyFulfilled:true});
+    const refund = {...renew,status:'refunded',refundedAmountRupees:quote.amountRupees} as IPayment;
+    expect(await financialTransaction(()=>revokeAiChiefsPurchaseAfterRefund(refund))).toMatchObject({revoked:true,remainingExpiresAt:grant.expiresAt});
+    // Historical term expiry must deny normal product access, not only checkout.
+    await AiCsoWorkspace.updateOne({agencyId},{$set:{subscriptionExpiresAt:new Date(Date.now()-1000)}});
+    await expect(assertAiCsoEntitled(agencyId)).rejects.toMatchObject({code:'AI_CSO_SUBSCRIPTION_REQUIRED'});
+    await Agency.deleteOne({_id:business._id});
+  });
+
   it('supports Super Admin configurable pricing, onboarding, and paid-only entitlement gating', async () => {
     // Non-super-admin cannot access admin pricing
     await request(app)
@@ -204,11 +240,16 @@ describe('AI Chief Sales Officer (AI CSO)', () => {
       .expect(403);
     expect(blocked.body.code).toBe('AI_CSO_SUBSCRIPTION_REQUIRED');
 
-    // Paid activation unlocks workspace
     await request(app)
       .post('/api/ai-cso/activate')
       .set('Authorization', `Bearer ${ownerAToken}`)
-      .send({ paymentReference: 'INV-PAID-001' })
+      .send({ paymentReference: 'FORGED-PAYMENT' })
+      .expect(403);
+    // Super Admin manual activation unlocks workspace
+    await request(app)
+      .post('/api/ai-cso/activate')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ agencyId: agencyAId })
       .expect(200);
 
     await request(app)
@@ -495,8 +536,8 @@ describe('AI Chief Sales Officer (AI CSO)', () => {
       .expect(201);
     await request(app)
       .post('/api/ai-cso/activate')
-      .set('Authorization', `Bearer ${ownerBToken}`)
-      .send({ paymentReference: 'PAY_BETA_999' })
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ agencyId: agencyBId })
       .expect(200);
 
     const leadARes = await request(app)

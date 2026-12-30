@@ -36,11 +36,22 @@ import {
 import { CandidateMonetizationService } from '../services/candidateMonetizationService.js';
 import { ExchangeService } from '../services/exchangeService.js';
 import { ExchangePlanId } from '../models/Exchange.js';
+import { CyberCustomerPayment, cyberCheckoutMode, handleCyberPaymentWebhook } from '../services/cyberCustomerBilling.js';
+import { quoteAiChiefsPurchase, fulfillAiChiefsPurchase, revokeAiChiefsPurchaseAfterRefund } from '../services/aiChiefsBilling.js';
+import { AiCsoError } from '../services/aiChiefSales.js';
 
 const router = Router();
 const inFlightOrders = new Set<string>();
 const ORDER_TTL_MS = 30 * 60 * 1000;
 const MAX_PACKAGES = 100;
+function chiefsCheckoutMode() {return cyberCheckoutMode({...process.env,CYBER_THAD_CHECKOUT_MODE:process.env.AI_CHIEFS_CHECKOUT_MODE});}
+async function postRefundAndEntitlements(orderId:string,refundId:string,amountPaise:number,actor:string){
+  return financialTransaction(async()=>{
+    const result=await postRefund(orderId,refundId,amountPaise,actor);
+    if(result?.itemType==='ai_chiefs_subscription'&&result.status==='refunded')await revokeAiChiefsPurchaseAfterRefund(result);
+    return result;
+  });
+}
 
 export async function deliverPackages(...args: Parameters<typeof deliverPaidOrder>) {
   const [order] = args;
@@ -99,6 +110,11 @@ export async function deliverPaidOrder(
   const requirementId = paymentRecord.itemId || paymentRecord.metadata?.requirementId;
   const effectiveUserId = (paymentRecord.userId || actorUserId || '').toString();
   if (itemType === 'result_addon') return grantResultAddon(paymentRecord.orderId);
+  if (itemType === 'ai_chiefs_subscription') {
+    if (getTargetEnvironment() !== 'test' && paymentRecord.metadata?.gatewayMode !==
+      (getTargetEnvironment()==='production'?'razorpay_live_mode':'razorpay_test_mode')) throw new Error('AI Chiefs payment environment mismatch.');
+    return fulfillAiChiefsPurchase(paymentRecord);
+  }
   if (itemType === 'membership') {
     const plan = paymentRecord.metadata?.plan as keyof typeof membershipPlans;
     if (!Object.hasOwn(membershipPlans,plan) || plan === 'solo' || !paymentRecord.paymentId ||
@@ -247,6 +263,24 @@ export async function deliverPaidOrder(
 }
 
 // 1. Create Razorpay Payment Order with GST calculation
+router.get('/ai-chiefs/public-readiness',async(_req,res,next)=>{
+  try{
+    const pricing=await BillingService.getPricingSettings();
+    const mode=chiefsCheckoutMode();
+    return res.json({success:true,checkoutMode:mode,products:{'ai-cso':mode!=='disabled'&&!pricing.launchControls?.pauseNewPayments,'ai-ceo':false}});
+  }catch(e){next(e);}
+});
+router.get('/ai-chiefs/quote',requireAuth,async(req:AuthenticatedRequest,res,next)=>{
+  try{
+    if(!req.user?.agencyId||req.user.role!==ROLES.AGENCY_ADMIN||req.organization?.role!=='owner')return res.status(403).json({success:false,message:'Business owner account required.'});
+    const period=req.query.period;
+    if(period!=='monthly'&&period!=='annual')return res.status(400).json({success:false,message:'Invalid billing period.'});
+    const quote=await quoteAiChiefsPurchase(req.user.agencyId,String(req.query.sku||''),period);
+    const pricing=await BillingService.getPricingSettings();
+    const bill=BillingService.calculateGST(quote.amountRupees,pricing.gstRatePercent);
+    return res.json({success:true,...quote,bill,checkoutEnabled:chiefsCheckoutMode()!=='disabled'&&!pricing.launchControls?.pauseNewPayments,mode:chiefsCheckoutMode()});
+  }catch(e){if(e instanceof AiCsoError)return res.status(e.statusCode).json({success:false,message:e.message,code:e.code});next(e);}
+});
 router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     const {
@@ -259,7 +293,11 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       acceptedPolicyVersion,
     } = req.body;
 
-    if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup', 'seat_membership', 'exchange_subscription'].includes(itemType)) {
+    if(itemType==='ai_chiefs_subscription'){
+      if(!req.user?.agencyId||req.user.role!==ROLES.AGENCY_ADMIN||req.organization?.role!=='owner')return res.status(403).json({success:false,message:'Business owner account required.'});
+      if(chiefsCheckoutMode()==='disabled'||!RazorpayService.isLiveGatewayConfigured())return res.status(503).json({success:false,message:'Standalone AI Chiefs checkout is not enabled.'});
+      if(req.body.policyAccepted!==true||req.body.policyVersion!=='v1.0-2026-12-15')return res.status(400).json({success:false,message:'Accept the current purchase policies.'});
+    } else if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup', 'seat_membership', 'exchange_subscription'].includes(itemType)) {
       const allowedRoles =
         ['seat_membership', 'exchange_subscription'].includes(itemType)
           ? [ROLES.AGENCY_ADMIN, ROLES.SUPER_ADMIN]
@@ -281,7 +319,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       return res.status(503).json({ success: false, message: 'Payments are temporarily paused for maintenance.' });
     }
     const pricing = await BillingService.getPricingSettings();
-    if (itemType && itemType !== 'academy_course_purchase') {
+    if (itemType && itemType !== 'academy_course_purchase' && itemType !== 'ai_chiefs_subscription') {
       const recruitmentEnabled = pricing.launchControls?.recruitmentPaymentsEnabled ?? launchSettings?.launchControls?.recruitmentPaymentsEnabled;
       if (recruitmentEnabled === false) {
         return res.status(503).json({
@@ -314,6 +352,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
     }
     let resolvedItemId: string | undefined = requirementId;
     let resolvedTotalSeats: number | undefined;
+    let chiefsQuote: Awaited<ReturnType<typeof quoteAiChiefsPurchase>> | undefined;
     if (itemType === 'requirement_slots') {
       const qty = Math.floor(Number(quantity));
       if (!Number.isFinite(qty) || qty < 1 || qty > 100) {
@@ -382,6 +421,11 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
         return res.status(400).json({ success: false, code: quote.reason, message: 'Not eligible for Resume Pro upgrade.' });
       }
       baseAmount = quote.upgradePriceRupees;
+    } else if(itemType==='ai_chiefs_subscription'){
+      const period=req.body.period;
+      if(period!=='monthly'&&period!=='annual')return res.status(400).json({success:false,message:'Invalid billing period.'});
+      chiefsQuote=await quoteAiChiefsPurchase(req.user!.agencyId!,String(req.body.sku||''),period);
+      baseAmount=chiefsQuote.amountRupees;resolvedItemId=chiefsQuote.sku;
     } else if (itemType === 'wallet_topup') {
       const topup = Number(amountRupees);
       if (!Number.isFinite(topup) || topup < 100 || topup > 500_000) {
@@ -423,6 +467,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       receipt: invoiceNumber,
       notes: { itemType, userId: String(req.user?.userId || '') },
     });
+    if(chiefsQuote&&gatewayOrder.mode!==(chiefsCheckoutMode()==='live'?'razorpay_live_mode':'razorpay_test_mode'))return res.status(503).json({success:false,message:'AI Chiefs gateway mode mismatch.'});
     const orderId = gatewayOrder.id;
     const expiresAt = new Date(Date.now() + ORDER_TTL_MS);
 
@@ -441,8 +486,8 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       fulfillmentStatus: 'pending',
       expiresAt,
       invoiceNumber,
-      ...(acceptedPolicyVersion
-        ? { acceptedPolicyVersion: String(acceptedPolicyVersion).slice(0, 60), acceptedPoliciesAt: new Date() }
+      ...((acceptedPolicyVersion || (chiefsQuote && req.body.policyVersion))
+        ? { acceptedPolicyVersion: String(acceptedPolicyVersion || req.body.policyVersion).slice(0, 60), acceptedPoliciesAt: new Date() }
         : {}),
       metadata: {
         quantity,
@@ -452,6 +497,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
         requirementId,
         scopeSource,
         gatewayMode: gatewayOrder.mode,
+        ...(chiefsQuote?{sku:chiefsQuote.sku,period:chiefsQuote.period,months:chiefsQuote.months}:{}),
       },
     });
 
@@ -474,6 +520,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       },
     });
   } catch (err: any) {
+    if(err instanceof AiCsoError)return res.status(err.statusCode).json({success:false,message:err.message,code:err.code});
     if (err instanceof RazorpayBadRequestError) {
       return res.status(400).json({ success: false, error: err.message, message: err.message });
     }
@@ -526,6 +573,7 @@ router.post(['/verify', '/verify-payment'], requireAuth, async (req: Authenticat
       return res.status(404).json({ success: false, message: 'Payment order record not found.' });
     }
 
+    if(existingPayment.itemType==='ai_chiefs_subscription'&&req.user.role!==ROLES.SUPER_ADMIN&&String(existingPayment.userId)!==req.user.userId)return res.status(403).json({success:false,message:'Purchasing owner required.'});
     // Verify caller owns this payment order (if ownership fields are present on the record)
     const ownerUserId = existingPayment.userId?.toString();
     const ownerAgencyId = existingPayment.agencyId?.toString();
@@ -729,6 +777,9 @@ router.post('/webhook', async (req, res, next) => {
 
     if (orderId) {
       const paymentRecord = await Payment.findOne({ orderId });
+      if (!paymentRecord && mongoose.connection.readyState === 1 && await handleCyberPaymentWebhook(event, orderId, paymentEntity, payload.refund?.entity)) {
+        return res.json({status:'ok',received:true});
+      }
 
       if (paymentRecord) {
         if (Array.isArray(paymentRecord.processedWebhookEvents) && paymentRecord.processedWebhookEvents.includes(eventId)) {
@@ -854,7 +905,7 @@ router.post('/webhook', async (req, res, next) => {
           if (!refund?.payment_id || refund.payment_id !== paymentRecord.paymentId || refund.currency !== 'INR') {
             return res.status(400).json({success:false,message:'Refund scope mismatch.'});
           }
-          await postRefund(orderId, refund.id, refund.amount, 'webhook');
+          await postRefundAndEntitlements(orderId, refund.id, refund.amount, 'webhook');
 
           await AuditLog.create({
             userRole: 'system',
@@ -867,6 +918,10 @@ router.post('/webhook', async (req, res, next) => {
       }
     }
 
+    if (!orderId && event === 'refund.processed' && mongoose.connection.readyState === 1 &&
+        await handleCyberPaymentWebhook(event, undefined, paymentEntity, payload.refund?.entity)) {
+      return res.json({status:'ok',received:true});
+    }
     res.json({ status: 'ok', received: true, event });
   } catch (err) {
     next(err);
@@ -949,6 +1004,12 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
 });
 
 // 5. Payment Reconciliation Report (Super Admin Only)
+router.get('/cyber-thad/reconcile',requireAuth,requireRole(ROLES.SUPER_ADMIN),async(_req,res,next)=>{
+  try{
+    const orders=await CyberCustomerPayment.find({}).select('orderId invoiceNumber planCode status basePaise gstPaise totalPaise refundedPaise mode fulfilledAt createdAt updatedAt').sort({createdAt:-1}).limit(100).lean();
+    return res.json({success:true,orders});
+  }catch(e){next(e);}
+});
 router.get('/reconcile', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (_req: AuthenticatedRequest, res, next) => {
   try {
     const staleThreshold = new Date(Date.now() - ORDER_TTL_MS);
@@ -1360,7 +1421,7 @@ router.post(
         await refundReq.save();
 
         if (gwRefund.status === 'processed') {
-          const updated = await postRefund(payment.orderId, gwRefund.id, Math.round(amountToApprove*100), String(req.user?.userId));
+          const updated = await postRefundAndEntitlements(payment.orderId, gwRefund.id, Math.round(amountToApprove*100), String(req.user?.userId));
           payment.status = updated.status;
           payment.refundedAmountRupees = updated.refundedAmountRupees;
         }
@@ -1459,6 +1520,7 @@ router.get('/order-status/:order_id', requireAuth, async (req: AuthenticatedRequ
       payments,
     });
   } catch (err: any) {
+    if(err instanceof AiCsoError)return res.status(err.statusCode).json({success:false,message:err.message,code:err.code});
     if (err instanceof RazorpayBadRequestError) {
       return res.status(400).json({ success: false, error: err.message, message: err.message });
     }

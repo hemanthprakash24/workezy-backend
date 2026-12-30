@@ -29,6 +29,10 @@ export interface IAiCsoWorkspace extends Document {
   humanApprovalRequiredFor: ApprovalActionType[];
   subscriptionStatus: 'inactive' | 'active';
   pricePaise: number;
+  subscriptionExpiresAt?: Date | null;
+  subscriptionOrderIds?: string[];
+  subscriptionLatestOrderId?: string | null;
+  subscriptionPaidTerms?: { orderId: string; startsAt: Date; expiresAt: Date; refundedAt?: Date | null }[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -47,6 +51,16 @@ const AiCsoWorkspaceSchema = new Schema<IAiCsoWorkspace>(
     },
     subscriptionStatus: { type: String, enum: ['inactive', 'active'], default: 'inactive' },
     pricePaise: { type: Number, default: 399900, min: 0 },
+    subscriptionExpiresAt: { type: Date, default: null },
+    subscriptionOrderIds: { type: [String], default: [], select: false },
+    subscriptionLatestOrderId: { type: String, default: null, select: false },
+    subscriptionPaidTerms: { type: [{
+      orderId: { type: String, required: true },
+      startsAt: { type: Date, required: true },
+      expiresAt: { type: Date, required: true },
+      refundedAt: { type: Date, default: null },
+      _id: false,
+    }], default: [], select: false },
   },
   { timestamps: true }
 );
@@ -322,7 +336,8 @@ export async function assertAiCsoEntitled(agencyId: string) {
   if (!workspace) {
     throw new AiCsoError('AI Chief Sales Officer workspace not onboarded for this agency.', 404, 'AI_CSO_NOT_ONBOARDED');
   }
-  if (!workspace.active || workspace.subscriptionStatus !== 'active') {
+  if (!workspace.active || workspace.subscriptionStatus !== 'active' ||
+      (workspace.subscriptionExpiresAt != null && workspace.subscriptionExpiresAt.getTime() <= Date.now())) {
     throw new AiCsoError(
       'Active paid AI Chief Sales Officer subscription required.',
       403,
@@ -384,7 +399,7 @@ export async function runPersistentSalesPulse(agencyId?: string, opts: SalesPuls
     await schedulerState.save();
   }
 
-  const workspaceQuery: Record<string, any> = { active: true, subscriptionStatus: 'active' };
+  const workspaceQuery: Record<string, any> = { active: true, subscriptionStatus: 'active', $or: [{ subscriptionExpiresAt: null }, { subscriptionExpiresAt: { $gt: now } }] };
   if (agencyId) workspaceQuery.agencyId = new mongoose.Types.ObjectId(agencyId);
 
   const workspaces = await AiCsoWorkspace.find(workspaceQuery).lean();

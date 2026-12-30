@@ -205,6 +205,7 @@ router.post('/onboard', async (req: AuthenticatedRequest, res, next) => {
             ? humanApprovalRequiredFor
             : existing?.humanApprovalRequiredFor || [...DEFAULT_HUMAN_APPROVAL_ACTIONS],
           subscriptionStatus,
+          ...(req.user!.role === ROLES.SUPER_ADMIN && activateSubscription === true ? { subscriptionLatestOrderId: null, subscriptionExpiresAt: null } : {}),
           pricePaise: existing?.pricePaise ?? pricing.monthlyPricePaise,
         },
       },
@@ -217,24 +218,17 @@ router.post('/onboard', async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-// Paid subscription activation (requires payment reference or Super Admin)
+// Manual activation is restricted to Super Admin; customers activate via verified captured payment.
 router.post('/activate', async (req: AuthenticatedRequest, res, next) => {
   try {
     const agencyId = getAgencyId(req);
-    if (!agencyId || ![ROLES.AGENCY_ADMIN, ROLES.SUPER_ADMIN].includes(req.user!.role as any)) {
-      return res.status(403).json({ success: false, message: 'Agency Owner or Admin access required.' });
-    }
-    const { paymentReference } = req.body || {};
-    if (req.user!.role !== ROLES.SUPER_ADMIN && (!paymentReference || String(paymentReference).trim().length < 4)) {
-      return res.status(402).json({
-        success: false,
-        code: 'PAYMENT_REQUIRED',
-        message: 'Valid paid subscription paymentReference is required to activate AI CSO.',
-      });
+    if (!agencyId || req.user?.role !== ROLES.SUPER_ADMIN) {
+      return res.status(403).json({ success: false, code: 'VERIFIED_PAYMENT_REQUIRED',
+        message: 'AI CSO activates only after verified captured payment or Super Admin activation.' });
     }
     const workspace = await AiCsoWorkspace.findOneAndUpdate(
       { agencyId: new mongoose.Types.ObjectId(agencyId) },
-      { $set: { subscriptionStatus: 'active', active: true } },
+      { $set: { subscriptionStatus: 'active', active: true, subscriptionExpiresAt: null, subscriptionLatestOrderId: null } },
       { new: true }
     ).lean();
     if (!workspace) {

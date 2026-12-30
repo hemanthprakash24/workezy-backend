@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import { getJwtSecret } from '../config/secrets.js';
 import { model, Schema } from 'mongoose';
 
 export const CUSTOMER_ACCOUNT_TYPES = [
@@ -104,7 +105,7 @@ export function verifyCustomerPassword(password: string, stored: string): boolea
 }
 
 function getCustomerJwtSecret(): string {
-  return process.env.JWT_SECRET || 'cybershield-test-secret';
+  return getJwtSecret();
 }
 
 export function signCustomerToken(customerId: string, accountType: string): string {

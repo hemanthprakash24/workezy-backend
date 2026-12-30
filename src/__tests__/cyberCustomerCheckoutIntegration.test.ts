@@ -1,0 +1,40 @@
+import { describe,it,expect,vi,beforeAll,afterAll } from 'vitest';
+import mongoose from 'mongoose';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { CyberCustomerAccount, hashCustomerPassword } from '../services/cyberCustomer.js';
+import { CyberCustomerPayment,createCyberOrder,settleCyberCapture,verifyCyberOrder,handleCyberPaymentWebhook } from '../services/cyberCustomerBilling.js';
+import { BillingService } from '../services/billingService.js';
+import { RazorpayService } from '../services/razorpayService.js';
+import { randomUUID } from 'node:crypto';
+let repl:MongoMemoryReplSet;
+beforeAll(async()=>{
+  repl=await MongoMemoryReplSet.create({replSet:{count:1}});
+  await mongoose.connect(repl.getUri(),{dbName:'cyber_checkout_isolated_test'});
+  await CyberCustomerAccount.init();await CyberCustomerPayment.init();
+  vi.stubEnv('APP_ENV','test');vi.stubEnv('CYBER_THAD_CHECKOUT_MODE','test');vi.stubEnv('RAZORPAY_KEY_ID','rzp_test_example_only');vi.stubEnv('RAZORPAY_KEY_SECRET','test-only-secret');vi.stubEnv('RAZORPAY_WEBHOOK_SECRET','test-only-webhook-secret');
+  vi.spyOn(BillingService,'getPricingSettings').mockResolvedValue({gstRatePercent:18,launchControls:{pauseNewPayments:false}} as any);
+  vi.spyOn(RazorpayService,'isLiveGatewayConfigured').mockReturnValue(true);
+  vi.spyOn(RazorpayService,'createGatewayOrder').mockImplementation(async input=>({id:'order_'+randomUUID(),amount:input.amountPaise,currency:'INR',receipt:input.receipt,status:'created',mode:'razorpay_test_mode'}));
+},60000);
+afterAll(async()=>{vi.restoreAllMocks();vi.unstubAllEnvs();await mongoose.disconnect();await repl?.stop();},60000);
+describe('isolated database: Cyber THaD purchase',()=>{
+  it('registers no paid access, quotes server pricing, rejects tampered capture, activates once, and handles full refund',async()=>{
+    const a=await CyberCustomerAccount.create({email:'qa-cyber@example.test',fullName:'Synthetic Tester',accountType:'individual',passwordHash:hashCustomerPassword('test-password-123')});
+    const b=await CyberCustomerAccount.create({email:'qa-other@example.test',fullName:'Other Synthetic Tester',accountType:'individual',passwordHash:hashCustomerPassword('test-password-456')});
+    expect(a.subscriptionStatus).toBe('inactive');
+    const key=randomUUID();const order=await createCyberOrder(String(a._id),'personal_annual',key,'v1.0-2026-12-15');
+    expect(order.amount).toBe(117882);
+    expect((await createCyberOrder(String(a._id),'personal_annual',key,'v1.0-2026-12-15')).id).toBe(order.id);
+    expect((await CyberCustomerAccount.findById(a._id))?.subscriptionStatus).toBe('inactive');
+    const payment={id:'pay_synthetic',order_id:order.id,status:'captured',currency:'INR',amount:order.amount};
+    await expect(settleCyberCapture(order.id,{...payment,amount:100})).rejects.toThrow();
+    await expect(verifyCyberOrder(String(b._id),order.id,'pay_synthetic','0'.repeat(64))).rejects.toThrow('not found');
+    const result=await settleCyberCapture(order.id,payment);expect(result?.status).toBe('paid');
+    const first=await CyberCustomerAccount.findById(a._id);expect(first?.subscriptionStatus).toBe('active');expect(first?.deviceLimit).toBe(2);
+    await settleCyberCapture(order.id,payment);
+    expect((await CyberCustomerAccount.findById(a._id))?.annualExpiresAt?.getTime()).toBe(first?.annualExpiresAt?.getTime());
+    await handleCyberPaymentWebhook('refund.processed',undefined,{}, {id:'refund_synthetic',payment_id:payment.id,currency:'INR',amount:order.amount});
+    expect((await CyberCustomerAccount.findById(a._id))?.subscriptionStatus).toBe('inactive');
+    expect((await CyberCustomerAccount.findById(b._id))?.subscriptionStatus).toBe('inactive');
+  },30000);
+});

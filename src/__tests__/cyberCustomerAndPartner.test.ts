@@ -78,6 +78,7 @@ it('supports distribution partner registration, Super Admin approval, annual act
   // Unapproved partner cannot activate
   await request(app)
     .post('/api/cybershield/partners/activate')
+    .set('Authorization', 'Bearer ' + adminToken)
     .send({ referralCode: partnerReg.body.referralCode, customerEmail: 'citizen@example.in', planCode: 'personal_annual' })
     .expect(403);
 
@@ -88,8 +89,12 @@ it('supports distribution partner registration, Super Admin approval, annual act
     .send({ approved: true, commissionPct: 20, renewalCommissionPct: 12 })
     .expect(200);
 
+  await request(app).post('/api/cybershield/partners/activate')
+    .send({referralCode:partnerReg.body.referralCode,customerEmail:'citizen@example.in',planCode:'personal_annual'})
+    .expect(401);
   const act = await request(app)
     .post('/api/cybershield/partners/activate')
+    .set('Authorization', 'Bearer ' + adminToken)
     .send({ referralCode: partnerReg.body.referralCode, customerEmail: 'citizen@example.in', planCode: 'personal_annual' })
     .expect(201);
 
@@ -138,6 +143,7 @@ it('supports family administrator inviting family member with consent and privac
     .expect(200);
   await request(app)
     .post('/api/cybershield/partners/activate')
+    .set('Authorization', 'Bearer ' + adminToken)
     .send({ referralCode: partner.body.referralCode, customerEmail: 'head@family.example', planCode: 'family_annual' })
     .expect(201);
 
