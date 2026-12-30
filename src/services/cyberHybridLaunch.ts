@@ -4,6 +4,7 @@ import { CyberCustomerAccount } from './cyberCustomer.js';
 import { CyberCheckoutError } from './cyberCustomerBilling.js';
 import { CyberSecurityEvent } from './cyberTelemetryAndCso.js';
 import { CyberLearningState } from './cyberLearning.js';
+import { NotificationDeliveryService } from './notificationDeliveryService.js';
 
 export const HYBRID_STATUS_LABELS = [
   'Protected',
@@ -850,7 +851,25 @@ export async function executeDailyAssessmentForCustomer(
     });
   }
 
-  return { executed: true, deduplicated: false, idempotencyKey, state, report };
+  let emailDelivered = false;
+  if (state.dailySummaryEnabled && state.notificationPreferences?.email) {
+    try {
+      const account = await CyberCustomerAccount.findById(customerId).select('email').lean();
+      if (account?.email) {
+        const res = await NotificationDeliveryService.sendEmail({
+          to: account.email,
+          subject: `Cyber THaD Daily Security Summary (${local.localDate})`,
+          text: `Status: ${report.statusLabel}\nDefender status: ${report.defenderStatus}\nIssues requiring action: ${report.issuesRequiringCustomerAction}`,
+          purpose: 'cyber_daily_summary',
+        });
+        emailDelivered = Boolean(res.delivered);
+      }
+    } catch {
+      // Fail-safe when email provider credentials are absent in local/test runs
+    }
+  }
+
+  return { executed: true, deduplicated: false, idempotencyKey, state, report, emailDelivered };
 }
 
 export async function syncCustomerHybridProtection(customerId: string, now = new Date()) {
@@ -929,13 +948,14 @@ export async function notifyCustomersOfNativeUpgrade(actorId = 'system') {
     subscriptionStatus: 'active',
     annualExpiresAt: { $gt: now },
   })
-    .select('_id planCode')
+    .select('_id planCode email')
     .lean();
 
   const versionTag = release.updatedAt ? new Date(release.updatedAt).toISOString().slice(0, 10) : now.toISOString().slice(0, 10);
   const dedupeKey = `native_upgrade:${versionTag}`;
 
   let notifiedCount = 0;
+  let emailsSent = 0;
   for (const customer of activeCustomers) {
     const res = await createDeduplicatedCustomerNotification(String(customer._id), {
       dedupeKey,
@@ -955,11 +975,27 @@ export async function notifyCustomersOfNativeUpgrade(actorId = 'system') {
         noAdditionalCharge: true,
       },
     });
-    if (res.created) notifiedCount += 1;
+    if (res.created) {
+      notifiedCount += 1;
+      if (customer.email) {
+        try {
+          const emailRes = await NotificationDeliveryService.sendEmail({
+            to: customer.email,
+            subject: 'Cyber THaD Protection Upgrade Available (Included in Your Plan)',
+            text: 'Your Cyber THaD subscription now includes newly approved native/browser protection updates at no additional charge. Visit https://www.workezzy.co.in/downloads to activate.',
+            purpose: 'cyber_native_upgrade',
+          });
+          if (emailRes.delivered) emailsSent += 1;
+        } catch {
+          // Non-blocking when provider is unconfigured
+        }
+      }
+    }
   }
 
   return {
     notifiedCount,
+    emailsSent,
     totalActiveSubscribers: activeCustomers.length,
     dedupeKey,
     noAdditionalCharge: true,
