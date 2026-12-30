@@ -14,6 +14,11 @@ import {AiCeoEmployeeProfile,AiCeoManagerAssignment,AiCeoDailyStandup} from '../
 import {todayIST,checkIn,dailyTeam} from '../services/teamGoals.js';
 
 import {track,ensureDays,history,openRequirements,fields} from '../services/companyDay.js';
+import {
+  acceptAiChiefsInvite,
+  inviteAiChiefsMember,
+  listAiChiefsTeam,
+} from '../services/aiChiefsTeamService.js';
 const router = Router();
 
 function handleError(res: any, err: unknown, next: any) {
@@ -82,6 +87,58 @@ router.get('/public-catalog',async(_req,res,next)=>{
       {sku:'ai-cso',monthlyPricePaise:cso?.monthlyPricePaise??399900,annualPricePaise:cso?.annualPricePaise??3839000,available:true}
     ]});
   }catch(e){next(e);}
+});
+
+router.post('/team/accept', async (req, res, next) => {
+  try {
+    const { token, password, fullName } = req.body || {};
+    const result = await acceptAiChiefsInvite({ token, password, fullName });
+    return res.status(201).json({ success: true, ...result });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message });
+    }
+    return next(err);
+  }
+});
+
+router.get('/team', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId || !isLeadership(req)) {
+      return res.status(403).json({ success: false, message: 'Leadership access required.' });
+    }
+    const team = await listAiChiefsTeam(req.user.agencyId);
+    return res.json({ success: true, ...team });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/team/invite', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (!req.user?.agencyId || !req.user?.userId || !isLeadership(req)) {
+      return res.status(403).json({ success: false, message: 'Owner or admin access required to invite team members.' });
+    }
+    const { email, fullName, roleTitle, department, teamRole } = req.body || {};
+    if (!email || !fullName) {
+      return res.status(400).json({ success: false, message: 'Email and fullName are required.' });
+    }
+    const result = await inviteAiChiefsMember({
+      agencyId: req.user.agencyId,
+      invitedByUserId: req.user.userId,
+      email,
+      fullName,
+      roleTitle,
+      department,
+      teamRole,
+    });
+    return res.status(201).json({ success: true, ...result });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message });
+    }
+    return next(err);
+  }
 });router.route('/my-checkin').all(requireAuth,async(req:AuthenticatedRequest,res,next)=>{
   try {
     if(!['GET','POST'].includes(req.method))return res.sendStatus(405);

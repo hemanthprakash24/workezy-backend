@@ -64,9 +64,11 @@ export function activeCapacityLimit(kind: 'posting'|'requirement', org?: SeatWor
   return Number(override ?? process.env[prefix+tier.toUpperCase()] ?? activeLimits[tier][kind]);
 }
 
-export function accessFor(org: Workspace, userId: string, now = new Date()) {
+export function accessFor(org: Workspace, userId: string, now = new Date(), unlimitedMembers = false) {
   if (String(org.owner) === userId) return {role:'owner',permissions:['recruit','assign','manage','finance','spend','transfer']};
-  const member = org.members.filter(m=>m.active).slice(0,effectiveSeats(org,now)-1).find(m=>String(m.userId)===userId);
+  const activeMembers = org.members.filter(m=>m.active);
+  const eligible = unlimitedMembers ? activeMembers : activeMembers.slice(0,effectiveSeats(org,now)-1);
+  const member = eligible.find(m=>String(m.userId)===userId);
   if (!member) return null;
   const permissions: string[] = {
     administrator:['manage','assign','recruit','finance'], manager:['assign','recruit'],
@@ -80,10 +82,13 @@ export async function resolveOrganizationAccess(agencyId:string,userId:string) {
   if (![agencyId,userId].every(id=>Types.ObjectId.isValid(id))) return null;
   const user = await User.findOne({_id:userId,agencyId,status:'active',role:{$in:['agency_admin','recruiter']}}).select('role email').lean();
   if (!user) return null;
-  const org = await Organization.findOne({agencyId});
-  if (org) return accessFor(org,userId);
+  const [org, agency] = await Promise.all([
+    Organization.findOne({agencyId}),
+    Agency.findById(agencyId).select('officialEmail productAccountType').lean(),
+  ]);
+  if (org) return accessFor(org, userId, new Date(), agency?.productAccountType === 'ai_chiefs_only');
   // Existing organizations retain their original primary administrator pending migration.
-  const owner = user.role==='agency_admin' && await Agency.exists({_id:agencyId,officialEmail:user.email});
+  const owner = user.role==='agency_admin' && agency?.officialEmail === user.email;
   return owner ? {role:'owner',permissions:['manage','assign','finance','recruit','spend','transfer']} : null;
 }
 

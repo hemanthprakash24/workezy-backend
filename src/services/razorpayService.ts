@@ -222,22 +222,39 @@ export class RazorpayService {
       const keySecret = getRazorpayKeySecret();
       const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
 
+      const sanitizedNotes: Record<string, string> = {};
+      if (params.notes) {
+        for (const [k, v] of Object.entries(params.notes).slice(0, 15)) {
+          if (typeof v === 'string' && v.trim()) {
+            sanitizedNotes[k.slice(0, 64)] = v.trim().slice(0, 256);
+          }
+        }
+      }
+
+      const refundBody: Record<string, unknown> = {
+        amount,
+        speed: 'normal',
+      };
+      if (Object.keys(sanitizedNotes).length > 0) {
+        refundBody.notes = sanitizedNotes;
+      }
+
       const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(params.paymentId)}/refund`, {
         method: 'POST',
         headers: {
           Authorization: `Basic ${authHeader}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          amount,
-          notes: params.notes || {},
-        }),
+        body: JSON.stringify(refundBody),
         signal: AbortSignal.timeout(10_000),
       });
 
       const data: any = await response.json().catch(() => ({}));
       if (!response.ok || !data?.id) {
-        const msg = data?.error?.description || `Razorpay refund failed (${response.status}).`;
+        const errCode = data?.error?.code ? `[${data.error.code}] ` : '';
+        const errField = data?.error?.field ? ` (field: ${data.error.field})` : '';
+        const errReason = data?.error?.reason ? ` (reason: ${data.error.reason})` : '';
+        const msg = `${errCode}${data?.error?.description || `Razorpay refund failed (${response.status}).`}${errField}${errReason}`;
         throw new Error(msg);
       }
 
