@@ -59,6 +59,7 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
       _id: requirementId,
       title: 'Senior Backend Engineer',
       status: REQUIREMENT_STATUS.ACTIVE,
+      isPublic: true,
       expiresAt: new Date(Date.now() + 86400000),
       agencyId: agencyAId,
       createdById: recruiterAId,
@@ -67,6 +68,8 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
     vi.spyOn(Candidate, 'findOne').mockResolvedValue({
       _id: candidateProfileId,
       userId: candidateUserId,
+      isProfileConfirmed: true,
+      consent: { profileVisibility: 'private', allowResumeSharing: false, allowInternalAutoApply: false, consentTimestamp: new Date() },
       fullName: 'Arun Kumar',
       email: 'secret.arun@example.com',
       phone: '+919999988888',
@@ -81,7 +84,13 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
       _id: applicationId,
       requirementId,
       candidateId: candidateProfileId,
-      status: 'applied',
+      status: 'submitted',
+      source: 'candidate_manual',
+      applicationConsentScope: 'requirement_only',
+      screeningStatus: 'pending_screening',
+      matchScore: 0,
+      matchExplanation: 'Awaiting recruiter screening.',
+      isEligible: false,
       appliedAt: new Date('2026-12-10T05:00:00Z'),
     } as any);
 
@@ -92,7 +101,7 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
     const res = await request(app)
       .post(`/api/requirements/${requirementId.toString()}/apply`)
       .set('Authorization', `Bearer ${candidateToken}`)
-      .send({ coverNote: 'Excited to apply' });
+      .send({ notes: 'Excited to apply', consentScope: 'requirement_only' });
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
@@ -123,6 +132,8 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
     vi.spyOn(Candidate, 'findOne').mockResolvedValue({
       _id: candidateProfileId,
       userId: candidateUserId,
+      isProfileConfirmed: true,
+      consent: { profileVisibility: 'private', allowResumeSharing: false, allowInternalAutoApply: false, consentTimestamp: new Date() },
       fullName: 'Arun Kumar',
     } as any);
 
@@ -130,6 +141,7 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
       _id: requirementId,
       title: 'Closed Job',
       status: REQUIREMENT_STATUS.CLOSED,
+      isPublic: true,
       expiresAt: new Date(Date.now() + 86400000),
     } as any);
 
@@ -150,6 +162,8 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
     vi.spyOn(Candidate, 'findOne').mockResolvedValue({
       _id: candidateProfileId,
       userId: candidateUserId,
+      isProfileConfirmed: true,
+      consent: { profileVisibility: 'private', allowResumeSharing: false, allowInternalAutoApply: false, consentTimestamp: new Date() },
       fullName: 'Arun Kumar',
     } as any);
 
@@ -157,6 +171,7 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
       _id: requirementId,
       title: 'Senior Backend Engineer',
       status: REQUIREMENT_STATUS.ACTIVE,
+      isPublic: true,
       expiresAt: new Date(Date.now() + 86400000),
     } as any);
 
@@ -172,6 +187,7 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
       .send({});
 
     expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/already applied/i);
     expect(enqueueSpy).not.toHaveBeenCalled();
   });
 

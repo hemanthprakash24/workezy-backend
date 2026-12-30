@@ -189,6 +189,14 @@ describe('Real-User Multi-Role E2E (1 Agency Admin + 2 Company Users + 1 Candida
       { requirementId: jobReq._id, skillName: 'TypeScript', normalizedSkillName: 'typescript', priority: 'mandatory', isMandatory: true },
     ]);
 
+    const deniedAssignment = await apiFetch('/api/ai-ceo/assignments', icToken, 'POST', {
+      taggedTeamLeadIds: [leadProfileRes.data.employee._id],
+      requirementId: jobReq._id.toString(),
+      assignmentTitle: 'Unauthorized peer assignment',
+      targetCount: 1,
+    });
+    expect(deniedAssignment.status).toBe(403);
+
     const assignRes = await apiFetch('/api/ai-ceo/assignments', leadToken, 'POST', {
       managerName: 'Meera Lead',
       taggedTeamLeadIds: [leadProfileRes.data.employee._id],

@@ -221,6 +221,8 @@ router.post('/assignments', async (req: AuthenticatedRequest, res, next) => {
     if(!isLeadership(req)){
       if(!actor.profile || !req.organization?.permissions.includes('assign'))return res.sendStatus(403);
       const allowed=await subordinateIds(agencyId,String(actor.profile._id));
+      // Managers can select themselves as the team lead to assign their own reporting team.
+      if(Array.isArray(body.taggedTeamLeadIds)&&body.taggedTeamLeadIds.map(String).includes(String(actor.profile._id)))allowed.add(String(actor.profile._id));
       if(targets.some(id=>!allowed.has(id)))return res.status(403).json({success:false,message:'You can assign only to your own team.'});
     }
     const count=await AiCeoEmployeeProfile.countDocuments({agencyId,active:true,_id:{$in:[...new Set(targets)]}});

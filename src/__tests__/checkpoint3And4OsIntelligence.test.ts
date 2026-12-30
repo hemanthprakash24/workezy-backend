@@ -29,6 +29,7 @@ import {
 import { ClientHiringDna, FeeAgreement, AgencyInvoice, AgencyCollection } from '../models/AgencyIntelligence.js';
 import { generateForwardingReference, ingestForwardedEmail } from '../services/mailerIntelligenceService.js';
 import { analyzeRequirementFeasibility, FEASIBILITY_SCOPE_NOTE } from '../services/feasibilityService.js';
+import { triggerShortlistConfirmation } from '../services/candidateConfirmationService.js';
 
 describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline (40 Scenarios), Outcomes, Client DNA & Revenue', () => {
   beforeAll(async () => {
@@ -190,6 +191,7 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
       userId: new mongoose.Types.ObjectId(),
       fullName: 'Fit Candidate',
       email: 'fit@example.com',
+      consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: true, allowInternalAutoApply: false, consentTimestamp: new Date() },
       totalExperienceYears: 4,
       currentCity: 'Bengaluru',
       preferences: { noticePeriodDays: 15, expectedSalaryLPA: 16, openToRemote: true, preferredEmploymentType: 'full_time', targetJobTitles: [], targetLocations: [] },
@@ -198,11 +200,21 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
       userId: new mongoose.Types.ObjectId(),
       fullName: 'Long Notice Candidate',
       email: 'notice@example.com',
+      consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: true, allowInternalAutoApply: false, consentTimestamp: new Date() },
       totalExperienceYears: 4,
       currentCity: 'Bengaluru',
       preferences: { noticePeriodDays: 60, expectedSalaryLPA: 16, openToRemote: true, preferredEmploymentType: 'full_time', targetJobTitles: [], targetLocations: [] },
     });
+    // A technically identical private-by-default candidate must never enter the eligible pool.
+    const privateCandidate = await Candidate.create({
+      userId: new mongoose.Types.ObjectId(), fullName: 'Private Candidate', email: 'private-feas@example.com',
+      totalExperienceYears: 4, currentCity: 'Bengaluru',
+      preferences: { noticePeriodDays: 15, expectedSalaryLPA: 16, openToRemote: true, preferredEmploymentType: 'full_time', targetJobTitles: [], targetLocations: [] },
+    });
+    expect(privateCandidate.consent.profileVisibility).toBe('private');
+    expect(privateCandidate.consent.allowResumeSharing).toBe(false);
     await CandidateSkill.create([
+      { candidateId: privateCandidate._id, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
       { candidateId: c1._id, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
       { candidateId: c2._id, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
     ]);
@@ -298,6 +310,7 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
       userId: new mongoose.Types.ObjectId(),
       fullName: 'Candidate A',
       email: 'canda@example.com',
+      consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: true, allowInternalAutoApply: false, consentTimestamp: new Date() },
       totalExperienceYears: 5,
     });
     const candToken = generateToken({ userId: String(candA.userId), email: 'canda@example.com', role: ROLES.CANDIDATE, candidateId: String(candA._id) });
@@ -374,6 +387,12 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
 
     // Genuine shortlist triggered global availability confirmation
     expect(await NotificationOutbox.countDocuments({ candidateId: candA._id })).toBe(1);
+    // The same talent-search shortlist signal must not contact a private-by-default candidate.
+    const privateCandidate = await Candidate.create({ userId: new mongoose.Types.ObjectId(), fullName: 'Private Candidate', email: 'private-pipeline@example.com' });
+    const privateConfirmation = await triggerShortlistConfirmation({ candidateId: String(privateCandidate._id), agencyId: String(agencyA._id), requirementId: String(req2._id), sourceType: 'talent_search' });
+    expect(privateConfirmation.triggered).toBe(false);
+    expect(privateConfirmation.reason).toBe('privacy_restricted');
+    expect(await NotificationOutbox.countDocuments({candidateId: privateCandidate._id})).toBe(0);
 
     // Offer Released creates potential fee (99,960), NEVER earned revenue or collected revenue
     const revBeforeJoin = await request(app).get('/api/os/revenue/summary').set('Authorization', `Bearer ${tokenA}`);
