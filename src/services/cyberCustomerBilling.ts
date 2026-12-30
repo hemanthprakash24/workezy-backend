@@ -4,7 +4,8 @@ import { getTargetEnvironment, getRazorpayKeyId } from '../config/secrets.js';
 import { BillingService } from './billingService.js';
 import { RazorpayService } from './razorpayService.js';
 import { financialTransaction } from './financialTransaction.js';
-import { CyberCustomerAccount, CUSTOMER_PAID_PLANS } from './cyberCustomer.js';
+import { CyberCustomerAccount } from './cyberCustomer.js';
+import { getCyberCustomerPlanCatalog, loadCyberMonthlyPrices, sameCyberPlanTier, type CyberMonthlyPrices } from './cyberCustomerPricing.js';
 
 export class CyberCheckoutError extends Error {
   constructor(public statusCode: number, message: string) { super(message); }
@@ -53,26 +54,27 @@ export const CyberCustomerPayment = mongoose.models.CyberCustomerPayment || mode
 export function isCyberCustomerActive(customer: { subscriptionStatus?: string; annualExpiresAt?: Date | string | null }, now = new Date()): boolean {
   return customer.subscriptionStatus === 'active' && !!customer.annualExpiresAt && new Date(customer.annualExpiresAt).getTime() > now.getTime();
 }
-export function getCyberPurchasePlan(accountType: string, planCode: string) {
-  const plan = CUSTOMER_PAID_PLANS.find(p => p.code === planCode);
+export function getCyberPurchasePlan(accountType: string, planCode: string, prices?:CyberMonthlyPrices) {
+  const plan = getCyberCustomerPlanCatalog(prices).find(p => p.code === planCode);
   if (!plan || !(plan.accountTypes as readonly string[]).includes(accountType)) {
     throw new CyberCheckoutError(400, 'Choose a plan compatible with your account type.');
   }
-  return plan;
+  if(!plan.configured || plan.pricePaise===null)throw new CyberCheckoutError(409,'Monthly price is not configured for this plan.');
+  return {...plan,pricePaise:plan.pricePaise};
 }
 type DisplayBill = { basePriceRupees: number; gstRatePercent: number; gstAmountRupees: number; totalAmountRupees: number };
 export async function quoteCyberPurchase(customerId: string, planCode: string) {
   if (!mongoose.isValidObjectId(customerId)) throw new CyberCheckoutError(401, 'Authentication required.');
   const customer = await CyberCustomerAccount.findById(customerId).select('accountType subscriptionStatus annualExpiresAt planCode').lean();
   if (!customer) throw new CyberCheckoutError(404, 'Customer not found.');
-  const plan = getCyberPurchasePlan(customer.accountType, planCode);
-  if (isCyberCustomerActive(customer) && customer.planCode !== plan.code) {
+  const plan = getCyberPurchasePlan(customer.accountType, planCode,await loadCyberMonthlyPrices());
+  if (isCyberCustomerActive(customer) && !sameCyberPlanTier(customer.planCode,plan.code)) {
     throw new CyberCheckoutError(409, 'Contact support to change an active subscription plan.');
   }
   const pricing = await BillingService.getPricingSettings();
   const bill: DisplayBill = BillingService.calculateGST(plan.pricePaise / 100, pricing.gstRatePercent);
   const enabled = cyberCheckoutMode() !== 'disabled' && !pricing.launchControls?.pauseNewPayments;
-  return { plan, bill, checkoutEnabled: enabled, mode: cyberCheckoutMode() };
+  return { plan, bill, checkoutEnabled: enabled, mode: cyberCheckoutMode(), renewalType:'manual', checkoutReason: enabled?null:pricing.launchControls?.pauseNewPayments?'New payments are paused.':'Online payment is unavailable until release verification is complete.' };
 }
 function receipt(order: any) {
   return {
@@ -132,6 +134,14 @@ export function addCalendarMonths(date: Date, months: number): Date {
   target.setUTCDate(Math.min(day,last));
   return target;
 }
+/** Keep accepted family members aligned with the sponsor's purchased term; pending invitations never gain access. */
+export async function syncCyberFamilySubscription(account:any){
+  if(account.accountType!=='family_admin'||!account.familyGroupId)return;
+  const active=isCyberCustomerActive(account);
+  await CyberCustomerAccount.updateMany({accountType:'family_member',familyGroupId:account.familyGroupId,invitedByCustomerId:String(account._id)},{$set:{
+    subscriptionStatus:active?'active':'inactive',planCode:account.planCode,deviceLimit:active?2:0,annualExpiresAt:account.annualExpiresAt,
+  }});
+}
 // Called only after cryptographic webhook verification or signed checkout callback plus provider lookup.
 export async function settleCyberCapture(orderId: string, entity: any) {
   const order = await CyberCustomerPayment.findOne({orderId});
@@ -158,7 +168,7 @@ export async function settleCyberCapture(orderId: string, entity: any) {
     if (current.status !== 'created') throw new CyberCheckoutError(409,'Order not available for fulfillment.');
     const account = await CyberCustomerAccount.findById(current.customerId);
     if (!account || account.accountType !== current.accountType) throw new CyberCheckoutError(409,'Customer account is incompatible with this order.');
-    if (isCyberCustomerActive(account) && account.planCode !== current.planCode) throw new CyberCheckoutError(409,'Active plan differs; manual reconciliation required.');
+    if (isCyberCustomerActive(account) && !sameCyberPlanTier(account.planCode,current.planCode)) throw new CyberCheckoutError(409,'Active plan differs; manual reconciliation required.');
     const now = new Date();
     const base = isCyberCustomerActive(account, now) ? account.annualExpiresAt! : now;
     const expires = addCalendarMonths(new Date(base), current.months);
@@ -168,6 +178,7 @@ export async function settleCyberCapture(orderId: string, entity: any) {
     account.subscriptionStatus = 'active'; account.planCode = current.planCode;
     account.deviceLimit = current.devices; account.memberLimit = current.members; account.annualExpiresAt = expires;
     await account.save();
+    await syncCyberFamilySubscription(account);
     return receipt(current);
   });
 }
@@ -216,11 +227,12 @@ export async function handleCyberPaymentWebhook(event:string, orderId:string|und
         // A later renewal/partner activation is left untouched for manual reconciliation.
         const account=await CyberCustomerAccount.findById(current.customerId);
         if (account && account.planCode===current.planCode && account.annualExpiresAt?.getTime()===current.subscriptionExpiresAt?.getTime()) {
-          const prior = current.subscriptionStartsAt && await CyberCustomerPayment.findOne({customerId:current.customerId,planCode:current.planCode,status:'paid',subscriptionExpiresAt:current.subscriptionStartsAt,orderId:{$ne:current.orderId}});
-          if(prior && prior.subscriptionExpiresAt && prior.subscriptionExpiresAt.getTime()>Date.now()){
-            account.subscriptionStatus='active';account.annualExpiresAt=prior.subscriptionExpiresAt;account.deviceLimit=prior.devices;account.memberLimit=prior.members;
+          const prior = current.subscriptionStartsAt && await CyberCustomerPayment.findOne({customerId:current.customerId,status:'paid',subscriptionExpiresAt:current.subscriptionStartsAt,orderId:{$ne:current.orderId}});
+          if(prior && prior.subscriptionExpiresAt && sameCyberPlanTier(prior.planCode,current.planCode) && prior.subscriptionExpiresAt.getTime()>Date.now()){
+            account.subscriptionStatus='active';account.planCode=prior.planCode;account.annualExpiresAt=prior.subscriptionExpiresAt;account.deviceLimit=prior.devices;account.memberLimit=prior.members;
           }else{account.subscriptionStatus='inactive';account.deviceLimit=0;account.annualExpiresAt=new Date();}
           await account.save();
+          await syncCyberFamilySubscription(account);
         }
       }
       await current.save();

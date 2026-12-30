@@ -174,3 +174,15 @@ it('supports family administrator inviting family member with consent and privac
   const finalDash=await request(app).get('/api/cybershield/customer/dashboard').set('Authorization','Bearer '+famAdmin.body.token).expect(200);
   expect(finalDash.body.familyMembersCount).toBe(4);
 });
+
+it('publishes monthly choices, allows only Super Admin to configure prices and leaves unconfigured plans unavailable',async()=>{
+  const cat=await request(app).get('/api/cybershield/public/catalog').expect(200);
+  expect(cat.body.plans.find((p:any)=>p.code==='personal_monthly')).toMatchObject({pricePaise:19900,configured:true,months:1});
+  expect(cat.body.plans.find((p:any)=>p.code==='family_monthly')).toMatchObject({pricePaise:null,configured:false,months:1});
+  await request(app).put('/api/cybershield/admin/customer-pricing').send({personal_monthly:19900,family_monthly:50000,shop_msme_monthly:null,business_monthly:null}).expect(401);
+  await request(app).put('/api/cybershield/admin/customer-pricing').set('Authorization','Bearer '+adminToken).send({personal_monthly:0,family_monthly:null,shop_msme_monthly:null,business_monthly:null}).expect(400);
+  await request(app).put('/api/cybershield/admin/customer-pricing').set('Authorization','Bearer '+adminToken).send({personal_monthly:19900,family_monthly:50000,shop_msme_monthly:null,business_monthly:null}).expect(200);
+  const revised=await request(app).get('/api/cybershield/public/catalog').expect(200);
+  expect(revised.body.plans.find((p:any)=>p.code==='family_monthly')).toMatchObject({pricePaise:50000,configured:true,months:1});
+  expect(revised.body.plans.find((p:any)=>p.code==='family_annual')).toMatchObject({pricePaise:249900,months:12});
+});

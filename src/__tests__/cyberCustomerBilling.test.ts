@@ -12,6 +12,9 @@ describe('Cyber THaD standalone paid checkout safety',()=>{
   });
   it('resolves product price from the server catalog and rejects wrong account types or forged SKUs',()=>{
     expect(getCyberPurchasePlan('individual','personal_annual').pricePaise).toBe(99900);
+    expect(getCyberPurchasePlan('individual','personal_monthly')).toMatchObject({pricePaise:19900,months:1,devices:2});
+    expect(()=>getCyberPurchasePlan('family_admin','family_monthly')).toThrow('Monthly price is not configured');
+    expect(()=>getCyberPurchasePlan('individual','family_monthly')).toThrow();
     expect(()=>getCyberPurchasePlan('individual','business_annual')).toThrow();
     expect(()=>getCyberPurchasePlan('family_member','family_annual')).toThrow();
     expect(()=>getCyberPurchasePlan('individual','fake_annual')).toThrow();

@@ -6,7 +6,6 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   CUSTOMER_ACCOUNT_TYPES,
-  CUSTOMER_PAID_PLANS,
   CyberCustomerAccount,
   CyberPartner,
   CyberPartnerActivation,
@@ -18,9 +17,11 @@ import {
   verifyCustomerToken,
 } from '../services/cyberCustomer.js';
 import { recordCyberAudit } from '../services/cyberLicensing.js';
-import { CyberCheckoutError, cyberCheckoutMode, quoteCyberPurchase, createCyberOrder, verifyCyberOrder, getCyberOrderStatus, isCyberCustomerActive } from '../services/cyberCustomerBilling.js';
+import { CyberCheckoutError, cyberCheckoutMode, quoteCyberPurchase, createCyberOrder, verifyCyberOrder, getCyberOrderStatus, isCyberCustomerActive, getCyberPurchasePlan, addCalendarMonths, syncCyberFamilySubscription } from '../services/cyberCustomerBilling.js';
 
 import { createCyberDevicePairing, activateCyberDevice, heartbeatCyberDevice, revokeCyberDevice, publicCyberDevice, getEffectiveDeviceLimit } from '../services/cyberCustomerDevices.js';
+
+import { getCyberCustomerPlanCatalog,loadCyberMonthlyPrices,saveCyberMonthlyPrices,sameCyberPlanTier } from '../services/cyberCustomerPricing.js';
 
 const router = Router();
 router.use('/customer',(_req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
@@ -33,20 +34,27 @@ function getCustomerFromReq(req: Request) {
   return token ? verifyCustomerToken(token) : null;
 }
 
-router.get('/public/catalog', (_req: Request, res: Response) => {
-  res.json({
-    paidOnly: true,
-    freePlansAvailable: false,
-    freeTrialsAvailable: false,
-    liveCheckoutEnabled: cyberCheckoutMode() === 'live',
-    checkoutEnabled: cyberCheckoutMode() !== 'disabled',
-    checkoutMode: cyberCheckoutMode(),
-    plans: CUSTOMER_PAID_PLANS,
-    accountTypes: CUSTOMER_ACCOUNT_TYPES,
-    partnerTypes: PARTNER_TYPES,
-  });
+router.get('/public/catalog', async (_req: Request, res: Response) => {
+  try {
+    return res.json({
+      paidOnly: true, freePlansAvailable: false, freeTrialsAvailable: false,
+      liveCheckoutEnabled: cyberCheckoutMode() === 'live', checkoutEnabled: cyberCheckoutMode() !== 'disabled',
+      checkoutMode: cyberCheckoutMode(), renewalType:'manual',
+      plans: getCyberCustomerPlanCatalog(await loadCyberMonthlyPrices()),
+      accountTypes: CUSTOMER_ACCOUNT_TYPES, partnerTypes: PARTNER_TYPES,
+    });
+  } catch(e){return res.status(503).json({message:'Plan catalogue unavailable.'});}
 });
-
+const monthlyPrice=z.number().int().min(100).max(1000000000).nullable();
+router.get('/admin/customer-pricing',requireAuth,requireRole(ROLES.SUPER_ADMIN),async(_req,res)=>{
+  try{return res.json({monthlyPrices:await loadCyberMonthlyPrices()});}catch(e){return res.status(503).json({message:'Price settings unavailable.'});}
+});
+router.put('/admin/customer-pricing',requireAuth,requireRole(ROLES.SUPER_ADMIN),async(req,res)=>{
+  try {
+    const prices=z.strictObject({personal_monthly:monthlyPrice,family_monthly:monthlyPrice,shop_msme_monthly:monthlyPrice,business_monthly:monthlyPrice}).parse(req.body);
+    return res.json({monthlyPrices:await saveCyberMonthlyPrices(prices)});
+  }catch(e){return res.status(e instanceof z.ZodError?400:503).json({message:'Unable to save price settings.'});}
+});
 router.post('/customer/register', customerAuthLimit, async (req: Request, res: Response) => {
   try {
     const body = z.strictObject({
@@ -133,6 +141,7 @@ router.get('/customer/dashboard', async (req: Request, res: Response) => {
     devices: customer.devices.map(device=>publicCyberDevice(device)),
     familyMembersCount, // Privacy: never returns family members' private activity
     annualExpiresAt: customer.annualExpiresAt || null,
+    subscriptionExpiresAt: customer.annualExpiresAt || null,
   });
 });
 
@@ -295,14 +304,12 @@ router.post('/partners/activate', requireAuth, requireRole(ROLES.SUPER_ADMIN), a
   const partner = await CyberPartner.findOne({ referralCode: body.referralCode.toUpperCase(), approved: true });
   if (!partner) return res.status(403).json({ message: 'Approved distribution partner required.' });
 
-  const plan = CUSTOMER_PAID_PLANS.find((p) => p.code === body.planCode);
-  if (!plan) return res.status(400).json({ message: 'Unknown paid Cyber THaD plan.' });
-
   const customer = await CyberCustomerAccount.findOne({ email: body.customerEmail.toLowerCase() });
   if (!customer) return res.status(404).json({ message: 'Registered Cyber THaD customer not found.' });
 
-  if (!(plan.accountTypes as readonly string[]).includes(customer.accountType)) return res.status(400).json({message:'Plan incompatible with customer account type.'});
-  const expiresAt = new Date(Date.now() + plan.months * 30 * 86400 * 1000);
+  let plan;try{plan=getCyberPurchasePlan(customer.accountType,body.planCode,await loadCyberMonthlyPrices());}catch(e){return replyCheckoutError(res,e);}
+  if(isCyberCustomerActive(customer)&&!sameCyberPlanTier(customer.planCode,plan.code))return res.status(409).json({message:'Contact support to change subscription tier.'});
+  const expiresAt=addCalendarMonths(isCyberCustomerActive(customer)?customer.annualExpiresAt!:new Date(),plan.months);
   customer.subscriptionStatus = 'active';
   customer.planCode = plan.code;
   customer.deviceLimit = plan.devices;
@@ -310,6 +317,7 @@ router.post('/partners/activate', requireAuth, requireRole(ROLES.SUPER_ADMIN), a
   customer.partnerReferralCode = partner.referralCode;
   customer.annualExpiresAt = expiresAt;
   await customer.save();
+  await syncCyberFamilySubscription(customer);
 
   const pct = body.isRenewal ? partner.renewalCommissionPct : partner.commissionPct;
   const commissionPaise = Math.round((plan.pricePaise * pct) / 100);
