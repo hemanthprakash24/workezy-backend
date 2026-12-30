@@ -165,4 +165,12 @@ it('supports family administrator inviting family member with consent and privac
     .set('Authorization', `Bearer ${famAdmin.body.token}`)
     .expect(200);
   expect(adminDash.body.familyMembersCount).toBe(1);
+  expect(adminDash.body.deviceLimit).toBe(2); // Family plan allows ten total, two per member.
+  const extras=await Promise.all(Array.from({length:5},(_,i)=>request(app).post('/api/cybershield/customer/register').send({email:'extra'+i+'@family.example',fullName:'Synthetic Member '+i,accountType:'family_member',password:'SyntheticStrong2026!'}).expect(201)));
+  await Promise.all(extras.map((_,i)=>request(app).post('/api/cybershield/customer/family/invite').set('Authorization','Bearer '+famAdmin.body.token).send({memberEmail:'extra'+i+'@family.example'}).expect(200)));
+  const accepts=await Promise.all(extras.map(r=>request(app).post('/api/cybershield/customer/family/accept').set('Authorization','Bearer '+r.body.token).send({consent:true})));
+  expect(accepts.filter(r=>r.status===200)).toHaveLength(3);
+  expect(accepts.filter(r=>r.status===409)).toHaveLength(2);
+  const finalDash=await request(app).get('/api/cybershield/customer/dashboard').set('Authorization','Bearer '+famAdmin.body.token).expect(200);
+  expect(finalDash.body.familyMembersCount).toBe(4);
 });

@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, model } from 'mongoose';
+import { getTargetEnvironment } from '../config/secrets.js';
 
 export const PACKAGE_DIVISIONS = ['cybershield', 'ai_chiefs', 'hiresmart'] as const;
 export type PackageDivision = (typeof PACKAGE_DIVISIONS)[number];
@@ -45,6 +46,9 @@ export interface IChildEntitlement {
 
 export interface IWorkezzyPackage extends Document {
   packageName: string;
+  packageCode?: string;
+  badge?: string;
+  availabilityNote?: string;
   shortDescription: string;
   fullDescription: string;
   icon: string;
@@ -75,9 +79,11 @@ export interface IWorkezzyPackageSubscription extends Document {
   packageVersion: number;
   purchasedItems: IPackageItem[];
   parentStatus: SubscriptionParentStatus;
+  activationSource?: 'sandbox_test' | 'verified_payment';
   childEntitlements: IChildEntitlement[];
   upgradeHandling: UpgradeHandling;
   paymentOrderId: string;
+  capturedPaymentId?: string;
   amountPaidPaise: number;
   taxPaise: number;
   revenueAllocation: IRevenueAllocation[];
@@ -100,6 +106,9 @@ const PackageItemSchema = new Schema<IPackageItem>(
 const WorkezzyPackageSchema = new Schema<IWorkezzyPackage>(
   {
     packageName: { type: String, required: true, trim: true },
+    packageCode: { type: String, trim: true, lowercase: true, immutable: true, unique: true, sparse: true },
+    badge: { type: String, default: '' },
+    availabilityNote: { type: String, default: '' },
     shortDescription: { type: String, default: '', trim: true },
     fullDescription: { type: String, default: '', trim: true },
     icon: { type: String, default: 'package' },
@@ -155,9 +164,11 @@ const WorkezzyPackageSubscriptionSchema = new Schema<IWorkezzyPackageSubscriptio
     packageVersion: { type: Number, required: true, min: 1 },
     purchasedItems: { type: [PackageItemSchema], required: true },
     parentStatus: { type: String, enum: SUBSCRIPTION_PARENT_STATUSES, default: 'active', index: true },
+    activationSource:{type:String,enum:['sandbox_test','verified_payment']},
     childEntitlements: { type: [ChildEntitlementSchema], required: true },
     upgradeHandling: { type: String, enum: UPGRADE_HANDLINGS, default: 'separate' },
     paymentOrderId: { type: String, required: true, unique: true, trim: true },
+    capturedPaymentId: { type:String, trim:true, unique:true, sparse:true },
     amountPaidPaise: { type: Number, required: true, min: 0 },
     taxPaise: { type: Number, required: true, min: 0 },
     revenueAllocation: { type: [RevenueAllocationSchema], required: true },
@@ -268,6 +279,7 @@ export function computePackagePricing(
       : 0;
   const taxPaise = Math.round((discountedSellingPricePaise * gstPct) / 100);
   const totalPayablePaise = discountedSellingPricePaise + taxPaise;
+  if (!Number.isSafeInteger(totalPayablePaise)) throw new PackageValidationError('Total payable exceeds safe integer bounds.');
 
   // Proportional revenue allocation across divisions using largest-remainder method
   // so sum(allocation.amountPaise) === discountedSellingPricePaise with zero double-counting.
@@ -365,6 +377,7 @@ export interface ActivatePackageResult {
  * Idempotent by paymentOrderId; preserves unrelated existing individual subscriptions.
  */
 export async function activatePackageSubscription(input: ActivatePackageInput): Promise<ActivatePackageResult> {
+  if(process.env.NODE_ENV !== 'test' || getTargetEnvironment() === 'production') throw new PackageValidationError('Bundle activation requires verified payment.',503);
   const {
     subscriberId,
     subscriberKind,
@@ -381,6 +394,7 @@ export async function activatePackageSubscription(input: ActivatePackageInput): 
   // Idempotency fast-path
   const existing = await WorkezzyPackageSubscription.findOne({ paymentOrderId: paymentOrderId.trim() });
   if (existing) {
+    if (existing.subscriberId !== subscriberId || existing.subscriberKind !== subscriberKind || String(existing.packageId) !== packageId) throw new PackageValidationError('Payment order ownership or package mismatch.',403);
     return { subscription: existing, idempotent: true };
   }
 
@@ -413,6 +427,7 @@ export async function activatePackageSubscription(input: ActivatePackageInput): 
           subscriberKind,
           packageId: pkg._id,
           parentStatus: 'active',
+          activationSource:'sandbox_test',
         }).lean<IWorkezzyPackageSubscription[]>()
       : [];
 
@@ -453,6 +468,7 @@ export async function activatePackageSubscription(input: ActivatePackageInput): 
           packageVersion: pkg.version,
           purchasedItems: pkg.items,
           parentStatus: 'active',
+          activationSource:'sandbox_test',
           childEntitlements,
           upgradeHandling,
           paymentOrderId: paymentOrderId.trim(),
@@ -464,11 +480,13 @@ export async function activatePackageSubscription(input: ActivatePackageInput): 
       { upsert: true, new: true },
     );
 
-    return { subscription: doc!, idempotent: false };
+    if (!doc || doc.subscriberId !== subscriberId || doc.subscriberKind !== subscriberKind || String(doc.packageId) !== packageId) throw new PackageValidationError('Payment order ownership or package mismatch.',403);
+    return { subscription: doc, idempotent: false };
   } catch (err: any) {
     if (err?.code === 11000) {
       const raced = await WorkezzyPackageSubscription.findOne({ paymentOrderId: paymentOrderId.trim() });
       if (raced) {
+        if (raced.subscriberId !== subscriberId || raced.subscriberKind !== subscriberKind || String(raced.packageId) !== packageId) throw new PackageValidationError('Payment order ownership or package mismatch.',403);
         return { subscription: raced, idempotent: true };
       }
     }
@@ -490,6 +508,7 @@ export async function cancelPackageSubscription(subscriptionId: string, subscrib
     throw new PackageValidationError('Package subscription not found.', 404);
   }
 
+  if(sub.activationSource==='verified_payment') throw new PackageValidationError('Verified paid bundle requires a verified refund/revocation workflow.',409);
   sub.parentStatus = 'cancelled';
   sub.childEntitlements = sub.childEntitlements.map((ent: IChildEntitlement) => ({
     ...ent,

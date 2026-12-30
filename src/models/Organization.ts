@@ -12,6 +12,7 @@ const workspace = new Schema({
   owner:{type:id, required:true}, members:[member],
   plan:{type:String, default:'solo'}, version:{type:Number, default:1},
   seats:{type:Number, default:1}, paidSeats:{type:Number, default:0}, expiresAt:Date, graceExpiresAt:Date, cancelledAt:Date, nextPlan:String,
+  seatAccessHoldFrom:Date, seatAccessHoldUntil:Date, seatAccessHoldReason:String,
   transferTo:id, transferExpiresAt:Date,
   normalizedName:{type:String, index:true}, businessKey:{type:String,index:true},
   primaryDomain:{type:String, index:true}, verifiedDomains:{type:[String], default:[]},

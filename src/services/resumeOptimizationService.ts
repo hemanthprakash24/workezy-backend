@@ -173,18 +173,23 @@ export function buildEvidenceGroundedOptimizedResume(
     changeSummary.push(`Prioritized verified skills relevant to ${targetDesignation} without adding unverified claims.`);
   }
 
-  // Strengthen summary using strictly verified attributes
+  // Retain the candidate's own existing summary; role preferences are not employment evidence.
+  // If missing, describe only facts present in the canonical evidence.
   let summary = sanitizePromptInjectionText(original.summary || '');
-  if (!summary || summary.length < 40) {
-    const expStr =
-      original.totalExperienceYears && original.totalExperienceYears > 0
-        ? `${original.totalExperienceYears}+ years of experience`
-        : 'hands-on project experience';
-    const topSkills = prioritizedSkills.slice(0, 5).join(', ');
-    summary = `${targetDesignation} with ${expStr}${topSkills ? ` across ${topSkills}` : ''}. Focused on delivering reliable, evidence-backed outcomes.`;
-    changeSummary.push('Constructed ATS-ready professional summary from verified profile data.');
+  if (!summary) {
+    const facts: string[] = [];
+    const actualRole = (original.experience || []).find(e => e.title?.trim())?.title;
+    if (actualRole) facts.push('Documented work role: ' + actualRole.trim() + '.');
+    if (original.totalExperienceYears && original.totalExperienceYears > 0 && (original.experience || []).length) {
+      facts.push('Documented work experience: ' + original.totalExperienceYears + ' years.');
+    }
+    if ((original.projects || []).length) facts.push('Documented projects: ' + original.projects.length + '.');
+    if (prioritizedSkills.length) facts.push('Profile skills: ' + prioritizedSkills.slice(0, 5).join(', ') + '.');
+    summary = facts.join(' ');
+    if (summary) changeSummary.push('Created a factual summary from existing profile evidence.');
+    else missingInfoPrompts.push('Add a truthful summary describing your existing skills or education.');
   } else {
-    changeSummary.push('Preserved and formatted professional summary for ATS readability.');
+    changeSummary.push('Preserved your existing professional summary.');
   }
 
   if (!original.phone) missingInfoPrompts.push('Confirm your contact phone number for recruiter outreach.');
@@ -237,20 +242,39 @@ export function validateResumeFactualAccuracy(
     }
   }
 
-  const origEmployers = new Set((original.experience || []).map((e) => `${e.company}|${e.duration}`.toLowerCase().trim()));
+  const normalized = (v: unknown) => String(v || '').trim().toLowerCase();
+  const originalRoles = new Map((original.experience || []).map(e => [[e.title, e.company, e.duration].map(normalized).join('|'), e]));
   for (const exp of candidateOptimized.experience || []) {
-    const key = `${exp.company}|${exp.duration}`.toLowerCase().trim();
-    if (!origEmployers.has(key)) {
-      issues.push(`Unsupported employer or date range detected: "${exp.company} (${exp.duration})".`);
+    const match = originalRoles.get([exp.title, exp.company, exp.duration].map(normalized).join('|'));
+    if (!match) {
+      issues.push('Unsupported role, employer or date range detected: ' + exp.title + ' at ' + exp.company + '.');
+      continue;
     }
+    const supported = new Set((match.highlights || []).map(h => normalized(sanitizePromptInjectionText(h))));
+    if ((exp.highlights || []).some(h => !supported.has(normalized(h)))) issues.push('Unsupported employment highlight detected.');
   }
-
-  const origProjects = new Set((original.projects || []).map((p) => p.name.toLowerCase().trim()));
+  const originalProjects = new Map((original.projects || []).map(p => [normalized(p.name), p]));
   for (const proj of candidateOptimized.projects || []) {
-    if (!origProjects.has(proj.name.toLowerCase().trim())) {
-      issues.push(`Unsupported project detected: "${proj.name}".`);
+    const match = originalProjects.get(normalized(proj.name));
+    if (!match) { issues.push('Unsupported project detected: ' + proj.name + '.'); continue; }
+    const knownTech = new Set((match.technologies || []).map(normalized));
+    if ((proj.technologies || []).some(t => !knownTech.has(normalized(t))) ||
+        normalized(proj.description) !== normalized(sanitizePromptInjectionText(match.description || ''))) {
+      issues.push('Unsupported project details detected.');
     }
   }
+  const education = new Set((original.education || []).map(e => [e.degree, e.institution, e.year].map(normalized).join('|')));
+  if ((candidateOptimized.education || []).some(e => !education.has([e.degree, e.institution, e.year].map(normalized).join('|')))) issues.push('Unsupported education detected.');
+  if (JSON.stringify(candidateOptimized.totalExperienceYears) !== JSON.stringify(original.totalExperienceYears)) issues.push('Unsupported total experience.');
+  for (const key of ['fullName', 'email', 'phone', 'location'] as const) {
+    if (normalized(candidateOptimized[key]) !== normalized(original[key])) issues.push('Unsupported identity/contact detail: ' + key);
+  }
+  // The deterministic optimizer is the only allowed generator of an absent summary.
+  // Rebuild it with the exact supported order (including the prioritized skills) and compare.
+  const allowedSummary = original.summary
+    ? sanitizePromptInjectionText(original.summary)
+    : buildEvidenceGroundedOptimizedResume({ ...original, skills: candidateOptimized.skills || [] }, '', []).optimized.summary;
+  if (normalized(candidateOptimized.summary) !== normalized(allowedSummary)) issues.push('Unsupported resume summary claims detected.');
 
   return { valid: issues.length === 0, issues };
 }
@@ -297,10 +321,24 @@ export function renderWatermarkedPreviewHtml(
  * Generates a valid, selectable-text, single-column ATS-friendly PDF buffer
  * using PDF 1.4 Type1 Helvetica fonts (zero image-only content, 100% parseable).
  */
+function normalizeAtsPdfText(value: unknown): string {
+  return String(value || '').replace(/[\u2010-\u2015]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[•·]/g, '-').replace(/…/g, '...').replace(/\s/g, ' ');
+}
+
+/** Helvetica currently cannot display all scripts. Never silently discard unsupported identity or resume text. */
+export function canRenderSelectableAtsPdf(resume: CanonicalResumeInput): boolean {
+  const text = [resume.fullName, resume.email, resume.phone, resume.location, resume.summary,
+    ...(resume.skills || []),
+    ...(resume.experience || []).flatMap(e => [e.title,e.company,e.duration,...(e.highlights || [])]),
+    ...(resume.projects || []).flatMap(p => [p.name,p.description,...(p.technologies || [])]),
+    ...(resume.education || []).flatMap(e => [e.degree,e.institution,e.year])];
+  return text.every(v => /^[\x20-\x7E]*$/.test(normalizeAtsPdfText(v)));
+}
+
 export function generateSelectableAtsPdf(resume: CanonicalResumeInput): Buffer {
+  if (!canRenderSelectableAtsPdf(resume)) throw new Error('PDF_SCRIPT_NOT_SUPPORTED: selectable PDF cannot safely reproduce all characters in this resume.');
   const cleanAscii = (s: string) =>
-    String(s || '')
-      .replace(/[^\x20-\x7E]/g, ' ')
+    normalizeAtsPdfText(s)
       .replace(/\\/g, '\\\\')
       .replace(/\(/g, '\\(')
       .replace(/\)/g, '\\)')

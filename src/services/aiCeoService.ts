@@ -68,13 +68,13 @@ export class AiCeoService {
       throw new AiCeoError('AI CEO is currently disabled by platform administration.', 503, 'AI_CEO_DISABLED');
     }
     if (agencyId) {
-      const agency = await Agency.findById(agencyId).select('aiCeoRental').lean<any>();
+      const agency = await Agency.findById(agencyId).select('aiCeoRental productAccountType').lean<any>();
       const rental = agency?.aiCeoRental;
-      if (rental?.standaloneOnly && !rental.enabled) {
+      if ((agency?.productAccountType === 'ai_chiefs_only' || rental?.standaloneOnly || rental?.paymentManaged) && (!rental?.enabled || (rental?.paymentManaged && !rental.expiresAt))) {
         throw new AiCeoError('AI CEO standalone rental is paused for this company.', 402, 'AI_CEO_RENTAL_REQUIRED');
       }
       if (rental?.enabled && rental.expiresAt && new Date(rental.expiresAt).getTime() <= Date.now()) {
-        throw new AiCeoError('AI CEO rental period has expired. Please renew via Super Admin.', 402, 'AI_CEO_RENTAL_EXPIRED');
+        throw new AiCeoError('AI CEO rental period has expired. Please renew your AI CEO subscription.', 402, 'AI_CEO_RENTAL_EXPIRED');
       }
     }
     return settings?.workezzy3 || {};
@@ -91,7 +91,7 @@ export class AiCeoService {
       endMonth?:string; workdays?:number; team?:Array<{id:string;role:string;contacts:number}>; approve?: boolean;
     }
   ) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     const achieved = Number(input.achievedRevenueRupees || 0);
     const workdays=Number(input.workdays??250);
     const team=await validateTeam(agencyId,input.team??[],workdays);
@@ -388,7 +388,7 @@ export class AiCeoService {
       teamDailyTargetCount?: number;
     }
   ) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     if(!Number.isFinite(input.monthlySalaryRupees??0)||(input.monthlySalaryRupees??0)<0 ||
       !Number.isSafeInteger(input.dailyTargetCount??1)||(input.dailyTargetCount??1)<0) throw new AiCeoError('Check salary and target.');
     const cleanEmail = String(input.email || '').trim().toLowerCase();
@@ -398,7 +398,7 @@ export class AiCeoService {
     const rows=await AiCeoEmployeeProfile.find({agencyId,active:true}).select('email fullName managerId').lean();
     const self=rows.find(r=>r.email===cleanEmail);
     if (!self) {
-      const agency = await Agency.findById(agencyId).select('aiCeoRental').lean<any>();
+      const agency = await Agency.findById(agencyId).select('aiCeoRental productAccountType').lean<any>();
       const maxEmp = agency?.aiCeoRental?.enabled ? Number(agency.aiCeoRental.maxEmployees || 0) : 0;
       if (maxEmp > 0 && rows.length >= maxEmp) {
         throw new AiCeoError(`Employee limit (${maxEmp}) reached for this AI CEO rental plan.`, 402, 'AI_CEO_EMPLOYEE_LIMIT');
@@ -448,18 +448,16 @@ export class AiCeoService {
       teamTargetCount?: number;
     }
   ) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     const agencyObjId = new mongoose.Types.ObjectId(agencyId);
     const allActive = await AiCeoEmployeeProfile.find({ agencyId: agencyObjId, active: true }).lean();
     const leadIds = Array.isArray(input.taggedTeamLeadIds) ? input.taggedTeamLeadIds : [];
     const leadDocs = allActive.filter((e) => leadIds.includes(e._id.toString()));
-    const leadNamesLower = new Set(leadDocs.map((l) => l.fullName.toLowerCase()));
 
     // Auto-include all team members reporting to any selected Team Lead
     const teamMembersUnderLeads = allActive.filter(
       (e) =>
-        (e.managerId && leadIds.includes(e.managerId.toString())) ||
-        (e.reportingManagerName && leadNamesLower.has(e.reportingManagerName.toLowerCase()))
+        (e.managerId && leadIds.includes(e.managerId.toString()))
     );
 
     const directTagIds = Array.isArray(input.taggedEmployeeIds) ? input.taggedEmployeeIds : [];
@@ -530,7 +528,7 @@ export class AiCeoService {
       blockers?: string;
     }
   ) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     const emp = await AiCeoEmployeeProfile.findOne({
       _id: input.employeeId,
       agencyId: new mongoose.Types.ObjectId(agencyId),
@@ -602,7 +600,7 @@ export class AiCeoService {
   }
 
   static async replyToCeoStandup(agencyId: string, standupId: string, employeeReply: string) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     if(!employeeReply?.trim())throw new AiCeoError('Enter a reply.');
     const updated = await AiCeoDailyStandup.findOneAndUpdate(
       { _id: standupId, agencyId: new mongoose.Types.ObjectId(agencyId) },
@@ -614,7 +612,7 @@ export class AiCeoService {
   }
 
   static async completeTask(agencyId: string, taskId: string, outcomeNotes?: string) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     const updated = await AiCeoDailyTask.findOneAndUpdate(
       { _id: taskId, agencyId: new mongoose.Types.ObjectId(agencyId) },
       { $set: { status: 'completed', outcomeNotes, completedAt: new Date() } },
@@ -625,7 +623,7 @@ export class AiCeoService {
   }
 
   static async approveOutreachDraft(agencyId: string, draftId: string, userId: string) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     const updated = await AiCeoOutreachDraft.findOneAndUpdate(
       { _id: draftId, agencyId: new mongoose.Types.ObjectId(agencyId) },
       { $set: { status: 'approved', approvedByUserId: new mongoose.Types.ObjectId(userId), approvedAt: new Date() } },
@@ -646,7 +644,7 @@ export class AiCeoService {
       createdByName?: string;
     }
   ) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     if (!input.fromRole?.trim() || !input.nextLevelTitle?.trim() || !input.criteriaSummary?.trim()) {
       throw new AiCeoError('fromRole, nextLevelTitle, and criteriaSummary are required.', 400, 'INVALID_RULE');
     }
@@ -677,7 +675,7 @@ export class AiCeoService {
       message: string;
     }
   ) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
     if (!input.title?.trim() || !input.message?.trim()) {
       throw new AiCeoError('Announcement title and message are required.', 400, 'INVALID_ANNOUNCEMENT');
     }
@@ -709,26 +707,43 @@ export class AiCeoService {
       currentLevel?: string;
     }
   ) {
-    await this.assertEnabled();
+    await this.assertEnabled(agencyId);
+    const safePerformance: Record<string, number | string> = {};
+    const allowed = ['yearlyPositionsTarget','quarterlyPositionsTarget','monthlyPositionsTarget','positionsClosedCount',
+      'yearlyBillingTargetRupees','quarterlyBillingTargetRupees','monthlyBillingTargetRupees','billingAchievedRupees','incentivesEarnedRupees','currentLevel'];
+    for (const [key,value] of Object.entries(input || {})) {
+      if (!allowed.includes(key)) throw new AiCeoError('Unexpected performance field.',400,'INVALID_PERFORMANCE_FIELD');
+      if (key === 'currentLevel') {
+        if (typeof value !== 'string' || !value.trim() || value.length>100) throw new AiCeoError('Invalid level.');
+        safePerformance[key]=value.trim();
+      } else {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value<0) throw new AiCeoError('Invalid performance metric.');
+        safePerformance[key]=value;
+      }
+    }
+    if (!Object.keys(safePerformance).length) throw new AiCeoError('No performance fields provided.');
     const updated = await AiCeoEmployeeProfile.findOneAndUpdate(
       { _id: employeeId, agencyId: new mongoose.Types.ObjectId(agencyId), active: true },
-      { $set: input },
+      { $set: safePerformance },
       { new: true }
     );
     if (!updated) throw new AiCeoError('Employee not found.', 404, 'EMPLOYEE_NOT_FOUND');
     return updated;
   }
 
-  static async getMyGrowthDashboard(agencyId: string, userEmail?: string, employeeId?: string) {
+  static async getMyGrowthDashboard(agencyId: string, userEmail?: string, employeeId?: string, allowCompanySelection = false) {
+    await this.assertEnabled(agencyId);
     const agencyObjId = new mongoose.Types.ObjectId(agencyId);
     const today = todayIST();
     const employees = await AiCeoEmployeeProfile.find({ agencyId: agencyObjId, active: true }).lean();
-    const me =
-      (employeeId && employees.find((e) => e._id.toString() === employeeId)) ||
-      (userEmail && employees.find((e) => e.email.toLowerCase() === userEmail.toLowerCase())) ||
-      employees[0] ||
-      null;
-
+    const own = userEmail ? employees.find(e => e.email.toLowerCase() === userEmail.toLowerCase()) : undefined;
+    if (!allowCompanySelection && employeeId && (!own || String(own._id) !== employeeId)) {
+      throw new AiCeoError('Your growth profile is private to your account.', 403, 'AI_CEO_EMPLOYEE_SCOPE');
+    }
+    const me = allowCompanySelection
+      ? (employeeId ? employees.find(e => String(e._id) === employeeId) : own || employees[0]) || null
+      : own || null;
+    if (employeeId && !me) throw new AiCeoError('Employee not found.',404,'EMPLOYEE_NOT_FOUND');
     const [assignments, standups, rules, announcements] = await Promise.all([
       me
         ? AiCeoManagerAssignment.find({
@@ -781,9 +796,9 @@ export class AiCeoService {
 
     return {
       employee: me,
-      employeesList: employees.map((e) => ({ _id: e._id, fullName: e.fullName, roleTitle: e.roleTitle })),
+      employeesList: (allowCompanySelection ? employees : (me ? [me] : [])).map((e) => ({ _id: e._id, fullName: e.fullName, roleTitle: e.roleTitle })),
       allottedRequirements: assignments,
-      todayStandup: standups[0] || null,
+      todayStandup: (own && me && String(own._id) === String(me._id)) || !allowCompanySelection ? standups[0] || null : (standups[0]?.visibleToSuperior ? standups[0] : null),
       nextLevelProgress,
       announcements: visibleAnnouncements,
     };

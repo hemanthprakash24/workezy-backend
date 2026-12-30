@@ -28,7 +28,10 @@ import { postRefund } from '../services/collectionJournal.js';
 import { grantResultAddon } from '../services/resultAddon.js';
 import {
   activateMembership,
-  activateSeatMembership,
+  buildSeatMembershipTerms,
+  assertSeatMembershipPurchaseAllowed,
+  fulfillSeatMembershipPayment,
+  revokeSeatMembershipAfterRefund,
   calculateSeatMembershipPricing,
   getSeatMembershipConfig,
   membershipPlans,
@@ -42,13 +45,16 @@ import { AiCsoError } from '../services/aiChiefSales.js';
 
 const router = Router();
 const inFlightOrders = new Set<string>();
+const seatOrderInFlight = new Set<string>();
 const ORDER_TTL_MS = 30 * 60 * 1000;
 const MAX_PACKAGES = 100;
-function chiefsCheckoutMode() {return cyberCheckoutMode({...process.env,CYBER_THAD_CHECKOUT_MODE:process.env.AI_CHIEFS_CHECKOUT_MODE});}
+function itemTypeOrSeatError(itemType:unknown,err:any):boolean{return itemType==='seat_membership'&&[400,409].includes(err?.statusCode);}
+function chiefsCheckoutMode(sku?: string) {return cyberCheckoutMode({...process.env,CYBER_THAD_CHECKOUT_MODE:sku==='ai-ceo'?process.env.AI_CEO_CHECKOUT_MODE:process.env.AI_CHIEFS_CHECKOUT_MODE});}
 async function postRefundAndEntitlements(orderId:string,refundId:string,amountPaise:number,actor:string){
   return financialTransaction(async()=>{
     const result=await postRefund(orderId,refundId,amountPaise,actor);
     if(result?.itemType==='ai_chiefs_subscription'&&result.status==='refunded')await revokeAiChiefsPurchaseAfterRefund(result);
+    if(result?.itemType==='seat_membership'&&result.status==='refunded')await revokeSeatMembershipAfterRefund(result,financialSession());
     return result;
   });
 }
@@ -127,16 +133,7 @@ export async function deliverPaidOrder(
     return BillingService.creditWallet(id,paymentRecord.amountRupees,'membership','Membership '+paymentRecord.orderId);
   }
   if (itemType === 'seat_membership') {
-    const totalSeats = Number(paymentRecord.metadata?.totalSeats || 0);
-    if (!paymentRecord.paymentId || !paymentRecord.agencyId || totalSeats < 2) {
-      throw new Error('Invalid seat membership terms.');
-    }
-    return activateSeatMembership(
-      paymentRecord.agencyId.toString(),
-      totalSeats,
-      paymentRecord.paymentId,
-      financialSession()
-    );
+    return fulfillSeatMembershipPayment(paymentRecord, financialSession());
   }
   if (itemType === 'exchange_subscription') {
     const plan = String(paymentRecord.metadata?.packageType || overrides?.packageType || '') as ExchangePlanId;
@@ -267,7 +264,7 @@ router.get('/ai-chiefs/public-readiness',async(_req,res,next)=>{
   try{
     const pricing=await BillingService.getPricingSettings();
     const mode=chiefsCheckoutMode();
-    return res.json({success:true,checkoutMode:mode,products:{'ai-cso':mode!=='disabled'&&!pricing.launchControls?.pauseNewPayments,'ai-ceo':false}});
+    return res.json({success:true,checkoutMode:mode,products:{'ai-cso':mode!=='disabled'&&!pricing.launchControls?.pauseNewPayments,'ai-ceo':chiefsCheckoutMode('ai-ceo')!=='disabled'&&!pricing.launchControls?.pauseNewPayments}});
   }catch(e){next(e);}
 });
 router.get('/ai-chiefs/quote',requireAuth,async(req:AuthenticatedRequest,res,next)=>{
@@ -278,10 +275,11 @@ router.get('/ai-chiefs/quote',requireAuth,async(req:AuthenticatedRequest,res,nex
     const quote=await quoteAiChiefsPurchase(req.user.agencyId,String(req.query.sku||''),period);
     const pricing=await BillingService.getPricingSettings();
     const bill=BillingService.calculateGST(quote.amountRupees,pricing.gstRatePercent);
-    return res.json({success:true,...quote,bill,checkoutEnabled:chiefsCheckoutMode()!=='disabled'&&!pricing.launchControls?.pauseNewPayments,mode:chiefsCheckoutMode()});
+    return res.json({success:true,...quote,bill,checkoutEnabled:chiefsCheckoutMode(quote.sku)!=='disabled'&&!pricing.launchControls?.pauseNewPayments,mode:chiefsCheckoutMode(quote.sku)});
   }catch(e){if(e instanceof AiCsoError)return res.status(e.statusCode).json({success:false,message:e.message,code:e.code});next(e);}
 });
 router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  let seatOrderLock: string|undefined;
   try {
     const {
       itemType,
@@ -295,7 +293,8 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
 
     if(itemType==='ai_chiefs_subscription'){
       if(!req.user?.agencyId||req.user.role!==ROLES.AGENCY_ADMIN||req.organization?.role!=='owner')return res.status(403).json({success:false,message:'Business owner account required.'});
-      if(chiefsCheckoutMode()==='disabled'||!RazorpayService.isLiveGatewayConfigured())return res.status(503).json({success:false,message:'Standalone AI Chiefs checkout is not enabled.'});
+      if(!['ai-ceo','ai-cso'].includes(String(req.body.sku||'')))return res.status(400).json({success:false,message:'Invalid AI Chiefs product.'});
+      if(chiefsCheckoutMode(String(req.body.sku))==='disabled'||!RazorpayService.isLiveGatewayConfigured())return res.status(503).json({success:false,message:'Standalone AI Chiefs checkout is not enabled.'});
       if(req.body.policyAccepted!==true||req.body.policyVersion!=='v1.0-2026-12-15')return res.status(400).json({success:false,message:'Accept the current purchase policies.'});
     } else if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup', 'seat_membership', 'exchange_subscription'].includes(itemType)) {
       const allowedRoles =
@@ -352,6 +351,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
     }
     let resolvedItemId: string | undefined = requirementId;
     let resolvedTotalSeats: number | undefined;
+    let seatMembershipTerms: ReturnType<typeof buildSeatMembershipTerms>|undefined;
     let chiefsQuote: Awaited<ReturnType<typeof quoteAiChiefsPurchase>> | undefined;
     if (itemType === 'requirement_slots') {
       const qty = Math.floor(Number(quantity));
@@ -379,20 +379,22 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       }
       baseAmount = ScreeningCreditService.resolveScreeningPackageSpec(packageType, pricing).basePrice * quantity;
     } else if (itemType === 'seat_membership') {
+      if (!req.user?.agencyId || req.organization?.role !== 'owner') return res.status(403).json({success:false,message:'Organization owner required.'});
+      if(req.body.policyAccepted!==true||req.body.policyVersion!=='v1.0-2026-12-15')return res.status(400).json({success:false,message:'Accept the current purchase policies.'});
       const { config, gstRatePercent, enabled } = await getSeatMembershipConfig();
-      if (!enabled) {
-        return res.status(503).json({ success: false, message: 'Seat membership is not yet enabled.' });
-      }
-      const seats = Math.floor(Number(req.body?.seats || quantity || 0));
-      if (!Number.isFinite(seats) || seats < 2 || seats > config.maxOrganizationSeats) {
-        return res.status(400).json({
-          success: false,
-          message: `Seats must be between 2 and ${config.maxOrganizationSeats}.`,
-        });
-      }
-      const quote = calculateSeatMembershipPricing(seats, config, gstRatePercent);
-      baseAmount = quote.basePriceRupees;
-      resolvedTotalSeats = quote.totalSeats;
+      if (!enabled) return res.status(503).json({success:false,message:'Seat membership is not yet enabled.'});
+      const seats = Number(req.body?.seats ?? quantity ?? 0);
+      if (!Number.isSafeInteger(seats) || seats <= config.freeSeatsPerOrg || seats > config.maxOrganizationSeats) return res.status(400).json({success:false,message:'Choose a valid whole paid seat count.'});
+      const lockKey = req.user.agencyId;
+      if(seatOrderInFlight.has(lockKey))return res.status(409).json({success:false,message:'Another seat checkout is in progress.'});
+      seatOrderInFlight.add(lockKey); seatOrderLock=lockKey;
+      if(await Payment.exists({agencyId:lockKey,itemType:'seat_membership',status:{$in:['created','authorized']},expiresAt:{$gt:new Date()}}))return res.status(409).json({success:false,message:'A pending seat checkout already exists. Wait until it expires or complete verification.'});
+      await assertSeatMembershipPurchaseAllowed(lockKey,seats);
+      seatMembershipTerms=buildSeatMembershipTerms(seats,config,gstRatePercent);
+      const quote=calculateSeatMembershipPricing(seats,seatMembershipTerms.config,gstRatePercent);
+      baseAmount=quote.basePriceRupees;
+      effectiveGstRate=gstRatePercent;
+      resolvedTotalSeats=quote.totalSeats;
     } else if (itemType === 'exchange_subscription') {
       const cfg = await ExchangeService.getWorkezzy3Config();
       if (!cfg.flags.exchangeEnabled) {
@@ -467,7 +469,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       receipt: invoiceNumber,
       notes: { itemType, userId: String(req.user?.userId || '') },
     });
-    if(chiefsQuote&&gatewayOrder.mode!==(chiefsCheckoutMode()==='live'?'razorpay_live_mode':'razorpay_test_mode'))return res.status(503).json({success:false,message:'AI Chiefs gateway mode mismatch.'});
+    if(chiefsQuote&&gatewayOrder.mode!==(chiefsCheckoutMode(chiefsQuote.sku)==='live'?'razorpay_live_mode':'razorpay_test_mode'))return res.status(503).json({success:false,message:'AI Chiefs gateway mode mismatch.'});
     const orderId = gatewayOrder.id;
     const expiresAt = new Date(Date.now() + ORDER_TTL_MS);
 
@@ -486,18 +488,18 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       fulfillmentStatus: 'pending',
       expiresAt,
       invoiceNumber,
-      ...((acceptedPolicyVersion || (chiefsQuote && req.body.policyVersion))
+      ...((acceptedPolicyVersion || ((chiefsQuote||seatMembershipTerms) && req.body.policyVersion))
         ? { acceptedPolicyVersion: String(acceptedPolicyVersion || req.body.policyVersion).slice(0, 60), acceptedPoliciesAt: new Date() }
         : {}),
       metadata: {
         quantity,
         ...(isPackage ? { paidPackageCount: quantity } : {}),
-        ...(resolvedTotalSeats ? { totalSeats: resolvedTotalSeats } : {}),
+        ...(resolvedTotalSeats ? { totalSeats: resolvedTotalSeats, seatMembershipTerms } : {}),
         packageType,
         requirementId,
         scopeSource,
         gatewayMode: gatewayOrder.mode,
-        ...(chiefsQuote?{sku:chiefsQuote.sku,period:chiefsQuote.period,months:chiefsQuote.months}:{}),
+        ...(chiefsQuote?{sku:chiefsQuote.sku,period:chiefsQuote.period,months:chiefsQuote.months,maxEmployees:chiefsQuote.maxEmployees}:{}),
       },
     });
 
@@ -530,8 +532,9 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
     if (err instanceof RazorpayUnavailableError) {
       return res.status(503).json({ success: false, error: err.message, message: err.message });
     }
+    if(itemTypeOrSeatError(req.body?.itemType,err))return res.status(err.statusCode).json({success:false,message:err.message});
     next(err);
-  }
+  } finally { if(seatOrderLock)seatOrderInFlight.delete(seatOrderLock); }
 });
 
 // 2. Verify Razorpay Payment Signature and Fulfill Service

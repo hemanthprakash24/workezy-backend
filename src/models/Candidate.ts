@@ -260,11 +260,11 @@ const CandidateSchema = new Schema<ICandidate>(
       profileVisibility: {
         type: String,
         enum: ['public_to_agencies', 'confidential_anonymous', 'private'],
-        default: 'public_to_agencies',
+        default: 'private',
       },
       allowResumeSharing: {
         type: Boolean,
-        default: true,
+        default: false,
       },
       allowInternalAutoApply: {
         type: Boolean,

@@ -762,6 +762,7 @@ router.post('/login', async (req, res, next) => {
       candidateId = cand?._id.toString();
     }
 
+    const businessAccount = user.agencyId ? await Agency.findById(user.agencyId).select('productAccountType').lean() : null;
     const token = generateToken({
       userId: user._id.toString(),
       email: user.email,
@@ -780,6 +781,7 @@ router.post('/login', async (req, res, next) => {
         fullName: user.fullName,
         role: user.role,
         agencyId: user.agencyId,
+        productAccountType: businessAccount?.productAccountType || (user.agencyId?'hiresmart':undefined),
         candidateId,
       },
     });

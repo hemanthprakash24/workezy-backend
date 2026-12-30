@@ -7,6 +7,8 @@ import { generateToken } from '../utils/jwt.js';
 import { signCustomerToken } from '../services/cyberCustomer.js';
 import { CyberAuditLog, CyberTerm } from '../services/cyberLicensing.js';
 import { Subscription } from '../models/Subscription.js';
+import { Agency } from '../models/Agency.js';
+import { AiCsoWorkspace } from '../services/aiChiefSales.js';
 import {
   PackageValidationError,
   WorkezzyPackage,
@@ -58,7 +60,7 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
       const items = [
         { division: 'cybershield' as const, serviceCode: 'cs_business', label: 'CyberShield Business', quantity: 2, regularPricePaise: 500000 },
         { division: 'cybershield' as const, serviceCode: 'cs_endpoint', label: 'Endpoint Add-on', quantity: 1, regularPricePaise: 200000 },
-        { division: 'ai_chiefs' as const, serviceCode: 'ai_ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 800000 },
+        { division: 'ai_chiefs' as const, serviceCode: 'ac-ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 800000 },
       ];
       // Total regular: (500000*2 + 200000) + 800000 = 1,200,000 + 800,000 = 2,000,000 paise
       // Discounted selling price: 1,500,000 paise (25% off)
@@ -116,8 +118,8 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
         packageName: 'Cyber + AI CEO Bundle',
         shortDescription: 'Security + Executive AI',
         items: [
-          { division: 'cybershield', serviceCode: 'cs_pro', label: 'CyberShield Pro', quantity: 1, regularPricePaise: 100000 },
-          { division: 'ai_chiefs', serviceCode: 'ai_ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 },
+          { division: 'cybershield', serviceCode: 'cs-personal', label: 'CyberShield Pro', quantity: 1, regularPricePaise: 100000 },
+          { division: 'ai_chiefs', serviceCode: 'ac-ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 },
         ],
         billingPeriod: 'annual',
         discountedSellingPricePaise: 150000,
@@ -181,7 +183,7 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
         .send({
           packageName: 'Free CyberShield',
           items: [
-            { division: 'cybershield', serviceCode: 'cs_free', label: 'CyberShield', quantity: 1, regularPricePaise: 99900 },
+            { division: 'cybershield', serviceCode: 'cs-personal', label: 'CyberShield', quantity: 1, regularPricePaise: 99900 },
           ],
           discountedSellingPricePaise: 0,
         });
@@ -197,7 +199,7 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
           packageName: 'Visible Valid Package',
           status: 'published',
           commercialApproved: true,
-          items: [{ division: 'ai_chiefs', serviceCode: 'ai_ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 }],
+          items: [{ division: 'ai_chiefs', serviceCode: 'ac-ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 }],
           totalRegularPricePaise: 100000,
           discountedSellingPricePaise: 80000,
           discountAmountPaise: 20000,
@@ -211,7 +213,7 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
           packageName: 'Draft Package',
           status: 'draft',
           commercialApproved: true,
-          items: [{ division: 'ai_chiefs', serviceCode: 'ai_ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 }],
+          items: [{ division: 'ai_chiefs', serviceCode: 'ac-ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 }],
           totalRegularPricePaise: 100000,
           discountedSellingPricePaise: 80000,
           discountAmountPaise: 20000,
@@ -223,7 +225,7 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
           packageName: 'Unapproved Package',
           status: 'published',
           commercialApproved: false,
-          items: [{ division: 'ai_chiefs', serviceCode: 'ai_ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 }],
+          items: [{ division: 'ai_chiefs', serviceCode: 'ac-ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 }],
           totalRegularPricePaise: 100000,
           discountedSellingPricePaise: 80000,
           discountAmountPaise: 20000,
@@ -235,7 +237,7 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
           packageName: 'Expired Package',
           status: 'published',
           commercialApproved: true,
-          items: [{ division: 'ai_chiefs', serviceCode: 'ai_ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 }],
+          items: [{ division: 'ai_chiefs', serviceCode: 'ac-ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 100000 }],
           totalRegularPricePaise: 100000,
           discountedSellingPricePaise: 80000,
           discountAmountPaise: 20000,
@@ -345,7 +347,7 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
         commercialApproved: true,
         items: [
           { division: 'cybershield', serviceCode: 'cybershield_business', label: 'CyberShield Business', quantity: 1, regularPricePaise: 1000000, limits: { devices: 25 } },
-          { division: 'ai_chiefs', serviceCode: 'ai_ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 500000, limits: { seats: 5 } },
+          { division: 'ai_chiefs', serviceCode: 'ac-ceo', label: 'AI CEO', quantity: 1, regularPricePaise: 500000, limits: { seats: 5 } },
         ],
         billingPeriod: 'annual',
         totalRegularPricePaise: 1500000,
@@ -386,7 +388,7 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
       expect(myProducts.body.activeDivisions.sort()).toEqual(['ai_chiefs', 'cybershield']);
       expect(myProducts.body.activeDivisions).not.toContain('hiresmart');
       const serviceCodes = myProducts.body.entitlements.map((e: any) => e.serviceCode);
-      expect(serviceCodes).toEqual(['cybershield_business', 'ai_ceo']);
+      expect(serviceCodes).toEqual(['cybershield_business', 'ac-ceo']);
       expect(serviceCodes).not.toContain('ai_cso');
       expect(serviceCodes).not.toContain('hiresmart');
     });
@@ -502,5 +504,51 @@ describe('Dynamic Workezzy Package Engine & Multi-Division Entitlements', () => 
       expect(freshIndivSub?.isActive).toBe(true);
       expect(freshCyberTerm?.revoked).toBe(false);
     });
+  });
+  it('validates immutable server SKU and typed entitlement, publishes and quotes without starting checkout',async()=>{
+    const token=superAdminToken();
+    const item={division:'ai_chiefs',serviceCode:'ac-cso',label:'Tamper label',quantity:1,regularPricePaise:399900,limits:{devices:999,workspaces:999}};
+    const payload={packageCode:'verified-cso-test',packageName:'CSO Review',items:[item],billingPeriod:'monthly',discountedSellingPricePaise:350000,commercialApproved:true};
+    const bad=await request(app).post('/api/packages/admin').set('Authorization','Bearer '+token).send({...payload,items:[{...item,serviceCode:'unknown'}]});
+    expect(bad.status).toBe(400);
+    const created=await request(app).post('/api/packages/admin').set('Authorization','Bearer '+token).send(payload);
+    expect(created.status).toBe(201);
+    expect(created.body.package.items[0].limits).toEqual({workspaces:1});
+    expect(created.body.package.items[0].label).toBe('AI Chief Sales Officer');
+    const id=String(created.body.package._id);
+    const denied=await request(app).get('/api/packages/admin').set('Authorization','Bearer '+agencyAdminToken());
+    expect(denied.status).toBe(403);
+    const admin=await request(app).get('/api/packages/admin').set('Authorization','Bearer '+token);
+    expect(admin.body.packages.some((p:any)=>p._id===id)).toBe(true);
+    expect((await request(app).get('/api/packages/public')).body.packages).toHaveLength(0);
+    expect((await request(app).put('/api/packages/admin/'+id).set('Authorization','Bearer '+token).send({packageCode:'changed-code'})).status).toBe(400);
+    expect((await request(app).post('/api/packages/admin/'+id+'/publish').set('Authorization','Bearer '+token)).status).toBe(200);
+    const q=await request(app).get('/api/packages/public/'+id+'/quote');
+    expect(q.status).toBe(200);
+    expect(q.body.quote.checkoutAvailable).toBe(false);
+    expect(q.body.quote.totalPayablePaise).toBe(413000);
+    expect((await request(app).post('/api/packages/checkout')).status).toBe(503);
+    expect(await WorkezzyPackageSubscription.countDocuments({packageId:id})).toBe(0);
+    expect((await request(app).post('/api/packages/admin/'+id+'/archive').set('Authorization','Bearer '+token)).status).toBe(200);
+    expect((await request(app).get('/api/packages/public/'+id+'/quote')).status).toBe(404);
+  });
+
+  it('uses active product account grants, not generic agency role, for standalone AI Chiefs',async()=>{
+    const unique=String(new mongoose.Types.ObjectId());
+    const agency=await Agency.create({name:'Synthetic AI Chiefs',officialEmail:unique+'@example.test',phone:'0000000000',city:'Test',productAccountType:'ai_chiefs_only'});
+    const token=agencyAdminToken(String(agency._id));
+    let status=await request(app).get('/api/packages/my-products').set('Authorization','Bearer '+token);
+    expect(status.status).toBe(200);
+    expect(status.body.activeProducts).toEqual([]);
+    await AiCsoWorkspace.create({agencyId:agency._id,companyName:'Synthetic AI Chiefs',annualRevenueTargetPaise:0,subscriptionStatus:'active',active:true,subscriptionExpiresAt:new Date(Date.now()+86400000)});
+    status=await request(app).get('/api/packages/my-products').set('Authorization','Bearer '+token);
+    expect(status.status).toBe(200);
+    expect(status.body.activeProducts.map((p:any)=>p.productCode)).toEqual(['ai-cso']);
+    await AiCsoWorkspace.updateOne({agencyId:agency._id},{$set:{subscriptionExpiresAt:new Date(Date.now()-1000)}});
+    status=await request(app).get('/api/packages/my-products').set('Authorization','Bearer '+token);
+    expect(status.body.activeProducts).toEqual([]);
+    await Agency.findByIdAndUpdate(agency._id,{productAccountType:'hiresmart'});
+    status=await request(app).get('/api/packages/my-products').set('Authorization','Bearer '+token);
+    expect(status.body.activeProducts.map((p:any)=>p.productCode)).toEqual(['hiresmart']);
   });
 });

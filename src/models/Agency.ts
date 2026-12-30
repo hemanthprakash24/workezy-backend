@@ -21,9 +21,12 @@ export interface IAgency extends Document {
     teamLeadFeatures?: string[];
     userOverrides?: Record<string, string[]>;
   };
+  productAccountType?: 'hiresmart' | 'ai_chiefs_only';
   aiCeoRental?: {
     enabled: boolean;
     standaloneOnly?: boolean;
+    paymentManaged?: boolean;
+    latestOrderId?: string | null;
     planName?: string;
     monthlyPriceRupees?: number;
     maxEmployees?: number;
@@ -109,9 +112,12 @@ const AgencySchema = new Schema<IAgency>(
       },
       userOverrides: { type: Schema.Types.Mixed, default: {} },
     },
+    productAccountType: { type: String, enum: ['hiresmart','ai_chiefs_only'], default: 'hiresmart' },
     aiCeoRental: {
       enabled: { type: Boolean, default: false },
       standaloneOnly: { type: Boolean, default: false },
+      paymentManaged: { type: Boolean, default: false },
+      latestOrderId: { type: String, default: null, select: false },
       planName: { type: String, default: 'AI CEO Standalone' },
       monthlyPriceRupees: { type: Number, default: 0, min: 0 },
       maxEmployees: { type: Number, default: 50, min: 1 },

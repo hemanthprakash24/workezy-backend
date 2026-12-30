@@ -39,8 +39,7 @@ export class CandidateMonetizationService {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + cfg.resumeProValidityDays * 86400000);
 
-    const [pdfUnlock, customizations, applications] = await Promise.all([
-      EntitlementLedgerService.grantEntitlement(
+    const pdfUnlock = await EntitlementLedgerService.grantEntitlement(
         {
           productCode: 'resume_pro_199',
           category: 'candidate_resume_pro',
@@ -56,8 +55,8 @@ export class CandidateMonetizationService {
           expiresAt: undefined,
         },
         session
-      ),
-      EntitlementLedgerService.grantEntitlement(
+      );
+    await EntitlementLedgerService.grantEntitlement(
         {
           productCode: 'resume_pro_199',
           category: 'candidate_resume_pro',
@@ -72,8 +71,8 @@ export class CandidateMonetizationService {
           expiresAt,
         },
         session
-      ),
-      EntitlementLedgerService.grantEntitlement(
+      );
+    await EntitlementLedgerService.grantEntitlement(
         {
           productCode: 'resume_pro_199',
           category: 'candidate_resume_pro',
@@ -88,8 +87,7 @@ export class CandidateMonetizationService {
           expiresAt,
         },
         session
-      ),
-    ]);
+      );
 
     return {
       alreadyGranted: pdfUnlock.alreadyGranted,
@@ -143,8 +141,7 @@ export class CandidateMonetizationService {
       );
     }
 
-    await Promise.all([
-      EntitlementLedgerService.grantEntitlement(
+    await EntitlementLedgerService.grantEntitlement(
         {
           productCode: 'career_intelligence_699',
           category: 'candidate_career_apply',
@@ -158,8 +155,8 @@ export class CandidateMonetizationService {
           validFrom: startDate,
         },
         session
-      ),
-      EntitlementLedgerService.grantEntitlement(
+      );
+    await EntitlementLedgerService.grantEntitlement(
         {
           productCode: 'career_intelligence_699',
           category: 'candidate_career_apply',
@@ -174,8 +171,8 @@ export class CandidateMonetizationService {
           expiresAt: expiresDate,
         },
         session
-      ),
-      EntitlementLedgerService.grantEntitlement(
+      );
+    await EntitlementLedgerService.grantEntitlement(
         {
           productCode: 'career_intelligence_699',
           category: 'candidate_career_apply',
@@ -190,17 +187,15 @@ export class CandidateMonetizationService {
           expiresAt: expiresDate,
         },
         session
-      ),
-    ]);
+      );
 
     await Candidate.updateOne(
       { _id: candidateId },
       {
         $set: {
           hasActiveJobAssist: true,
-          jobAssistExpiresAt: expiresDate,
-          'consent.allowInternalAutoApply': true,
         },
+        $max: { jobAssistExpiresAt: expiresDate },
       },
       session ? { session } : undefined
     );

@@ -7,6 +7,7 @@ import { Organization,Invitation,MembershipPeriod } from '../models/Organization
 import { Agency } from '../models/Agency.js';
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { SystemSettings } from '../models/SystemSettings.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { activateMembership,createWithinCapacity } from '../services/organizationService.js';
 import { NotificationDeliveryService } from '../services/notificationDeliveryService.js';
@@ -23,6 +24,7 @@ beforeAll(async()=>{
   vi.stubEnv('ORGANIZATION_TEAMS_ENABLED','true');
   vi.stubEnv('ACTIVE_REQUIREMENT_LIMIT_STARTER','1');
   vi.spyOn(UpstashRedisService,'get').mockResolvedValue(null);
+  vi.spyOn(UpstashRedisService,'set').mockResolvedValue(true);
   await mongoose.connect(isolatedDatabase('workezzy_rehearsal_org'));
   await Promise.all([Agency.init(),User.init(),Organization.init(),MembershipPeriod.init(),Invitation.init(),AuditLog.init(),JobRequirement.init()]);
   const agency=await Agency.create(agencyData);
@@ -42,6 +44,18 @@ describe('isolated organization replica',()=>{
     expect(await Organization.countDocuments()).toBe(1);
     expect((await Agency.findById(agencyId))?.walletBalanceRupees).toBe(0);
   },25000);
+  it('quotes current configured price for the owner and observes payment pause',async()=>{
+    await SystemSettings.create({});
+    const review=()=>request(app).get('/membership/quote?seats=2').set('Authorization','Bearer '+ownerToken);
+    const quote=await review().expect(200);
+    expect(quote.body).toMatchObject({checkoutEnabled:true,quote:{totalSeats:2,paidSeats:1,basePriceRupees:449,totalPayableRupees:529.82}});
+    const mismatch=await request(app).get('/membership/quote?seats=3').set('Authorization','Bearer '+ownerToken).expect(200);
+    expect(mismatch.body).toMatchObject({checkoutEnabled:false,blockedReason:expect.stringContaining('current paid period')});
+    await SystemSettings.updateOne({},{$set:{'launchControls.pauseNewPayments':true}});
+    expect((await review().expect(200)).body).toMatchObject({checkoutEnabled:false,blockedReason:expect.stringContaining('paused')});
+    await SystemSettings.updateOne({},{$set:{'launchControls.pauseNewPayments':false}});
+    await request(app).get('/membership/quote?seats=2.5').set('Authorization','Bearer '+ownerToken).expect(400);
+  });
   it('does not extend seats twice on payment replay',async()=>{
     const replay=await mongoose.connection.transaction(session=>activateMembership(agencyId,'starter','synthetic-payment',session));
     expect(replay).toBe(false);

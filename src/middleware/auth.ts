@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { ROLES } from '../config/constants.js';
 import { verifyToken, TokenPayload } from '../utils/jwt.js';
 import { User } from '../models/User.js';
+import { Agency } from '../models/Agency.js';
 import { Organization } from '../models/Organization.js';
 import { resolveOrganizationAccess } from '../services/organizationService.js';
 import { CandidateMatch } from '../models/CandidateMatch.js';
@@ -145,6 +146,19 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
         if (!access) return res.status(403).json({ success: false, message: 'Inactive organization membership.' });
         req.organization = access;
         const path = req.originalUrl.split('?')[0].toLowerCase();
+
+        const tenant = await Agency.findById(payload.agencyId).select('productAccountType').lean();
+        if (tenant?.productAccountType === 'ai_chiefs_only') {
+          const method=req.method.toUpperCase();
+          // Explicit product/account surface allowlist; no HireSmart recruiting, wallet, CV or exchange APIs.
+          const allowed = /^\/api\/(ai-ceo|ai-cso|auth)(\/|$)/.test(path) ||
+            /^\/api\/payments\/(ai-chiefs\/quote|history|verify|verify-payment|order-status\/[^/]+|[^/]+\/receipt|refund-requests)$/.test(path) ||
+            (method==='POST' && path==='/api/payments/create-order' && req.body?.itemType==='ai_chiefs_subscription') ||
+            (method==='GET' && (path==='/api/organization'||path==='/api/packages/my-products')) ||
+            (method==='POST' && path==='/api/organization/appeal');
+          if(!allowed)return res.status(403).json({success:false,code:'PRODUCT_ACCESS_RESTRICTED',
+            message:'This account is exclusively for AI Chiefs. HireSmart and its paid features are separate products.'});
+        }
         const permissions = access.permissions;
         const financial = /^\/api\/(payments|agency\/(credits-summary|wallet|slots))(\/|$)/.test(path);
         const recruiting = /^\/api\/(requirements|jobs|agency|candidates)(\/|$)/.test(path);

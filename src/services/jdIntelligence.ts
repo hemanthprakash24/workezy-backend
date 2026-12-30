@@ -3594,33 +3594,8 @@ export class JDIntelligenceService {
       addSkillIfUnique(ip);
     }
 
-    // Fallback if no skills matched at all: never inject an unrelated domain sampleTitle (e.g. "Cybersecurity Specialist")
-    if (skills.length === 0) {
-      const defaultMandatoryRule = explicitCurrentProject
-        ? MATCH_RULES.MANDATORY_CURRENT_PROJECT
-        : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
-      const roleFallback = this.extractJobTitle('', jdText, sections, domain).normalizedTitle || 'Core Role Competency';
-      addSkillIfUnique({
-        skillName: roleFallback,
-        normalizedSkillName: roleFallback.toLowerCase(),
-        matchRule: defaultMandatoryRule,
-        minYearsExperience: null,
-        weight: 10,
-        synonyms: [],
-        rawSnippet: roleFallback,
-        section: 'requirements',
-      });
-    } else if (!skills.some((s) => s.matchRule.startsWith('mandatory'))) {
-      // Ensure at least the primary extracted skill is mandatory when no explicit Must-Have list existed
-      const primary = skills.find((s) => s.section === 'requirements') || skills[0];
-      if (primary) {
-        primary.matchRule = explicitCurrentProject
-          ? MATCH_RULES.MANDATORY_CURRENT_PROJECT
-          : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
-        primary.weight = Math.max(primary.weight, 9);
-      }
-    }
-
+    // No fabricated skill or mandatory rule when the source supplied no usable competency.
+    // The existing review gate handles empty or unconfirmed extraction explicitly.
     return skills;
   }
 
@@ -3706,7 +3681,7 @@ export class JDIntelligenceService {
     };
 
     for (const line of lines) {
-      const mandHeader = line.match(/^(?:must\s+have\s+skills?|mandatory\s+skills?|required\s+skills?|core\s+skills?)\s*:\s*(.*)$/i);
+      const mandHeader = line.match(/^(?:must\s+have\s+skills?|mandatory\s+skills?|required\s+skills?|core\s+skills?)(?:\s*\((?:current\s+projects?\s+only|current\s+(?:or|and\/or)\s+previous(?:\s+projects?)?)\))?\s*:\s*(.*)$/i);
       if (mandHeader) {
         currentHeaderMode = 'mandatory';
         if (mandHeader[1]) splitAndPush(mandHeader[1], true);
@@ -4055,7 +4030,7 @@ export class JDIntelligenceService {
   }
 
   private static hasExplicitCurrentProjectConstraint(text: string): boolean {
-    return /\b(in\s+(?:their|the|your)?\s*current\s+project|currently\s+working\s+(?:on|with|in)|present\s+project|current\s+engagement|most\s+recent\s+project\s+only)\b/i.test(
+    return /\b(in\s+(?:their|the|your)?\s*current\s+projects?|currently\s+working\s+(?:on|with|in)|present\s+projects?\s+only|current\s+projects?\s+only|current\s+engagement\s+only|most\s+recent\s+projects?\s+only)\b/i.test(
       text
     );
   }
@@ -4669,6 +4644,30 @@ export class JDIntelligenceService {
         }
       }
 
+      // Current-project-only gates must be grounded in this skill's own clause or explicit skill-list header.
+      // A single current-project requirement must never silently constrain unrelated mandatory skills.
+      if (sk.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT || sk.matchRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS) {
+        const names = [sk.skillName, ...(sk.synonyms || [])].filter((name) => name.length >= 2);
+        const mentions = (clause: string) => names.some((name) => new RegExp(`(^|[^a-zA-Z0-9+#.])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^a-zA-Z0-9+#.])`, 'i').test(clause));
+        const allowsPrior = /\b(?:current\s*(?:projects?\s*)?(?:or|and\/or)\s*(?:previous|prior|past)|(?:previous|prior|past)\s*(?:projects?\s*)?(?:or|and\/or)\s*current|(?:previous|prior|past)\s+projects?\s+(?:accepted|allowed|acceptable))\b/i;
+        let headerCurrentOnly = false;
+        let scopedCurrentOnly = false;
+        let scopedAllowsPrevious = false;
+        for (const line of cleanJdText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+          if (/^(?:must\s+have|mandatory|required|core)\s+skills?\b/i.test(line)) {
+            headerCurrentOnly = this.hasExplicitCurrentProjectConstraint(line) && !allowsPrior.test(line);
+          } else if (/^(?:preferred|optional|nice\s+to\s+have|good\s+to\s+have|responsibilities|summary|education|experience|benefits|qualification)\b/i.test(line) || !/^[\-*\u2022\d.)]/.test(line)) {
+            headerCurrentOnly = false;
+          }
+          for (const clause of line.split(/\s*;\s*|\s+but\s+|\s+whereas\s+|(?<=[!?])\s+/i)) {
+            if (!mentions(clause)) continue;
+            if (allowsPrior.test(clause)) scopedAllowsPrevious = true;
+            else if (headerCurrentOnly || this.hasExplicitCurrentProjectConstraint(clause)) scopedCurrentOnly = true;
+          }
+        }
+        sk.matchRule = scopedCurrentOnly && !scopedAllowsPrevious ? MATCH_RULES.MANDATORY_CURRENT_PROJECT : MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS;
+      }
+
       // Bind sentence-scoped minimum years (e.g. "At least 3 years of experience building and managing microservices")
       if (sk.minYearsExperience === null || sk.minYearsExperience === undefined) {
         const expSent = allSentences.find((sent) => {
@@ -4693,7 +4692,7 @@ export class JDIntelligenceService {
 
     // 3. Disjunctive OR-group consolidation (e.g. "Thrift or gRPC", "Grafana, Kibana, Prometheus, Splunk, or Graphite")
     const removeIndices = new Set<number>();
-    const orListSentences = reqSentences.filter((s) => /\bor\b/i.test(s));
+    const orListSentences = reqSentences.filter((s) => /\bor\b/i.test(s) && !/\b(?:current\s*(?:projects?\s*)?or\s*(?:previous|prior|past)|(?:previous|prior|past)\s*(?:projects?\s*)?or\s*current)\b/i.test(s));
     for (const sent of orListSentences) {
       // Find clauses with "... X or Y" / "such as A, B, or C"
       const orSegmentMatch = sent.match(/(?:such\s+as\s+)?([A-Za-z0-9+#.\-/,\s]{2,120}\s+or\s+[A-Za-z0-9+#.\-/\s]{2,40})/i);

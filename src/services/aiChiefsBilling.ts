@@ -3,9 +3,10 @@ import { Agency } from '../models/Agency.js';
 import type { IPayment } from '../models/Payment.js';
 import { AiCsoError, AiCsoWorkspace, getPricingConfig } from './aiChiefSales.js';
 import { financialSession } from './financialTransaction.js';
+import {quoteAiCeoPurchase,fulfillAiCeoPurchase,revokeAiCeoPurchaseAfterRefund} from './aiCeoBilling.js';
 
 export type AiChiefPeriod = 'monthly' | 'annual';
-export type AiChiefQuote = { amountRupees: number; sku: 'ai-cso'; period: AiChiefPeriod; months: 1 | 12 };
+export type AiChiefQuote = { amountRupees: number; sku: 'ai-cso' | 'ai-ceo'; period: AiChiefPeriod; months: 1 | 12; maxEmployees?:number };
 
 function validPeriod(period: unknown): period is AiChiefPeriod {
   return period === 'monthly' || period === 'annual';
@@ -30,15 +31,13 @@ export function paidTermExpiry(previous: Date | null | undefined, months: 1 | 12
   return end;
 }
 
-// AI CEO paid launch remains fail-closed: no authoritative global pricing or complete entitlement/role gating.
-function assertSku(sku: string): asserts sku is 'ai-cso' {
-  if (sku === 'ai-ceo') throw new AiCsoError('AI CEO paid checkout is not available yet.', 503, 'AI_CEO_CHECKOUT_NOT_READY');
-  if (sku !== 'ai-cso') throw new AiCsoError('Unknown AI Chiefs product.', 400, 'INVALID_PRODUCT');
+function assertSku(sku:string): asserts sku is 'ai-cso'|'ai-ceo' {
+  if(sku!=='ai-cso' && sku!=='ai-ceo')throw new AiCsoError('Unknown AI Chiefs product.',400,'INVALID_PRODUCT');
 }
-
 export async function quoteAiChiefsPurchase(agencyId: string, sku: string, period: AiChiefPeriod): Promise<AiChiefQuote> {
   assertSku(sku);
   if (!validPeriod(period) || !mongoose.Types.ObjectId.isValid(agencyId)) throw new AiCsoError('Invalid billing period or business account.', 400, 'INVALID_ORDER');
+  if(sku==='ai-ceo')return quoteAiCeoPurchase(agencyId,period);
   const agency = await Agency.findById(agencyId).select('verificationStatus').lean();
   if (!agency || agency.verificationStatus === 'rejected') throw new AiCsoError('Business account is not eligible.', 403, 'AGENCY_NOT_ELIGIBLE');
   const workspace = await AiCsoWorkspace.findOne({ agencyId }).lean();
@@ -66,6 +65,7 @@ export async function fulfillAiChiefsPurchase(payment: IPayment) {
       rupeesAsPaise(payment.amountRupees) + Math.round(payment.gstAmountRupees * 100) !== rupeesAsPaise(payment.totalAmountRupees)) {
     throw new AiCsoError('Invalid captured AI Chiefs payment.', 400, 'INVALID_PAYMENT');
   }
+  if(sku==='ai-ceo')return fulfillAiCeoPurchase(payment);
   const session = financialSession();
   const agency = await Agency.findById(agencyId).select('name verificationStatus').session(session || null).lean();
   if (!agency || agency.verificationStatus === 'rejected') throw new AiCsoError('Business account is not eligible.', 403, 'AGENCY_NOT_ELIGIBLE');
@@ -112,6 +112,7 @@ export async function revokeAiChiefsPurchaseAfterRefund(payment: IPayment) {
       rupeesAsPaise(payment.refundedAmountRupees) !== rupeesAsPaise(payment.totalAmountRupees)) {
     throw new AiCsoError('Verified full AI Chiefs refund required.', 400, 'INVALID_REFUND');
   }
+  if(sku==='ai-ceo')return revokeAiCeoPurchaseAfterRefund(payment);
   const session = financialSession();
   const workspace = await AiCsoWorkspace.findOne({ agencyId }).select('+subscriptionOrderIds +subscriptionPaidTerms +subscriptionLatestOrderId').session(session || null).lean();
   const term = workspace?.subscriptionPaidTerms?.find(t => t.orderId === payment.orderId);

@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { ROLES } from '../config/constants.js';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +20,12 @@ import {
 import { recordCyberAudit } from '../services/cyberLicensing.js';
 import { CyberCheckoutError, cyberCheckoutMode, quoteCyberPurchase, createCyberOrder, verifyCyberOrder, getCyberOrderStatus, isCyberCustomerActive } from '../services/cyberCustomerBilling.js';
 
+import { createCyberDevicePairing, activateCyberDevice, heartbeatCyberDevice, revokeCyberDevice, publicCyberDevice, getEffectiveDeviceLimit } from '../services/cyberCustomerDevices.js';
+
 const router = Router();
+router.use('/customer',(_req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
+const customerAuthLimit=rateLimit({windowMs:15*60_000,limit:30,standardHeaders:true,legacyHeaders:false});
+const pairingRateLimit=rateLimit({windowMs:60_000,limit:30,standardHeaders:true,legacyHeaders:false});
 
 function getCustomerFromReq(req: Request) {
   const header = req.headers.authorization || '';
@@ -41,7 +47,7 @@ router.get('/public/catalog', (_req: Request, res: Response) => {
   });
 });
 
-router.post('/customer/register', async (req: Request, res: Response) => {
+router.post('/customer/register', customerAuthLimit, async (req: Request, res: Response) => {
   try {
     const body = z.strictObject({
       email: z.string().trim().email(),
@@ -81,7 +87,7 @@ router.post('/customer/register', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/customer/login', async (req: Request, res: Response) => {
+router.post('/customer/login', customerAuthLimit, async (req: Request, res: Response) => {
   try {
     const body = z.strictObject({
       email: z.string().trim().email(),
@@ -123,8 +129,8 @@ router.get('/customer/dashboard', async (req: Request, res: Response) => {
     accountType: customer.accountType,
     subscriptionStatus: customer.subscriptionStatus,
     planCode: customer.planCode,
-    deviceLimit: customer.deviceLimit,
-    devices: customer.devices,
+    deviceLimit: getEffectiveDeviceLimit(customer),
+    devices: customer.devices.map(device=>publicCyberDevice(device)),
     familyMembersCount, // Privacy: never returns family members' private activity
     annualExpiresAt: customer.annualExpiresAt || null,
   });
@@ -178,27 +184,34 @@ router.get('/customer/checkout/orders/:orderId', async(req:Request,res:Response)
 router.post('/customer/devices', async (req: Request, res: Response) => {
   const auth = getCustomerFromReq(req);
   if (!auth) return res.status(401).json({ message: 'Authentication required.' });
-  const customer = await CyberCustomerAccount.findById(auth.cyberCustomerId);
-  if (!customer || !isCyberCustomerActive(customer)) {
-    return res.status(403).json({ message: 'An active paid Cyber THaD subscription is required.' });
-  }
-  if(customer.accountType==='family_member'){
-    const sponsor=await CyberCustomerAccount.findById(customer.invitedByCustomerId).lean();
-    if(!sponsor||!isCyberCustomerActive(sponsor))return res.status(403).json({message:'Sponsoring family subscription is inactive.'});
-  }
-  const body = z.strictObject({
-    label: z.string().trim().min(1).max(80),
-    kind: z.enum(['mobile', 'computer']),
-  }).parse(req.body);
-  if (customer.devices.length >= customer.deviceLimit) {
-    return res.status(409).json({ message: 'Device limit reached for current paid plan.' });
-  }
-  const deviceId = randomUUID();
-  customer.devices.push({ id: deviceId, label: body.label, kind: body.kind, enrolledAt: new Date() });
-  await customer.save();
-  return res.status(201).json({ deviceId });
+  try {
+    const body=z.strictObject({label:z.string().trim().min(1).max(80),kind:z.enum(['mobile','computer'])}).parse(req.body);
+    return res.status(201).json(await createCyberDevicePairing(auth.cyberCustomerId,body));
+  } catch(e) { return replyCheckoutError(res,e); }
 });
-
+router.post('/customer/device-activation', pairingRateLimit, async(req:Request,res:Response)=>{
+  try {
+    const body=z.strictObject({pairingCode:z.string().regex(/^[A-Za-z0-9_-]{43}$/),platform:z.enum(['android','windows','macos','linux']),consent:z.literal(true)}).parse(req.body);
+    return res.status(201).json(await activateCyberDevice(body.pairingCode,body.platform));
+  } catch(e){return replyCheckoutError(res,e);}
+});
+router.post('/customer/devices/:deviceId/heartbeat',async(req:Request,res:Response)=>{
+  try {
+    const credential=(req.headers.authorization||'').replace(/^Bearer /,'');
+    const deviceId=z.string().uuid().parse(req.params.deviceId);
+    if(!/^[A-Za-z0-9_-]{43}$/.test(credential))return res.status(401).json({message:'Device credential required.'});
+    z.strictObject({}).parse(req.body);
+    return res.json(await heartbeatCyberDevice(deviceId,credential));
+  } catch(e){return replyCheckoutError(res,e);}
+});
+router.delete('/customer/devices/:deviceId',async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Authentication required.'});
+  try {
+    await revokeCyberDevice(auth.cyberCustomerId,z.string().uuid().parse(req.params.deviceId));
+    return res.json({removed:true});
+  } catch(e){return replyCheckoutError(res,e);}
+});
 router.post('/customer/family/invite', async (req: Request, res: Response) => {
   const auth = getCustomerFromReq(req);
   if (!auth) return res.status(401).json({ message: 'Authentication required.' });
@@ -212,8 +225,8 @@ router.post('/customer/family/invite', async (req: Request, res: Response) => {
   const count = await CyberCustomerAccount.countDocuments({ familyGroupId: admin.familyGroupId });
   if (count >= admin.memberLimit) return res.status(409).json({ message: 'Family member limit reached.' });
 
-  member.invitedByCustomerId = String(admin._id);
-  await member.save();
+  const invited=await CyberCustomerAccount.updateOne({_id:member._id,accountType:'family_member',familyGroupId:{$exists:false},$or:[{invitedByCustomerId:{$exists:false}},{invitedByCustomerId:String(admin._id)}]},{$set:{invitedByCustomerId:String(admin._id)}});
+  if(!invited.matchedCount)return res.status(409).json({message:'This member already belongs to a family or has another pending invitation.'});
   return res.json({ invited: true, memberId: String(member._id) });
 });
 
@@ -229,12 +242,17 @@ router.post('/customer/family/accept', async (req: Request, res: Response) => {
     return res.status(403).json({ message: 'Sponsoring family subscription is inactive.' });
   }
   z.strictObject({ consent: z.literal(true) }).parse(req.body);
-  member.familyGroupId = admin.familyGroupId;
-  member.subscriptionStatus = 'active';
-  member.planCode = admin.planCode;
-  member.deviceLimit = 2;
-  member.annualExpiresAt = admin.annualExpiresAt;
-  await member.save();
+  if(member.familyGroupId && member.familyGroupId!==admin.familyGroupId)return res.status(409).json({message:'Member already belongs to another family.'});
+  // Backfill existing members before claiming a new slot, then claim atomically against the paid family limit.
+  const existingMembers=await CyberCustomerAccount.find({familyGroupId:admin.familyGroupId,_id:{$ne:admin._id}}).select('_id').lean();
+  await CyberCustomerAccount.updateOne({_id:admin._id},{$addToSet:{familyMemberSlots:{$each:existingMembers.map(m=>String(m._id))}}});
+  const claim=await CyberCustomerAccount.updateOne({_id:admin._id,subscriptionStatus:'active',annualExpiresAt:{$gt:new Date()},memberLimit:admin.memberLimit,$or:[{familyMemberSlots:String(member._id)},{$expr:{$lt:[{$size:{$ifNull:['$familyMemberSlots',[]]}},Math.max(0,admin.memberLimit-1)]}}]},{$addToSet:{familyMemberSlots:String(member._id)}});
+  if(!claim.matchedCount)return res.status(409).json({message:'Family member limit reached or subscription inactive.'});
+  const joined=await CyberCustomerAccount.updateOne({_id:member._id,invitedByCustomerId:String(admin._id),$or:[{familyGroupId:{$exists:false}},{familyGroupId:admin.familyGroupId}]},{$set:{familyGroupId:admin.familyGroupId,subscriptionStatus:'active',planCode:admin.planCode,deviceLimit:2,annualExpiresAt:admin.annualExpiresAt}});
+  if(!joined.matchedCount){
+    await CyberCustomerAccount.updateOne({_id:admin._id},{$pull:{familyMemberSlots:String(member._id)}});
+    return res.status(409).json({message:'Family invitation changed. Try again.'});
+  }
   return res.json({ joined: true, familyGroupId: member.familyGroupId });
 });
 

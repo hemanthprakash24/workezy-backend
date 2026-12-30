@@ -434,8 +434,12 @@ async function handleCandidateApply(req: AuthenticatedRequest, res: any, next: a
       return res.status(404).json({ success: false, message: 'Candidate profile not found. Please complete your profile before applying.' });
     }
 
+    if (!candidate.isProfileConfirmed) {
+      return res.status(409).json({ success: false, code: 'PROFILE_CONFIRMATION_REQUIRED', message: 'Confirm your candidate profile before applying.' });
+    }
+
     const requirement = await JobRequirement.findById(jobId);
-    if (!requirement || requirement.status !== REQUIREMENT_STATUS.ACTIVE) {
+    if (!requirement || requirement.status !== REQUIREMENT_STATUS.ACTIVE || requirement.isPublic === false || requirement.externalApplyUrl) {
       return res.status(400).json({ success: false, message: 'This job requirement is closed or no longer accepting applications.' });
     }
 

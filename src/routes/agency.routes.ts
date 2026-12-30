@@ -53,7 +53,9 @@ router.post('/register', async (req, res, next) => {
         address,
         gstNumber,
         verificationStatus: teamsEnabled() ? 'pending' : 'verified',
-        availableSlots: 0, // Zero free-trial policy: no complimentary slots or credits
+                  productAccountType:'hiresmart',
+          aiCeoRental:{enabled:false,standaloneOnly:false,paymentManaged:true},
+          availableSlots: 0, // Zero free-trial policy: no complimentary slots or credits
         totalSlotsPurchased: 0,
       }),
       bcrypt.hash(password, 8),
@@ -99,6 +101,41 @@ router.post('/register', async (req, res, next) => {
   }
 });
 
+
+/** Neutral AI Chiefs-only account: no HireSmart access, credits, seats or paid entitlements. */
+router.post('/register-ai-chiefs', async (req,res,next)=>{
+  try {
+    const {name,officialEmail,phone,city,adminFullName,password,policyAccepted}=req.body||{};
+    if(policyAccepted!==true || ![name,officialEmail,phone,city,adminFullName,password].every(v=>typeof v==='string' && v.trim()) ||
+       name.length>160 || adminFullName.length>100 || city.length>80 ||
+       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(officialEmail) || officialEmail.length>254 ||
+       password.length<8 || password.length>128 || phone.length>30)
+      return res.status(400).json({success:false,message:'Enter valid business details and accept the account policies.'});
+    const email=officialEmail.toLowerCase().trim();
+    if(await Agency.exists({officialEmail:email}) || await User.exists({email}))
+      return res.status(409).json({success:false,message:'This account already exists. Sign in instead.'});
+    const passwordHash=await bcrypt.hash(password,12);
+    const {agency,user}=await financialTransaction(async()=>{
+      const agency=await Agency.create({
+        name:name.trim(),officialEmail:email,phone:phone.trim(),city:city.trim(),
+        productAccountType:'ai_chiefs_only', verificationStatus:teamsEnabled()?'pending':'verified',
+        availableSlots:0,totalSlotsPurchased:0,walletBalanceRupees:0,
+        aiCeoRental:{enabled:false,standaloneOnly:true,paymentManaged:true},
+      });
+      const user=await User.create({email,fullName:adminFullName.trim(),phone:phone.trim(),
+        passwordHash,role:ROLES.AGENCY_ADMIN,agencyId:agency._id,isVerified:!teamsEnabled()});
+      await Organization.create({agencyId:agency._id,owner:user._id,
+        normalizedName:normalizeClaim(agency.name),plan:'solo',seats:1,paidSeats:0,
+        review:teamsEnabled()?'pending':'verified'});
+      return {agency,user};
+    });
+    const token=generateToken({userId:String(user._id),email:user.email,role:user.role,
+      agencyId:String(agency._id),tokenVersion:user.tokenVersion??0});
+    return res.status(201).json({success:true,message:'AI Chiefs business account created.',token,
+      agency:{id:agency._id,name:agency.name,productAccountType:agency.productAccountType},
+      user:{id:user._id,email:user.email,fullName:user.fullName,role:user.role,agencyId:agency._id,productAccountType:agency.productAccountType}});
+  }catch(err:any){if(err?.code===11000)return res.status(409).json({success:false,message:'This business account already exists.'});next(err);}
+});
 // 2. Get Agency Dashboard Details & Stats
 router.get('/dashboard-stats', requireAuth, enforceAgencyIsolation, async (req: AuthenticatedRequest, res, next) => {
   try {

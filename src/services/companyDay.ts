@@ -2,6 +2,7 @@ import {Schema,model} from 'mongoose';
 import {AiCeoDailyStandup as Report,AiCeoEmployeeProfile as Staff,AiCeoManagerAssignment as Task} from '../models/AiCeo.js';
 import {JobRequirement} from '../models/JobRequirement.js';
 import {SystemSettings} from '../models/SystemSettings.js';
+import {Agency} from '../models/Agency.js';
 import {todayIST} from './teamGoals.js';
 
 const id=Schema.Types.ObjectId;
@@ -93,5 +94,12 @@ export async function openRequirements(agencyId:string){
 }
 export async function runCompanyClock(){
   if(!await SystemSettings.exists({'workezzy3.aiCeoEnabled':true}))return;
-  for(const agencyId of await Staff.distinct('agencyId',{active:true}))await ensureDays(String(agencyId));
+  for(const agencyId of await Staff.distinct('agencyId',{active:true})){
+    const agency=await Agency.findById(agencyId).select('productAccountType aiCeoRental').lean();
+    const rental=agency?.aiCeoRental;
+    if(!agency || ((agency.productAccountType==='ai_chiefs_only'||rental?.standaloneOnly||rental?.paymentManaged)
+      && (!rental?.enabled || (rental?.paymentManaged && !rental.expiresAt))) ||
+      (rental?.enabled && rental.expiresAt && rental.expiresAt.getTime()<=Date.now()))continue;
+    await ensureDays(String(agencyId));
+  }
 }

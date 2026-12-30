@@ -33,6 +33,7 @@ export interface ConsumeEntitlementInput {
   action: string;
   resourceId?: string;
   actorUserId?: string | Types.ObjectId;
+  eligiblePackageType?: string;
 }
 
 export class EntitlementLedgerService {
@@ -104,6 +105,14 @@ export class EntitlementLedgerService {
       'consumptionEvents.idempotencyKey': input.idempotencyKey,
     }).session(session ?? null);
     if (alreadyConsumed) {
+      const event=alreadyConsumed.consumptionEvents.find(e=>e.idempotencyKey===input.idempotencyKey);
+      if(!event || alreadyConsumed.entitlementType!==input.entitlementType ||
+        (input.category && alreadyConsumed.category!==input.category) ||
+        event.action!==input.action || event.quantity!==qty ||
+        String(event.resourceId??'')!==String(input.resourceId??'') ||
+        String(event.actorUserId??'')!==String(input.actorUserId??'')) {
+        return {consumed:false,idempotentReplay:false,reason:'IDEMPOTENCY_SCOPE_MISMATCH'};
+      }
       return { consumed: true, idempotentReplay: true, ledger: alreadyConsumed };
     }
 
@@ -121,6 +130,8 @@ export class EntitlementLedgerService {
     if (input.category) {
       baseFilter.category = input.category;
     }
+
+    if(input.eligiblePackageType) baseFilter['metadata.eligiblePackageTypes']=input.eligiblePackageType;
 
     // 2. Atomic decrement on earliest-expiring eligible active ledger row
     const updated = await EntitlementLedger.findOneAndUpdate(
@@ -186,6 +197,7 @@ export class EntitlementLedgerService {
       ownerId: ownerOid,
       status: 'active',
       remainingQuantity: { $gt: 0 },
+      validFrom: { $lte: now },
       $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gt: now } }],
     })
       .sort({ expiresAt: 1, createdAt: 1 })

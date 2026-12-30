@@ -39,17 +39,36 @@ function strengthRank(str?: string): number {
  * Order-invariant best-evidence selector across all matching candidate skill aliases.
  * Prevents first-match short-circuiting when a weak alias precedes a strong current-project alias.
  */
-function selectBestCandidateSkill<T extends { skillName: string; category?: string; evidenceStrength?: string; yearsExperience?: number }>(
-  matches: T[]
+type EvidenceCandidate = { skillName: string; category?: string; evidenceStrength?: string; yearsExperience?: number; yearsOfExperience?: number };
+type EvidenceRequirement = { matchRule: string; minYearsExperience?: number };
+
+// Eligibility precedes preference. A prior-project record can satisfy a current-or-previous
+// gate even if an exact alias in the current project has no verified duration.
+function evidenceMeetsRequirement(candidate: EvidenceCandidate, requirement: EvidenceRequirement): boolean {
+  const isCurrent = candidate.category === 'current_project';
+  const isPrevious = candidate.category === 'previous_project';
+  const years = Number(candidate.yearsExperience ?? candidate.yearsOfExperience ?? 0);
+  const minYears = Number(requirement.minYearsExperience || 0);
+  const durationVerified = minYears <= 0 || (Number.isFinite(years) && Math.max(0, Math.round(years * 12)) >= Math.round(minYears * 12));
+  if (requirement.matchRule === MATCH_RULES.MANDATORY_CURRENT_PROJECT) return isCurrent && candidate.evidenceStrength !== EVIDENCE_STRENGTH.MISSING && durationVerified;
+  if (requirement.matchRule === MATCH_RULES.MANDATORY_CURRENT_OR_PREVIOUS || requirement.matchRule === MATCH_RULES.PREFERRED_CURRENT_OR_PREVIOUS) return (isCurrent || isPrevious) && candidate.evidenceStrength !== EVIDENCE_STRENGTH.MISSING && durationVerified;
+  return true;
+}
+function selectBestCandidateSkill<T extends EvidenceCandidate>(
+  matches: T[], requirement?: EvidenceRequirement
 ): T | null {
   if (!matches || matches.length === 0) return null;
   if (matches.length === 1) return matches[0];
   return [...matches].sort((a, b) => {
+    if (requirement) {
+      const eligibilityDiff = Number(evidenceMeetsRequirement(b, requirement)) - Number(evidenceMeetsRequirement(a, requirement));
+      if (eligibilityDiff !== 0) return eligibilityDiff;
+    }
     const catDiff = categoryRank(b.category) - categoryRank(a.category);
     if (catDiff !== 0) return catDiff;
     const strDiff = strengthRank(b.evidenceStrength) - strengthRank(a.evidenceStrength);
     if (strDiff !== 0) return strDiff;
-    const expDiff = Number(b.yearsExperience || 0) - Number(a.yearsExperience || 0);
+    const expDiff = Number(b.yearsExperience ?? b.yearsOfExperience ?? 0) - Number(a.yearsExperience ?? a.yearsOfExperience ?? 0);
     if (expDiff !== 0) return expDiff;
     return String(a.skillName || '').localeCompare(String(b.skillName || ''));
   })[0];
@@ -175,7 +194,7 @@ export class MatchingEngine {
         }
         return false;
       });
-      matchedCandSkill = selectBestCandidateSkill(primaryMatches);
+      matchedCandSkill = selectBestCandidateSkill(primaryMatches, reqSkill);
 
       let isOrAlternativeMatch = false;
       let relationshipType = 'unrelated_incompatible';
@@ -185,7 +204,8 @@ export class MatchingEngine {
         matchedAlternativeName = matchedCandSkill.skillName;
         relationshipType = SkillKnowledgeService.classifyRelationship(matchedCandSkill.skillName, reqSkill.skillName);
         evidenceSource = 'structured_skill';
-      } else if (
+      }
+      if ((!matchedCandSkill || !evidenceMeetsRequirement(matchedCandSkill, reqSkill)) &&
         (groupType === 'or_alternative' || (reqSkill.acceptableAlternatives && reqSkill.acceptableAlternatives.length > 0)) &&
         reqSkill.acceptableAlternatives &&
         reqSkill.acceptableAlternatives.length > 0
@@ -204,8 +224,8 @@ export class MatchingEngine {
           });
           altCandidates.push(...altMatches);
         }
-        const bestAlt = selectBestCandidateSkill(altCandidates);
-        if (bestAlt) {
+        const bestAlt = selectBestCandidateSkill(altCandidates, reqSkill);
+        if (bestAlt && (!matchedCandSkill || evidenceMeetsRequirement(bestAlt, reqSkill))) {
           matchedCandSkill = bestAlt;
           matchedAlternativeName = bestAlt.skillName;
           isOrAlternativeMatch = true;
@@ -221,7 +241,7 @@ export class MatchingEngine {
         const techMatches = candSkills.filter((cs) => {
           return SkillKnowledgeService.isTechnicalEvidence(cs.skillName, reqSkill.skillName);
         });
-        const techMatch = selectBestCandidateSkill(techMatches);
+        const techMatch = selectBestCandidateSkill(techMatches, reqSkill);
 
         if (techMatch) {
           matchedCandSkill = techMatch;
@@ -240,9 +260,10 @@ export class MatchingEngine {
         const matchedComps: any[] = [];
         for (const comp of requiredComposites) {
           const compFound = selectBestCandidateSkill(
-            candSkills.filter((cs) => SkillKnowledgeService.areSkillsEquivalent(cs.skillName, comp))
+            candSkills.filter((cs) => SkillKnowledgeService.areSkillsEquivalent(cs.skillName, comp)), reqSkill
           );
-          if (!compFound) {
+          // Every AND component must independently satisfy the requested evidence scope and duration.
+          if (!compFound || !evidenceMeetsRequirement(compFound, reqSkill)) {
             compositeDeficit = true;
             missingComposites.push(comp);
           } else {
@@ -250,7 +271,8 @@ export class MatchingEngine {
           }
         }
         if (!compositeDeficit && matchedComps.length > 0) {
-          matchedCandSkill = selectBestCandidateSkill(matchedComps) || matchedComps[0];
+          // Report conservative evidence for the entire AND group rather than the strongest component.
+          matchedCandSkill = [...matchedComps].sort((a,b)=>strengthRank(a.evidenceStrength)-strengthRank(b.evidenceStrength) || categoryRank(a.category)-categoryRank(b.category) || Number(a.yearsExperience??a.yearsOfExperience??0)-Number(b.yearsExperience??b.yearsOfExperience??0))[0];
           matchedAlternativeName = reqSkill.skillName;
           relationshipType = 'exact_equivalence';
           evidenceSource = 'structured_skill';
@@ -432,7 +454,7 @@ export class MatchingEngine {
         ) {
           mandatoryPassed = false;
         }
-        reason = `Composite AND requirement partially unsatisfied. Missing required components: ${missingComposites.join(', ')}.`;
+        reason = `Composite AND requirement partially unsatisfied. Missing required components: ${missingComposites.join(', ')} (absent or insufficient project evidence).`;
       } else {
         // 4. Phrase-aware, negation-safe raw resume discovery fallback (never satisfies mandatory rules)
         const rawResumeHit =

@@ -279,6 +279,9 @@ export interface IAiCeoDailyStandup extends Document {
   ceoMessage: string;
   closedAt?: Date;
   employeeReply?: string;
+  leadershipReply?: string;
+  leadershipReplyBy?: mongoose.Types.ObjectId;
+  leadershipReplyAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -309,7 +312,10 @@ const AiCeoDailyStandupSchema = new Schema<IAiCeoDailyStandup>(
     evidence:String,tip:String,
     ceoMessage: { type: String, required: true },
     closedAt:Date,
-    employeeReply: { type: String },
+          employeeReply: { type: String },
+      leadershipReply: {type:String},
+      leadershipReplyBy: {type:Schema.Types.ObjectId,ref:'User'},
+      leadershipReplyAt: {type:Date},
   },
   { timestamps: true }
 );

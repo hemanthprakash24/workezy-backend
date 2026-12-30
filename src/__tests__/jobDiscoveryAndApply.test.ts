@@ -172,6 +172,7 @@ describe('P0: Public Job Discovery & Candidate Direct Application Suite', () => 
       const candidateDoc: any = {
         _id: new mongoose.Types.ObjectId(candidateProfileId),
         userId: new mongoose.Types.ObjectId(candidateUserId),
+        isProfileConfirmed: true,
         fullName: 'Hemanth P',
         email: 'jobseeker@workessy.com',
         currentCity: 'Bengaluru',
@@ -255,6 +256,7 @@ describe('P0: Public Job Discovery & Candidate Direct Application Suite', () => 
       const candidateDoc: any = {
         _id: new mongoose.Types.ObjectId(candidateProfileId),
         userId: new mongoose.Types.ObjectId(candidateUserId),
+        isProfileConfirmed: true,
       };
       const requirementDoc: any = {
         _id: new mongoose.Types.ObjectId(activeJobId),
@@ -281,6 +283,7 @@ describe('P0: Public Job Discovery & Candidate Direct Application Suite', () => 
       const candidateDoc: any = {
         _id: new mongoose.Types.ObjectId(candidateProfileId),
         userId: new mongoose.Types.ObjectId(candidateUserId),
+        isProfileConfirmed: true,
       };
       const closedReqDoc: any = {
         _id: new mongoose.Types.ObjectId(closedJobId),
@@ -297,6 +300,19 @@ describe('P0: Public Job Discovery & Candidate Direct Application Suite', () => 
       expect(res.status).toBe(400);
       expect(res.body.success).toBe(false);
       expect(res.body.message).toContain('closed');
+    });
+    it('rejects an unconfirmed profile and private/external job without creating an application', async () => {
+      const candidateDoc = { _id: new mongoose.Types.ObjectId(candidateProfileId), userId: new mongoose.Types.ObjectId(candidateUserId), isProfileConfirmed: false };
+      const candidateFind = vi.spyOn(Candidate, 'findOne').mockResolvedValue(candidateDoc as any);
+      const create = vi.spyOn(JobApplication,'create');
+      const post = () => request(app).post('/api/requirements/public/' + activeJobId + '/apply').set('Authorization', 'Bearer ' + tokenCandidate);
+      expect((await post()).body.code).toBe('PROFILE_CONFIRMATION_REQUIRED');
+      candidateFind.mockResolvedValue({...candidateDoc,isProfileConfirmed:true} as any);
+      const jobFind = vi.spyOn(JobRequirement,'findById').mockResolvedValue({_id:activeJobId,status:REQUIREMENT_STATUS.ACTIVE,isPublic:false} as any);
+      expect((await post()).status).toBe(400);
+      jobFind.mockResolvedValue({_id:activeJobId,status:REQUIREMENT_STATUS.ACTIVE,isPublic:true,externalApplyUrl:'https://example.test'} as any);
+      expect((await post()).status).toBe(400);
+      expect(create).not.toHaveBeenCalled();
     });
   });
 });

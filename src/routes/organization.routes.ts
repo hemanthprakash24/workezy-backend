@@ -9,8 +9,9 @@ import {User} from '../models/User.js';
 import {Client} from '../models/Client.js';
 import {JobRequirement} from '../models/JobRequirement.js';
 import {Organization,Invitation,Assignment,teamRoles} from '../models/Organization.js';
-import {Workspace,accessFor,effectiveSeats,membershipPlans,teamsEnabled,canAddSeat} from '../services/organizationService.js';
+import {Workspace,accessFor,effectiveSeats,teamsEnabled,canAddSeat,getSeatMembershipConfig,calculateSeatMembershipPricing,seatPurchaseBlockedReason,seatCountFromPlan,buildSeatMembershipTerms,hasActivePaidSeatPeriod} from '../services/organizationService.js';
 import {NotificationDeliveryService} from '../services/notificationDeliveryService.js';
+import {BillingService} from '../services/billingService.js';
 
 const router=Router();
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -81,10 +82,16 @@ router.get('/',async(req:AuthenticatedRequest,res,next)=>{
   try {
     if(!req.organization) return res.sendStatus(403);
     const {agencyId,userId}=req.user!;
-    const [org, agency] = await Promise.all([
+    const [org, agency, seatSettings, pricing] = await Promise.all([
       Organization.findOne({agencyId}),
       Agency.findById(agencyId).select('name verificationStatus walletBalanceRupees').lean(),
+      getSeatMembershipConfig(),
+      BillingService.getPricingSettings(),
     ]);
+    const canFinance=req.organization.permissions.includes('finance')||req.organization.permissions.includes('spend');
+    const membershipCheckoutEnabled=seatSettings.enabled && !seatSettings.paymentsPaused && teamsEnabled() &&
+      req.organization.role==='owner' && org?.review==='verified' &&
+      pricing.launchControls?.recruitmentPaymentsEnabled!==false && !pricing.launchControls?.pauseNewPayments;
     const members: Array<{userId: unknown; fullName?: string; email: string; role: string; active: boolean; spend: boolean}> = [];
     let pendingInvitations: Array<{_id: unknown; email: string; role: string; createdAt?: Date; expiresAt?: Date}> = [];
     if(org && req.organization.permissions.includes('manage')){
@@ -124,24 +131,25 @@ router.get('/',async(req:AuthenticatedRequest,res,next)=>{
       }
     }
     const seats = org ? effectiveSeats(org) : 1;
-    const usedSeats = Math.max(1, members.filter(m => m.active).length);
-    const availableSeats = Math.max(0, seats - usedSeats - pendingInvitations.length);
+    const usedSeats = org ? Math.min(seats,1+org.members.filter(m=>m.active).length) : 1;
+    const availableSeats = org&&hasActivePaidSeatPeriod(org) ? Math.max(0, seats - usedSeats - pendingInvitations.length) : 0;
     res.json({
       success:true,
       ...req.organization,
       userId,
       organizationName: agency?.name || 'Workezzy Workspace',
       verificationStatus: agency?.verificationStatus || org?.review || 'pending',
-      walletBalanceRupees: agency?.walletBalanceRupees ?? 0,
+      walletBalanceRupees: canFinance ? (agency?.walletBalanceRupees ?? 0) : undefined,
       plan:org?.plan??'solo',
       seats,
       usedSeats,
       availableSeats,
       expiresAt:org?.expiresAt,
+      graceExpiresAt:org?.graceExpiresAt,
       nextPlan:org?.nextPlan,
       members,
       pendingInvitations,
-      plans:membershipPlans,
+      membership: {config:seatSettings.config,gstRatePercent:seatSettings.gstRatePercent,enabled:seatSettings.enabled,checkoutEnabled:membershipCheckoutEnabled},
       review:org?.review,
       teamsFeatureEnabled: teamsEnabled(),
       enabled:teamsEnabled() && !!org,
@@ -149,6 +157,26 @@ router.get('/',async(req:AuthenticatedRequest,res,next)=>{
   }catch(e){next(e)}
 });
 
+router.get('/membership/quote',async(req:AuthenticatedRequest,res,next)=>{
+  try{
+    if(!req.user?.agencyId || req.organization?.role!=='owner') return res.sendStatus(403);
+    const seats=Number(req.query.seats);
+    const {config,gstRatePercent,enabled,paymentsPaused}=await getSeatMembershipConfig();
+    if(!Number.isSafeInteger(seats)||seats<1||seats>config.maxOrganizationSeats)
+      return res.status(400).json({success:false,message:'Choose a valid whole number of seats.'});
+    const [org,pricing]=await Promise.all([Organization.findOne({agencyId:req.user.agencyId}),BillingService.getPricingSettings()]);
+    const quote=calculateSeatMembershipPricing(seats,config,gstRatePercent);
+    let blockedReason:string|undefined;
+    if(quote.paidSeats<1) blockedReason='Free seat selection requires no payment.';
+    else {
+      buildSeatMembershipTerms(seats,config,gstRatePercent);
+      blockedReason=seatPurchaseBlockedReason(org,seats);
+    }
+    if(!enabled || paymentsPaused || pricing.launchControls?.recruitmentPaymentsEnabled===false || pricing.launchControls?.pauseNewPayments)
+      blockedReason='Payments are currently paused by Super Admin.';
+    res.json({success:true,quote,checkoutEnabled:!blockedReason,blockedReason});
+  }catch(e){next(e)}
+});
 function change(permission:string,action:string,apply:(org:Workspace,req:AuthenticatedRequest,session:ClientSession)=>Promise<Record<string,unknown>|void>){
   return async(req:AuthenticatedRequest,res:Response,next:NextFunction)=>{
     try{
@@ -218,10 +246,12 @@ router.post('/assignments',change('assign','assigned',async(org,req,session)=>{
   return {kind,resourceId,userId};
 }));
 router.post('/downgrade',change('transfer','renewal.changed',async(org,req)=>{
-  const plan=req.body.plan as keyof typeof membershipPlans;
-  check(Object.hasOwn(membershipPlans,plan) && membershipPlans[plan].seats < effectiveSeats(org));
-  org.nextPlan=plan;
-  return {plan};
+  const {config}=await getSeatMembershipConfig();
+  const seats=Number(req.body.seats??seatCountFromPlan(req.body.plan));
+  const current=org.seats;
+  check(Number.isSafeInteger(seats) && seats>=1 && seats<=config.maxOrganizationSeats && seats<=current);
+  org.nextPlan=seats===current ? undefined : 'seats_'+seats;
+  return {plan:org.nextPlan};
 }));
 router.post('/appeal',change('transfer','review.appealed',async(org,req)=>{
   check(org.review==='rejected' && typeof req.body.reason==='string' && req.body.reason.trim());

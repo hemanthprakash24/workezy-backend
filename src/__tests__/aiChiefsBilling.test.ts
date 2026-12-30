@@ -39,8 +39,7 @@ describe('AI Chiefs paid subscription domain', () => {
     cso.findOne.mockReturnValue(q({ subscriptionStatus: 'inactive', pricePaise: 449900 }));
     expect((await quoteAiChiefsPurchase(agencyId, 'ai-cso', 'monthly')).amountRupees).toBe(4499);
   });
-  it('rejects CEO while its paid access controls remain unsafe, unknown SKU, and unreconciled manual subscription', async () => {
-    await expect(quoteAiChiefsPurchase(agencyId, 'ai-ceo','monthly')).rejects.toMatchObject({ code: 'AI_CEO_CHECKOUT_NOT_READY' });
+  it('rejects unknown SKU and unreconciled manual subscription', async () => {
     await expect(quoteAiChiefsPurchase(agencyId, 'wrong','monthly')).rejects.toMatchObject({ code: 'INVALID_PRODUCT' });
     cso.findOne.mockReturnValue(q({ subscriptionStatus: 'active' }));
     await expect(quoteAiChiefsPurchase(agencyId, 'ai-cso','monthly')).rejects.toMatchObject({ code: 'MANUAL_SUBSCRIPTION_ACTIVE' });

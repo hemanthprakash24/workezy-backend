@@ -14,6 +14,7 @@ import { CostMonitorService } from '../services/costMonitorService.js';
 import {
   getSeatMembershipConfig,
   calculateSeatMembershipPricing,
+  hasActivePaidSeatPeriod,
 } from '../services/organizationService.js';
 import {
   evaluateOrganizationPromoEligibility,
@@ -83,10 +84,11 @@ router.get('/public-config', async (_req, res, next) => {
 router.get('/membership/quote', async (req, res, next) => {
   try {
     const seats = Number(req.query.seats || 1);
-    if (!Number.isFinite(seats) || seats < 1) {
+    if (!Number.isSafeInteger(seats) || seats < 1) {
       return res.status(400).json({ success: false, message: 'Valid seats (>= 1) required.' });
     }
     const { config, gstRatePercent, enabled } = await getSeatMembershipConfig();
+    if(seats>config.maxOrganizationSeats) return res.status(400).json({success:false,message: "Seat count exceeds maximum."});
     const quote = calculateSeatMembershipPricing(seats, config, gstRatePercent);
     res.json({ success: true, enabled, quote });
   } catch (err) {
@@ -127,7 +129,7 @@ router.get('/membership/benefits', requireAuth, async (req: AuthenticatedRequest
     }
     const [summary, org, promoEligibility, membershipConfig] = await Promise.all([
       EntitlementLedgerService.getActiveSummary('organization', agencyId),
-      Organization.findOne({ agencyId }).lean(),
+      Organization.findOne({ agencyId }).select('plan version seats paidSeats expiresAt graceExpiresAt nextPlan review').lean(),
       evaluateOrganizationPromoEligibility(agencyId),
       getSeatMembershipConfig(),
     ]);
@@ -136,7 +138,7 @@ router.get('/membership/benefits', requireAuth, async (req: AuthenticatedRequest
       organization: org,
       promoEligibility,
       membershipConfig,
-      entitlements: summary,
+      entitlements: req.organization?.permissions.includes('finance') ? summary : {totalsByCategory:summary.totalsByCategory},
     });
   } catch (err) {
     next(err);
@@ -154,15 +156,15 @@ router.post('/membership/redeem-benefit', requireAuth, async (req: Authenticated
       return res.status(403).json({ success: false, message: 'Organization scope required.' });
     }
     const { packageType, requirementId, idempotencyKey } = req.body || {};
-    const { config, enabled } = await getSeatMembershipConfig();
+    const { enabled } = await getSeatMembershipConfig();
     const access = await resolveOrganizationAccess(agencyId, userId);
     if (!enabled || !access?.permissions.includes('spend') || !access.permissions.includes('recruit'))
       return res.status(403).json({success:false,message:'Membership and spending access required.'});
-    if (!['profile_pkg_10','screening_50'].includes(packageType) || !config.eligiblePackageTypes.includes(String(packageType))) {
+    if (!['profile_pkg_10','screening_50'].includes(packageType)) {
       return res.status(400).json({
         success: false,
         message: `Package "${packageType}" is not eligible for monthly membership benefit redemption.`,
-        eligiblePackageTypes: config.eligiblePackageTypes,
+
       });
     }
     if (String(packageType).startsWith('profile_pkg') && !requirementId) {
@@ -178,6 +180,8 @@ router.post('/membership/redeem-benefit', requireAuth, async (req: Authenticated
         : `redeem:${agencyId}:${packageType}:${requirementId || 'pool'}:${Date.now()}`;
 
     const result = await financialTransaction(async () => {
+    const currentOrg=await Organization.findOne({agencyId}).session(financialSession());
+    if(!currentOrg||!hasActivePaidSeatPeriod(currentOrg)) throw Object.assign(new Error('An active paid membership is required.'),{statusCode:403});
     if (requirementId && !await JobRequirement.exists({_id:requirementId, agencyId, status:'active',postingType:{$ne:'free_job_posting'}}))
       throw Object.assign(new Error('Active requirement required.'), {statusCode:403});
     const consumeResult = await EntitlementLedgerService.consumeEntitlement({
@@ -190,12 +194,13 @@ router.post('/membership/redeem-benefit', requireAuth, async (req: Authenticated
       action: `redeem_${packageType}`,
       resourceId: requirementId ? String(requirementId) : undefined,
       actorUserId: userId,
+      eligiblePackageType: String(packageType),
     }, financialSession());
 
     if (!consumeResult.consumed) {
       return {
         success: false,
-        code: 'NO_MEMBERSHIP_BENEFIT',
+        code: consumeResult.reason==='IDEMPOTENCY_SCOPE_MISMATCH'?'IDEMPOTENCY_SCOPE_MISMATCH':'NO_MEMBERSHIP_BENEFIT',
         message: 'No active monthly membership benefits remaining for this organization.',
       };
     }
