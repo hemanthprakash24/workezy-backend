@@ -30,6 +30,7 @@ import exchangeRoutes from './routes/exchange.routes.js';
 import aiCeoRoutes from './routes/aiCeo.routes.js';
 import aiChiefSalesRoutes from './routes/aiChiefSales.routes.js';
 import { startAiCsoScheduler } from './services/aiChiefSales.js';
+import { startCyberHybridScheduler } from './services/cyberHybridLaunch.js';
 import cyberShield from './routes/cyberShield.routes.js';
 import workezzyPackagesRoutes from './routes/workezzyPackages.routes.js';
 import cyberLab,{labEnabled} from './routes/cyberLab.routes.js';
@@ -262,6 +263,7 @@ async function startServer() {
   const notify=()=>import('./services/cyberLicensing.js').then(m=>m.sendExpiryNotices()).catch(()=>console.warn('CyberShield notice delivery will retry.'));
   void notify();
   setInterval(notify,15*60*1000).unref();
+  startCyberHybridScheduler();
   reviews.unref();
   const server = app.listen(PORT, HOST, () => {
     console.log(`[Workessy Server] Server running on http://${HOST}:${PORT}`);

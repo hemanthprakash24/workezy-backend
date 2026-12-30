@@ -43,6 +43,23 @@ import {
   saveCustomerHealthReport,
   upiRiskCheckSchema,
 } from '../services/cyberCustomerProtection.js';
+import {
+  defenderConfirmationSchema,
+  generateCustomerDailyReport,
+  getCustomerNotifications,
+  getCustomerRepairCentre,
+  getCyberReleaseConfig,
+  getOrCreateHybridState,
+  hybridConfigUpdateSchema,
+  markCustomerNotificationRead,
+  pushSubscriptionSchema,
+  recordCustomerDefenderConfirmation,
+  removeCustomerPushSubscription,
+  resolveCustomerRepairIssue,
+  saveCustomerPushSubscription,
+  syncCustomerHybridProtection,
+  updateCustomerHybridConfig,
+} from '../services/cyberHybridLaunch.js';
 
 const router = Router();
 router.use('/customer',(_req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
@@ -453,6 +470,141 @@ router.post('/partners/activate', requireAuth, requireRole(ROLES.SUPER_ADMIN), a
     totalCommissionPaise: partner.totalCommissionPaise,
     annualExpiresAt: expiresAt,
   });
+});
+
+router.get('/public/release-status', async (_req: Request, res: Response) => {
+  try {
+    const release = await getCyberReleaseConfig();
+    return res.json({ success: true, release });
+  } catch {
+    return res.status(503).json({ success: false, message: 'Release status unavailable.' });
+  }
+});
+
+router.get('/customer/hybrid/config', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const state = await getOrCreateHybridState(auth.cyberCustomerId);
+    return res.json({ success: true, config: state });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.put('/customer/hybrid/config', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const body = hybridConfigUpdateSchema.parse(req.body);
+    const config = await updateCustomerHybridConfig(auth.cyberCustomerId, body);
+    return res.json({ success: true, config });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.post('/customer/hybrid/sync', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const result = await syncCustomerHybridProtection(auth.cyberCustomerId);
+    return res.json({ success: true, ...result });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.post('/customer/hybrid/defender-confirmation', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const body = defenderConfirmationSchema.parse(req.body);
+    const confirmation = await recordCustomerDefenderConfirmation(auth.cyberCustomerId, body);
+    return res.json({ success: true, confirmation });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.get('/customer/hybrid/daily-report', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const report = await generateCustomerDailyReport(auth.cyberCustomerId);
+    return res.json({ success: true, report });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.get('/customer/hybrid/repair-centre', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const repairCentre = await getCustomerRepairCentre(auth.cyberCustomerId);
+    return res.json({ success: true, ...repairCentre });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.post('/customer/hybrid/repair-centre/:issueId/resolve', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const issueId = z.string().min(1).max(160).parse(req.params.issueId);
+    const result = await resolveCustomerRepairIssue(auth.cyberCustomerId, issueId);
+    return res.json({ success: true, ...result });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.get('/customer/hybrid/notifications', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const notifications = await getCustomerNotifications(auth.cyberCustomerId);
+    return res.json({ success: true, notifications });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.post('/customer/hybrid/notifications/:id/read', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const notification = await markCustomerNotificationRead(auth.cyberCustomerId, String(req.params.id));
+    return res.json({ success: true, notification });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.post('/customer/hybrid/push-subscriptions', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const body = pushSubscriptionSchema.parse(req.body);
+    const pushSubscriptions = await saveCustomerPushSubscription(auth.cyberCustomerId, body);
+    return res.status(201).json({ success: true, pushSubscriptions });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
+});
+
+router.delete('/customer/hybrid/push-subscriptions', customerCheckLimit, async (req: Request, res: Response) => {
+  const auth = getCustomerFromReq(req);
+  if (!auth) return res.status(401).json({ message: 'Cyber THaD customer authentication required.' });
+  try {
+    const body = z.strictObject({ endpoint: z.string().url().max(1024) }).parse(req.body);
+    const pushSubscriptions = await removeCustomerPushSubscription(auth.cyberCustomerId, body.endpoint);
+    return res.json({ success: true, pushSubscriptions });
+  } catch (e) {
+    return replyCustomerCheckError(res, e);
+  }
 });
 
 export default router;

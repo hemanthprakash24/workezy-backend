@@ -7,6 +7,7 @@ on:
     branches: [main]
   schedule:
     - cron: '0 2 * * *'
+  workflow_dispatch:
 
 jobs:
   security-and-threat-lab:
@@ -28,6 +29,7 @@ jobs:
           src/__tests__/cyberEngines.test.ts
           src/__tests__/cyberLearning.test.ts
           src/__tests__/cyberLicense.test.ts
+          src/__tests__/cyberHybridLaunch.test.ts
           src/__tests__/finalLaunchReadiness.test.ts
       - name: Dependency Vulnerability Audit
         run: npm audit --omit=dev --audit-level=high || true
@@ -35,3 +37,26 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  owasp-zap-passive-scan:
+    name: OWASP ZAP Passive Website Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: OWASP ZAP Baseline Scan (Passive Read-Only)
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: 'https://www.workezzy.co.in'
+          cmd_options: '-a'
+          fail_action: false
+          allow_issue_writing: false
+      - name: Upload OWASP ZAP Scan Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owasp-zap-passive-report
+          path: |
+            report_html.html
+            report_md.md
+            report_json.json
+          if-no-files-found: ignore

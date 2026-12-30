@@ -1,5 +1,5 @@
 import {Router,Response} from 'express';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
 import {rateLimit} from 'express-rate-limit';
 import {requireAuth,AuthenticatedRequest} from '../middleware/auth.js';
@@ -37,11 +37,51 @@ import {
 } from '../services/cyberCapabilities.js';
 import cyberCustomerRoutes from './cyberCustomer.routes.js';
 import {CyberPartner} from '../services/cyberCustomer.js';
+import {
+  getCyberReleaseConfig,
+  notifyCustomersOfNativeUpgrade,
+  releaseConfigUpdateSchema,
+  runHybridCronTick,
+  updateCyberReleaseConfig,
+} from '../services/cyberHybridLaunch.js';
 
 const router=Router();
 const id=z.string().regex(/^[a-f0-9]{24}$/i);
 const engine=z.number().int().min(1).max(16);
 router.use(cyberCustomerRoutes);
+router.post('/hybrid/cron-tick', async (req: AuthenticatedRequest, res: Response) => {
+  const expectedSecret = process.env.HYBRID_CRON_SECRET || '';
+  const providedSecret = String(req.headers['x-cron-secret'] || '');
+  let secretAuthorized = false;
+  if (expectedSecret && providedSecret) {
+    const expectedBuf = Buffer.from(expectedSecret, 'utf8');
+    const providedBuf = Buffer.from(providedSecret, 'utf8');
+    if (expectedBuf.length === providedBuf.length && timingSafeEqual(expectedBuf, providedBuf)) {
+      secretAuthorized = true;
+    }
+  }
+  if (!secretAuthorized) {
+    let authed = false;
+    await new Promise<void>((resolve) => {
+      requireAuth(req, res, () => {
+        authed = true;
+        resolve();
+      });
+      // If requireAuth sends 401, resolve so we don't hang
+      res.once('finish', () => resolve());
+    });
+    if (!authed) return;
+    if (req.user?.role !== 'super_admin') {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+  }
+  try {
+    const result = await runHybridCronTick();
+    return res.json({ success: true, ...result });
+  } catch {
+    return res.status(503).json({ message: 'Hybrid cron tick unavailable.' });
+  }
+});
 router.use(requireAuth,rateLimit({windowMs:60000,limit:90,keyGenerator:(req:AuthenticatedRequest)=>req.user!.userId}));
 router.use((_req,res,next)=>{res.set('Cache-Control','private, no-store');next()});
 const endpoint=(fn:(r:AuthenticatedRequest,s:Response)=>Promise<unknown>)=>
@@ -53,6 +93,18 @@ const endpoint=(fn:(r:AuthenticatedRequest,s:Response)=>Promise<unknown>)=>
  }};
 const denied=(s:Response,message='Access denied')=>s.status(403).json({message});
 router.use('/admin',(r:AuthenticatedRequest,s,next)=>r.user?.role==='super_admin'?next():denied(s));
+router.get('/admin/release-config',endpoint(async(_,s)=>s.json({success:true,release:await getCyberReleaseConfig()})));
+router.put('/admin/release-config',endpoint(async(r,s)=>{
+ const body=releaseConfigUpdateSchema.parse(r.body);
+ const release=await updateCyberReleaseConfig(r.user!.userId,body);
+ await recordCyberAudit(r.user!.userId,'CYBER_RELEASE_CONFIG_UPDATED',undefined,undefined,body);
+ return s.json({success:true,release});
+}));
+router.post('/admin/release-config/notify-upgrade',endpoint(async(r,s)=>{
+ const result=await notifyCustomersOfNativeUpgrade(r.user!.userId);
+ await recordCyberAudit(r.user!.userId,'CYBER_NATIVE_UPGRADE_NOTIFIED',undefined,undefined,{notifiedCount:result.notifiedCount});
+ return s.json({success:true,...result});
+}));
 router.get('/admin',endpoint(async(_,s)=>s.json({...await policy(),subscriptions:await CyberTerm.find().select('agencyId expiresAt revoked').sort({expiresAt:-1}).limit(500).lean()})));
 router.put('/admin',endpoint(async(r,s)=>{
  const snapshot=catalog.parse(r.body);

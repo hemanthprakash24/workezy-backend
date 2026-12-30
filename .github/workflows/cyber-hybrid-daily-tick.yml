@@ -1,0 +1,36 @@
+name: Cyber Hybrid Daily Assessment Cron Tick
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  hybrid-cron-tick:
+    name: Trigger Cyber Hybrid Cron Tick
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Render Cyber Hybrid Cron Tick Endpoint
+        env:
+          HYBRID_CRON_SECRET: ${{ secrets.HYBRID_CRON_SECRET }}
+        run: |
+          if [ -z "$HYBRID_CRON_SECRET" ]; then
+            echo "::notice::HYBRID_CRON_SECRET is not configured yet; skipping cron-tick call."
+            exit 0
+          fi
+
+          http_status=$(curl -sS -o /tmp/cron_tick_response.json -w "%{http_code}" \
+            --connect-timeout 30 \
+            --max-time 90 \
+            -X POST "https://workezy-backend.onrender.com/api/cybershield/hybrid/cron-tick" \
+            -H "X-Cron-Secret: ${HYBRID_CRON_SECRET}" \
+            -H "Content-Type: application/json")
+
+          echo "HTTP Status: ${http_status}"
+          cat /tmp/cron_tick_response.json || true
+          echo ""
+
+          if [ "$http_status" -lt 200 ] || [ "$http_status" -ge 300 ]; then
+            echo "::error::Cron tick failed with HTTP ${http_status}"
+            exit 1
+          fi
