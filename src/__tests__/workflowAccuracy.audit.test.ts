@@ -59,6 +59,9 @@ it('compare goal, pipeline, application, matching and DOCX outputs',async({onTes
  await expect(CareerAgentService.approveQueuedApplication(cid,String(queued._id))).rejects.toThrow();
  expect(await JobApplication.countDocuments({candidateId:cid})).toBe(0);
  await JobRequirement.updateOne({_id:job._id},{isPublic:true});
+ await expect(CareerAgentService.approveQueuedApplication(cid,String(queued._id))).rejects.toMatchObject({code:'PROFILE_CONFIRMATION_REQUIRED',statusCode:409});
+ expect(await JobApplication.countDocuments({candidateId:cid})).toBe(0);
+ await Candidate.updateOne({_id:cand._id},{$set:{isProfileConfirmed:true}});
  const approved=await CareerAgentService.approveQueuedApplication(cid,String(queued._id));
  expect(approved.status).toBe('submitted');
  expect(await JobApplication.countDocuments({requirementId:job._id,candidateId:cid})).toBe(1);

@@ -26,6 +26,10 @@ export class JobAssistService {
     const expiresDate = new Date();
     expiresDate.setMonth(expiresDate.getMonth() + (pricing.jobAssistDurationMonths || 6));
 
+    if(paymentDetails?.orderId && paymentDetails?.paymentId){
+      const existing=await Subscription.findOne({candidateId,userId,orderId:paymentDetails.orderId,paymentId:paymentDetails.paymentId});
+      if(existing)return {subscription:existing,bill};
+    }
     const subscription = await Subscription.create({
       candidateId: candidate._id,
       userId,
@@ -41,8 +45,8 @@ export class JobAssistService {
     });
 
     candidate.hasActiveJobAssist = true;
-    candidate.jobAssistExpiresAt = expiresDate;
-    candidate.consent.allowInternalAutoApply = true; // Auto-apply authorization active
+    if(!candidate.jobAssistExpiresAt||candidate.jobAssistExpiresAt<expiresDate)candidate.jobAssistExpiresAt=expiresDate;
+    // Payment does not imply consent to send applications. Keep the candidate's existing preference.
     await candidate.save();
 
     return { subscription, bill };
@@ -71,7 +75,7 @@ export class JobAssistService {
       jobAssistExpiresAt: { $gt: new Date() },
       'consent.allowInternalAutoApply': true,
       extractionStatus: { $nin: ['degraded', 'failed'] },
-      $or: [{ resumeIntelligence: { $exists: false } }, { isProfileConfirmed: true }],
+      isProfileConfirmed: true,
     };
     if (candidateId) query._id = candidateId;
 

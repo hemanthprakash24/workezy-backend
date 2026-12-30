@@ -1,3 +1,4 @@
+import { agencySharingFilter } from './candidateSharingConsent.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
 import { ProfilePackage } from '../models/ProfilePackage.js';
@@ -43,8 +44,7 @@ export async function analyzeRequirementFeasibility(requirementId: string, agenc
 
   const reqSkills = await JobRequirementSkill.find({ requirementId }).lean<any[]>();
   const candidates = await Candidate.find({
-    'consent.profileVisibility': { $ne: 'private' },
-    'consent.allowResumeSharing': { $ne: false },
+    ...agencySharingFilter(),
   })
     .limit(2000)
     .lean<any[]>();

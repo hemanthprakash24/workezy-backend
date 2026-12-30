@@ -5,7 +5,7 @@ import { AuthenticatedRequest, requireAuth, requireRole } from '../middleware/au
 import { verifyToken } from '../utils/jwt.js';
 import { verifyCustomerToken, CyberCustomerAccount } from '../services/cyberCustomer.js';
 import { recordCyberAudit } from '../services/cyberLicensing.js';
-import { BUNDLE_CATEGORIES, BUNDLE_OPTIONS, normalizeBundleItems, buildBundleQuote, assertBundleCheckoutReady } from '../services/bundleCatalog.js';
+import { BUNDLE_CATEGORIES, BUNDLE_OPTIONS, normalizeBundleItems, buildBundleQuote } from '../services/bundleCatalog.js';
 import { getTargetEnvironment } from '../config/secrets.js';
 import { Agency } from '../models/Agency.js';
 import { AiCsoWorkspace } from '../services/aiChiefSales.js';
@@ -315,7 +315,7 @@ router.get('/public/:id/quote', async (req,res)=>{
     return res.json({success:true,quote:buildBundleQuote(pkg)});
   } catch(err){return handleError(res,err);}
 });
-router.post('/checkout', (_req,res)=>{try {assertBundleCheckoutReady();}catch(err){return handleError(res,err);}});
+router.post('/checkout', (_req,res)=>res.status(503).json({success:false,message:'Use the verified business-owner quote and checkout flow. No payment has been taken.'}));
 
 // Admin routes: super_admin only
 router.use('/admin', requireAuth, requireRole('super_admin'));

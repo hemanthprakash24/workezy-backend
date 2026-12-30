@@ -56,6 +56,11 @@ export const CyberCustomerAccount = model(
           platform: { type: String, enum: ['android', 'windows', 'macos', 'linux'] },
           connectedAt: { type: Date },
           lastSeenAt: { type: Date },
+          healthReport: {
+            source: { type: String, enum: ['user_reported'] },
+            assessedAt: Date,
+            settings: { encrypted:Boolean, locked:Boolean, updates:Boolean, firewall:Boolean, rootedOrJailbroken:Boolean, unknownSourcesEnabled:Boolean },
+          },
         },
       ],
     },

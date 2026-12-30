@@ -6,6 +6,8 @@ import { RequirementSlot } from '../models/RequirementSlot.js';
 import { ProfilePackage } from '../models/ProfilePackage.js';
 import { ProfileReveal } from '../models/ProfileReveal.js';
 import { CandidateMatch } from '../models/CandidateMatch.js';
+import { Candidate } from '../models/Candidate.js';
+import { agencySharingFilter } from './candidateSharingConsent.js';
 import { JobApplication } from '../models/JobApplication.js';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { WalletTransaction } from '../models/WalletTransaction.js';
@@ -312,8 +314,12 @@ export class BillingService {
       const job = hasLiveDbClient
         ? await JobRequirement.findOne({ _id: requirementId, agencyId })
         : null;
+      if (hasLiveDbClient && (!job || job.status !== 'active' || job.postingType === 'free_job_posting')) {
+        throw new Error('Active requirement not found or access denied.');
+      }
+      const version = job?.intelligenceVersion ?? 1;
       const activePackage = await ProfilePackage.findOne({
-        $or: [{ requirementVersion: job?.intelligenceVersion ?? 1 }, { requirementVersion: { $exists: false } }],
+        ...(version === 1 ? { $or: [{ requirementVersion: 1 }, { requirementVersion: { $exists: false } }] } : {requirementVersion:version}),
         agencyId,
         requirementId,
         status: 'active',
@@ -365,6 +371,15 @@ export class BillingService {
           }
 
           candidateIds = Array.from(new Set(uniqueInputIds.map((id) => resolvedMap.get(id)!)));
+
+          // Paid Talent Search only reveals candidates who currently and explicitly opt in.
+          // Direct candidate applications have a separate requirement-scoped access route;
+          // an application alone must not authorize a paid global talent disclosure.
+          const consentedIds = await Candidate.distinct('_id', { _id: { $in: candidateIds }, ...agencySharingFilter() });
+          const allowed = new Set(consentedIds.map(id => String(id)));
+          if (candidateIds.some(id => !allowed.has(id))) {
+            throw Object.assign(new Error('One or more candidate profiles are no longer authorized for reveal.'), {statusCode:409});
+          }
         }
 
         // 2. Identify candidates already revealed under this requirement (prevent duplicate reveal charges)

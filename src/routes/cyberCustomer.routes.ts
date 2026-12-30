@@ -19,13 +19,16 @@ import {
 import { recordCyberAudit } from '../services/cyberLicensing.js';
 import { CyberCheckoutError, cyberCheckoutMode, quoteCyberPurchase, createCyberOrder, verifyCyberOrder, getCyberOrderStatus, isCyberCustomerActive, getCyberPurchasePlan, addCalendarMonths, syncCyberFamilySubscription } from '../services/cyberCustomerBilling.js';
 
-import { createCyberDevicePairing, activateCyberDevice, heartbeatCyberDevice, revokeCyberDevice, publicCyberDevice, getEffectiveDeviceLimit } from '../services/cyberCustomerDevices.js';
+import { createCyberDevicePairing, activateCyberDevice, heartbeatCyberDevice, revokeCyberDevice, publicCyberDevice, getEffectiveDeviceLimit, requireActiveCyberCustomer } from '../services/cyberCustomerDevices.js';
 
 import { getCyberCustomerPlanCatalog,loadCyberMonthlyPrices,saveCyberMonthlyPrices,sameCyberPlanTier } from '../services/cyberCustomerPricing.js';
+
+import {customerScamSchema,customerHealthSchema,analyzeCustomerScam,saveCustomerHealthReport} from '../services/cyberCustomerProtection.js';
 
 const router = Router();
 router.use('/customer',(_req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
 const customerAuthLimit=rateLimit({windowMs:15*60_000,limit:30,standardHeaders:true,legacyHeaders:false});
+const customerCheckLimit=rateLimit({windowMs:60_000,limit:60,standardHeaders:true,legacyHeaders:false});
 const pairingRateLimit=rateLimit({windowMs:60_000,limit:30,standardHeaders:true,legacyHeaders:false});
 
 function getCustomerFromReq(req: Request) {
@@ -130,12 +133,13 @@ router.get('/customer/dashboard', async (req: Request, res: Response) => {
       _id: { $ne: customer._id },
     });
   }
+  let effectiveActive=false;try{await requireActiveCyberCustomer(customer);effectiveActive=true;}catch(e){if(!(e instanceof CyberCheckoutError))return res.status(503).json({message:'Unable to verify subscription.'});}
   return res.json({
     customerId: String(customer._id),
     email: customer.email,
     fullName: customer.fullName,
     accountType: customer.accountType,
-    subscriptionStatus: customer.subscriptionStatus,
+    subscriptionStatus: effectiveActive?'active':'inactive',
     planCode: customer.planCode,
     deviceLimit: getEffectiveDeviceLimit(customer),
     devices: customer.devices.map(device=>publicCyberDevice(device)),
@@ -190,6 +194,27 @@ router.get('/customer/checkout/orders/:orderId', async(req:Request,res:Response)
   } catch(e){return replyCheckoutError(res,e);}
 });
 
+function replyCustomerCheckError(res:Response,error:unknown){
+  if(error instanceof CyberCheckoutError)return res.status(error.statusCode).json({success:false,message:error.message});
+  if(error instanceof z.ZodError)return res.status(400).json({success:false,message:'Invalid check details.'});
+  return res.status(503).json({success:false,message:'Safety check unavailable. Please verify independently.'});
+}
+router.post('/customer/checks/scam',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try {
+    const body=customerScamSchema.parse(req.body);
+    return res.json({success:true,report:await analyzeCustomerScam(auth.cyberCustomerId,body)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
+router.post('/customer/checks/health',customerCheckLimit,async(req:Request,res:Response)=>{
+  const auth=getCustomerFromReq(req);
+  if(!auth)return res.status(401).json({message:'Cyber THaD customer authentication required.'});
+  try{
+    const body=customerHealthSchema.parse(req.body);
+    return res.json({success:true,report:await saveCustomerHealthReport(auth.cyberCustomerId,body)});
+  }catch(e){return replyCustomerCheckError(res,e);}
+});
 router.post('/customer/devices', async (req: Request, res: Response) => {
   const auth = getCustomerFromReq(req);
   if (!auth) return res.status(401).json({ message: 'Authentication required.' });

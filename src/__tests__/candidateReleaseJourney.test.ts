@@ -1,0 +1,187 @@
+import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
+import mongoose from 'mongoose';
+import request from 'supertest';
+import crypto,{randomUUID} from 'node:crypto';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import app from '../index.js';
+import {isolatedDatabase} from './isolatedDatabase.js';
+import {Candidate} from '../models/Candidate.js';
+import {CandidateSkill} from '../models/CandidateSkill.js';
+import {JobRequirement} from '../models/JobRequirement.js';
+import {JobRequirementSkill} from '../models/JobRequirementSkill.js';
+import {JobApplication} from '../models/JobApplication.js';
+import {OptimizedResumeVersion} from '../models/OptimizedResumeVersion.js';
+import {Payment} from '../models/Payment.js';
+import {SystemSettings} from '../models/SystemSettings.js';
+import {EntitlementLedger} from '../models/EntitlementLedger.js';
+import {NotificationDeliveryService} from '../services/notificationDeliveryService.js';
+import {ApplicationNotificationService} from '../services/applicationNotificationService.js';
+import {StorageServiceFactory} from '../services/storageService.js';
+import {AIFactory} from '../services/ai/aiFactory.js';
+import {RazorpayService} from '../services/razorpayService.js';
+import {generateSelectableAtsPdf} from '../services/resumeOptimizationService.js';
+import {MATCH_RULES} from '../config/constants.js';
+import {CandidateMonetizationService} from '../services/candidateMonetizationService.js';
+
+const email='candidate-release@example.test';
+const passwd='synthetic-qa-password#2026';
+const sign=(s:string,key:string)=>crypto.createHmac('sha256',key).update(s).digest('hex');
+let otp='';
+const webhookSecret='synthetic-only-webhook-secret';
+const checkoutSecret='synthetic-only-checkout-secret';
+let gatewaySpy: any;
+
+beforeAll(async()=>{
+  vi.stubEnv('JWT_SECRET','synthetic-candidate-release-jwt-secret-123456');
+  vi.stubEnv('APP_ENV','test');vi.stubEnv('RAZORPAY_KEY_ID','rzp_test_candidate_synthetic');vi.stubEnv('RAZORPAY_KEY_SECRET',checkoutSecret);
+  vi.stubEnv('RAZORPAY_WEBHOOK_SECRET',webhookSecret);
+  await mongoose.connect(isolatedDatabase('candidate_release_journey'));
+  await SystemSettings.create({
+    launchControls:{allowCandidateRegistration:true,allowResumeUploads:true,recruitmentPaymentsEnabled:true,pauseNewPayments:false},
+    workezzy3:{careerAgentEnabled:true,careerAgentAutoApplyEnabled:true},
+  });
+  vi.spyOn(NotificationDeliveryService,'sendOtp').mockImplementation(async params=>{otp=params.code;return {delivered:true,provider:'resend'};});
+  vi.spyOn(NotificationDeliveryService,'sendEmail').mockResolvedValue({delivered:true,provider:'resend'});
+  vi.spyOn(ApplicationNotificationService,'enqueueApplicationNotification').mockResolvedValue();
+  vi.spyOn(AIFactory,'executeWithProviderDetails').mockResolvedValue({result:null,usedFallback:true,failures:[]});
+  vi.spyOn(AIFactory,'executeWithFallback').mockResolvedValue(null as any);
+  StorageServiceFactory.setStorageService({uploadFile:async (buf:Buffer)=>({storagePath:'qa/'+randomUUID(),storageType:'local',publicOrSignedUrl:'/synthetic-private',fileSize:buf.length}),
+    deleteFile:async()=>true} as any);
+  gatewaySpy=vi.spyOn(RazorpayService,'createGatewayOrder').mockImplementation(async input=>({id:'order_'+randomUUID(),amount:input.amountPaise,currency:'INR',receipt:input.receipt,status:'created',mode:'razorpay_test_mode'}));
+},60000);
+afterAll(async()=>{StorageServiceFactory.reset();vi.restoreAllMocks();vi.unstubAllEnvs();await mongoose.disconnect();},60000);
+
+describe('Candidate release: actual HTTP + isolated database + mock delivery and payment gateway',()=>{
+  it('registers, verifies OTP, uploads a real selectable PDF, reviews consent, practises, buys and receives a plan, applies without duplicate or leaked credits',async()=>{
+    const signup=await request(app).post('/api/auth/register').send({email,password:passwd,fullName:'Synthetic Test Candidate',phone:'9000001234'});
+    expect(signup.status,JSON.stringify(signup.body)).toBe(201);
+    expect(signup.body.requiresOtpVerification).toBe(true);
+    expect(otp).toMatch(/^\d{6}$/);
+    expect((await request(app).post('/api/auth/login').send({email,password:passwd})).status).toBe(403);
+    const badOtp=otp==='111111'?'111112':'111111';
+    expect((await request(app).post('/api/auth/login').send({email,otpCode:badOtp})).status).toBe(401);
+    const verified=await request(app).post('/api/auth/login').send({email,otpCode:otp});
+    expect(verified.status,JSON.stringify(verified.body)).toBe(200);
+    expect((await request(app).post('/api/auth/login').send({email,otpCode:otp})).status).toBe(401);
+    const login=await request(app).post('/api/auth/login').send({email,password:passwd});
+    expect(login.status).toBe(200);
+    const token='Bearer '+login.body.token, candidateId=login.body.user.candidateId;
+    const authGet=(path:string)=>request(app).get(path).set('Authorization',token);
+    const authPost=(path:string,body:any={})=>request(app).post(path).set('Authorization',token).send(body);
+    const profile=await authGet('/api/candidates/profile');
+    expect(profile.status).toBe(200);
+    expect(profile.body.candidate.consent.profileVisibility).toBe('private');
+    expect(profile.body.candidate.consent.allowResumeSharing).toBe(false);
+    expect(profile.body.candidate.consent.allowInternalAutoApply).toBe(false);
+    expect((await authPost('/api/growth/candidate/analyze-and-preview',{targetDesignation:'Data Analyst'})).status).toBe(409);
+    expect((await CandidateMonetizationService.validatePurchaseEligibility(login.body.user.id,'resume_pro')).eligible).toBe(false);
+    const buyRequest={itemType:'resume_pro',quantity:1,acceptedPolicyVersion:'v1.0-2026-12-15',policyAccepted:true,policyVersion:'v1.0-2026-12-15'};
+    expect((await authPost('/api/payments/create-order',buyRequest)).status).toBe(409);
+    expect(gatewaySpy).not.toHaveBeenCalled();
+
+    const input=generateSelectableAtsPdf({fullName:'Synthetic Test Candidate',email,phone:'9000001234',
+      summary:'SQL and Python student project portfolio.',skills:['SQL','Python'],
+      experience:[],projects:[{name:'Academic SQL Reporting Project',technologies:['SQL','Python'],description:'Created SQL reporting queries in an academic project.'}],
+      education:[{degree:'BSc Computer Science',institution:'Synthetic College',year:'2025'}]});
+    const upload=await request(app).post('/api/candidates/upload-resume').set('Authorization',token).set('Idempotency-Key',randomUUID()).attach('resume',input,'synthetic-candidate.pdf');
+    expect(upload.status,JSON.stringify(upload.body)).toBe(200);
+    expect(upload.body.candidate.isProfileConfirmed).toBe(false);
+    expect(upload.body.skills.map((s:any)=>s.skillName.toLowerCase())).toContain('sql');
+    const review=await authGet('/api/candidates/profile');
+    const c=review.body.candidate;
+    expect((await authPost('/api/candidates/confirm-profile',{asOf:'stale',experienceYears:c.totalExperienceYears,reviewed:true})).status).toBe(409);
+    const confirmed=await authPost('/api/candidates/confirm-profile',{asOf:c.resumeIntelligence.asOf,experienceYears:c.totalExperienceYears,reviewed:true});
+    expect(confirmed.status,JSON.stringify(confirmed.body)).toBe(200);
+    expect((await Candidate.findById(candidateId))?.isProfileConfirmed).toBe(true);
+    expect(await CandidateSkill.exists({candidateId,normalizedSkillName:'sql'})).toBeTruthy();
+    const consent=await request(app).put('/api/candidates/consent-preferences').set('Authorization',token).send({consent:{profileVisibility:'public_to_agencies',allowResumeSharing:true,allowInternalAutoApply:false}});
+    expect(consent.status).toBe(200);
+    const revoke=await request(app).put('/api/candidates/consent-preferences').set('Authorization',token).send({consent:{profileVisibility:'private',allowResumeSharing:false,allowInternalAutoApply:false}});
+    expect(revoke.status).toBe(200);
+    expect(revoke.body.candidate.consent.profileVisibility).toBe('private');
+
+    const oid=()=>new mongoose.Types.ObjectId();
+    const job=await JobRequirement.create({agencyId:oid(),createdById:oid(),title:'SQL Data Analyst',description:'Synthetic SQL reporting role.',isPublic:true,status:'active',openingsCount:1});
+    await JobRequirementSkill.create({requirementId:job._id,skillName:'SQL',normalizedSkillName:'sql',matchRule:MATCH_RULES.ADDITIONAL_GENERAL,weight:5});
+    const mentor=await request(app).put('/api/career-agent/profile').set('Authorization',token).send({targetRole:'Data Analyst',consents:{allowInterviewPrep:true,autoApplyEnabled:false}});
+    expect(mentor.status,JSON.stringify(mentor.body)).toBe(200);
+    const dash=await authGet('/api/career-agent/dashboard');
+    expect(dash.status).toBe(200);
+    const practice=await authPost('/api/career-agent/practice',{requirementId:String(job._id),question:'How did you use SQL for reporting?',answer:'My team had a challenge. I decided because of context and improved the result.',ai:false});
+    expect(practice.status,JSON.stringify(practice.body)).toBe(200);
+    expect(practice.body.result.score).toBeLessThan(100);
+
+    const preview=await authPost('/api/growth/candidate/analyze-and-preview',{targetDesignation:'Senior Data Analyst',targetKeywords:['SQL','Kubernetes']});
+    expect(preview.status,JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body.cleanPdfSupported).toBe(true);
+    expect(preview.body.watermarkedPreviewHtml).toContain('WORKEZZY');
+    const vid=preview.body.versionId;
+    const pdfPath='/api/growth/candidate/versions/'+vid+'/download-pdf';
+    expect((await authGet(pdfPath)).status).toBe(402);
+
+    const noPolicy=await authPost('/api/payments/create-order',{itemType:'resume_pro',quantity:1});
+    expect(noPolicy.status).toBe(400);
+    const originalName=(await Candidate.findById(candidateId))!.fullName;
+    await Candidate.updateOne({_id:candidateId},{$set:{fullName:'\u0ba4\u0bae\u0bbf\u0bb4\u0bcd'}});
+    const unsupported=await authPost('/api/payments/create-order',buyRequest);
+    expect(unsupported.status).toBe(409);
+    expect(unsupported.body.code).toBe('PDF_SCRIPT_NOT_SUPPORTED');
+    expect(gatewaySpy).not.toHaveBeenCalled();
+    await Candidate.updateOne({_id:candidateId},{$set:{fullName:originalName}});
+    const purchase=await authPost('/api/payments/create-order',buyRequest);
+    expect(purchase.status,JSON.stringify(purchase.body)).toBe(200);
+    expect(gatewaySpy).toHaveBeenCalledTimes(1);
+    const order=purchase.body.order, pid='pay_'+randomUUID();
+    expect(order.amount).toBe(23482);
+    expect(await EntitlementLedger.countDocuments({ownerId:candidateId})).toBe(0);
+    const verify=()=>authPost('/api/payments/verify',{orderId:order.id,paymentId:pid,signature:sign(order.id+'|'+pid,checkoutSecret),itemType:'resume_pro'});
+    expect((await verify()).status).toBe(202);
+    const event=(amount:number,eventId:string)=>{const payload=JSON.stringify({event:'payment.captured',payload:{payment:{entity:{id:pid,order_id:order.id,status:'captured',currency:'INR',amount}}}});
+      return request(app).post('/api/payments/webhook').set('Content-Type','application/json').set('x-razorpay-signature',sign(payload,webhookSecret)).set('x-razorpay-event-id',eventId).send(payload);};
+    expect((await event(100,'bad-'+randomUUID())).status).toBe(400);
+    expect(await EntitlementLedger.countDocuments({ownerId:candidateId})).toBe(0);
+    const captureId='capture-'+randomUUID();
+    const settled=await event(order.amount,captureId);
+    expect(settled.status,JSON.stringify(settled.body)).toBe(200);
+    expect((await verify()).status).toBe(200);
+    expect((await event(order.amount,captureId)).status).toBe(200);
+    expect((await Payment.findOne({orderId:order.id}))?.fulfillmentStatus).toBe('fulfilled');
+    expect(await EntitlementLedger.countDocuments({ownerId:candidateId})).toBe(3);
+    const pdf=await authGet(pdfPath);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers['content-type']).toContain('application/pdf');
+    const pdfLoad=pdfjs.getDocument({data: new Uint8Array(pdf.body),verbosity:0});
+    const doc=await pdfLoad.promise;
+    const text=(await (await doc.getPage(1)).getTextContent()).items.map((i:any)=>i.str).join(' ');
+    expect(text).toContain('Synthetic Test Candidate');
+    expect(text).toContain('SQL');
+    expect(text).not.toContain('Kubernetes');
+    await pdfLoad.destroy();
+    const count=(type:string)=>EntitlementLedger.findOne({ownerId:candidateId,entitlementType:type}).then(l=>l?.remainingQuantity);
+    expect(await count('jd_resume_customization')).toBe(4);
+    expect(await count('intelligent_application')).toBe(4);
+    const apply=()=>authPost('/api/growth/candidate/customize-and-apply',{requirementId:String(job._id)});
+    const failDelivery=vi.spyOn(OptimizedResumeVersion,'create').mockRejectedValueOnce(new Error('synthetic delivery interruption'));
+    expect((await apply()).status).toBe(500);
+    failDelivery.mockRestore();
+    expect(await count('jd_resume_customization')).toBe(4);
+    expect(await count('intelligent_application')).toBe(4);
+    expect(await JobApplication.countDocuments({candidateId})).toBe(0);
+    const applied=await apply();
+    expect(applied.status,JSON.stringify(applied.body)).toBe(201);
+    expect((await apply()).status).toBe(409);
+    expect(await JobApplication.countDocuments({candidateId})).toBe(1);
+    expect(await count('jd_resume_customization')).toBe(3);
+    expect(await count('intelligent_application')).toBe(3);
+    expect((await Candidate.findById(candidateId))?.consent.allowInternalAutoApply).toBe(false);
+    const refundPayload=JSON.stringify({event:'refund.processed',payload:{refund:{entity:{id:'rfnd_'+randomUUID(),payment_id:pid,amount:order.amount,currency:'INR'}}}});
+    const refund=await request(app).post('/api/payments/webhook').set('Content-Type','application/json').set('x-razorpay-signature',sign(refundPayload,webhookSecret)).set('x-razorpay-event-id','refund-'+randomUUID()).send(refundPayload);
+    expect(refund.status,JSON.stringify(refund.body)).toBe(200);
+    expect((await Payment.findOne({orderId:order.id}))?.status).toBe('refunded');
+    expect(await count('jd_resume_customization')).toBe(0);
+    expect(await count('intelligent_application')).toBe(0);
+    expect((await authGet(pdfPath)).status).toBe(402);
+    expect((await authGet('/api/growth/candidate/versions/'+applied.body.resumeVersionId+'/download-pdf')).status).toBe(402);
+    expect((await verify()).status).toBe(409);
+  },90000);
+});

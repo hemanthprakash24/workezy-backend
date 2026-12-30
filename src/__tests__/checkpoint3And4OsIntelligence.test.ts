@@ -213,7 +213,16 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
     });
     expect(privateCandidate.consent.profileVisibility).toBe('private');
     expect(privateCandidate.consent.allowResumeSharing).toBe(false);
+    // Raw legacy inserts deliberately bypass Mongoose's new defaults.
+    const legacyNoConsent = new mongoose.Types.ObjectId();
+    const legacyPartialConsent = new mongoose.Types.ObjectId();
+    await Candidate.collection.insertMany([
+      { _id: legacyNoConsent, userId: new mongoose.Types.ObjectId(), fullName: 'Legacy No Consent', email: 'legacy-no-consent@example.invalid', totalExperienceYears: 4, currentCity: 'Bengaluru' },
+      { _id: legacyPartialConsent, userId: new mongoose.Types.ObjectId(), fullName: 'Legacy Partial Consent', email: 'legacy-partial@example.invalid', totalExperienceYears: 4, currentCity: 'Bengaluru', consent: { allowResumeSharing: true } },
+    ] as any);
     await CandidateSkill.create([
+      { candidateId: legacyNoConsent, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
+      { candidateId: legacyPartialConsent, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
       { candidateId: privateCandidate._id, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
       { candidateId: c1._id, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
       { candidateId: c2._id, skillName: 'Java', normalizedSkillName: 'java', category: 'current_project', evidenceStrength: 'strong', yearsExperience: 4 },
@@ -393,6 +402,12 @@ describe('Checkpoints 3 & 4 — Mailer, Feasibility, Custom Recruitment Pipeline
     expect(privateConfirmation.triggered).toBe(false);
     expect(privateConfirmation.reason).toBe('privacy_restricted');
     expect(await NotificationOutbox.countDocuments({candidateId: privateCandidate._id})).toBe(0);
+    const legacyCandidateId = new mongoose.Types.ObjectId();
+    await Candidate.collection.insertOne({ _id: legacyCandidateId, userId: new mongoose.Types.ObjectId(), fullName: 'Legacy Candidate', email: 'legacy-notify@example.invalid' } as any);
+    const legacyConfirmation = await triggerShortlistConfirmation({ candidateId: String(legacyCandidateId), agencyId: String(agencyA._id), requirementId: String(req2._id), sourceType: 'talent_search' });
+    expect(legacyConfirmation.triggered).toBe(false);
+    expect(legacyConfirmation.reason).toBe('privacy_restricted');
+    expect(await NotificationOutbox.countDocuments({candidateId: legacyCandidateId})).toBe(0);
 
     // Offer Released creates potential fee (99,960), NEVER earned revenue or collected revenue
     const revBeforeJoin = await request(app).get('/api/os/revenue/summary').set('Authorization', `Bearer ${tokenA}`);

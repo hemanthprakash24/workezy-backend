@@ -479,6 +479,7 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
 
     const hiddenCandId = new mongoose.Types.ObjectId();
     const revealedCandId = new mongoose.Types.ObjectId();
+    const revokedCandId = new mongoose.Types.ObjectId();
 
     vi.spyOn(JobApplication, 'find').mockReturnValue({
       populate: vi.fn().mockReturnValue({
@@ -510,8 +511,19 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
                 email: 'revealed.karthik@example.com',
                 phone: '+919876500000',
                 originalResumeUrl: 'https://b2.example.com/revealed-cv.pdf',
+                consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: true },
                 currentTitle: 'Senior React Developer',
                 totalExperienceYears: 5,
+              },
+            },
+            {
+              _id: new mongoose.Types.ObjectId(),
+              status: 'shortlisted',
+              appliedAt: new Date(),
+              candidateId: {
+                _id: revokedCandId, fullName: 'Prior Revealed Candidate', email: 'revoked@example.invalid', phone: '+919000000001',
+                originalResumeUrl: 'https://example.invalid/revoked.pdf',
+                consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: false },
               },
             },
           ]),
@@ -521,7 +533,7 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
 
     vi.spyOn(CandidateMatch, 'find').mockReturnValue({
       select: vi.fn().mockReturnValue({
-        lean: vi.fn().mockResolvedValue([{ candidateId: revealedCandId, isRevealed: true }]),
+        lean: vi.fn().mockResolvedValue([{ candidateId: revealedCandId, isRevealed: true }, {candidateId: revokedCandId, isRevealed: true}]),
       }),
     } as any);
 
@@ -540,10 +552,10 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
 
     expect(res.status).toBe(200);
     expect(res.body.summary).toEqual({
-      total: 2,
+      total: 3,
       new: 1,
       reviewed: 0,
-      shortlisted: 1,
+      shortlisted: 2,
       rejected: 0,
     });
 
@@ -561,6 +573,12 @@ describe('WORKezzy – Job Application Email Notification & Applicant Management
     expect(revealedApp.candidateId.email).toBe('revealed.karthik@example.com');
     expect(revealedApp.candidateId.originalResumeUrl).toBe('https://b2.example.com/revealed-cv.pdf');
     expect(revealedApp.candidateId.skills).toEqual(['TypeScript']);
+    const revokedApp = res.body.applications[2];
+    expect(revokedApp.candidateId.isRevealed).toBe(false);
+    expect(revokedApp.candidateId.canAccessCv).toBe(false);
+    expect(revokedApp.candidateId.email).toBeUndefined();
+    expect(revokedApp.candidateId.phone).toBeUndefined();
+    expect(revokedApp.candidateId.originalResumeUrl).toBeUndefined();
   });
 
   it('11. Shortlist, reject, and review status updates persist correctly with audit history', async () => {

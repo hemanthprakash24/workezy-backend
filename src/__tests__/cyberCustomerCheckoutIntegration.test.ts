@@ -27,6 +27,9 @@ describe('isolated database: Cyber THaD purchase',()=>{
     const a=await CyberCustomerAccount.create({email:'qa-cyber@example.test',fullName:'Synthetic Tester',accountType:'individual',passwordHash:hashCustomerPassword('test-password-123')});
     const b=await CyberCustomerAccount.create({email:'qa-other@example.test',fullName:'Other Synthetic Tester',accountType:'individual',passwordHash:hashCustomerPassword('test-password-456')});
     expect(a.subscriptionStatus).toBe('inactive');
+    const aAuth='Bearer '+signCustomerToken(String(a._id),'individual');
+    await request(app).post('/api/cybershield/customer/checks/scam').send({text:'Synthetic message'}).expect(401);
+    await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization',aAuth).send({text:'Synthetic message'}).expect(403);
     const key=randomUUID();const order=await createCyberOrder(String(a._id),'personal_annual',key,'v1.0-2026-12-15');
     expect(order.amount).toBe(117882);
     expect((await createCyberOrder(String(a._id),'personal_annual',key,'v1.0-2026-12-15')).id).toBe(order.id);
@@ -73,6 +76,26 @@ describe('isolated database: Cyber THaD purchase',()=>{
     expect(apiActivation.body.deviceId).toBe(reused.deviceId);
     const deviceHeader='Bearer '+apiActivation.body.deviceCredential;
     await request(app).post('/api/cybershield/customer/devices/'+reused.deviceId+'/heartbeat').set('Authorization',deviceHeader).send({}).expect(200);
+    const scam=await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization',ownerAuth).send({text:'Urgent KYC. Share OTP. Scan to receive a refund.',qrPayload:'upi://pay?pa=synthetic@upi&am=19',sourceChannel:'qr'}).expect(200);
+    expect(scam.body.report.outcome).toBe('review');
+    expect(scam.body.report.findings.some((f:string)=>f.includes('UPI'))).toBe(true);
+    expect(scam.body.report.inputStored).toBe(false);
+    expect(JSON.stringify(scam.body)).not.toContain('synthetic@upi');
+    const benign=await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization',ownerAuth).send({text:'Hello, thank you for joining.'}).expect(200);
+    expect(benign.body.report.outcome).toBe('inconclusive');
+    await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization',ownerAuth).send({text:'test',engine:3}).expect(400);
+    await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization',deviceHeader).send({text:'test'}).expect(401);
+    const health=await request(app).post('/api/cybershield/customer/checks/health').set('Authorization',ownerAuth).send({deviceId:reused.deviceId,settings:{encrypted:false,updates:true,firewall:false}}).expect(200);
+    expect(health.body.report.source).toBe('user_reported');
+    expect(health.body.report.findings).toEqual(expect.arrayContaining(['Storage encryption disabled','Firewall reported disabled']));
+    expect(health.body.report.unassessed).toContain('locked');
+    const healthDash=await request(app).get('/api/cybershield/customer/dashboard').set('Authorization',ownerAuth).expect(200);
+    expect(healthDash.body.devices.find((d:any)=>d.id===reused.deviceId).healthReport).toMatchObject({source:'user_reported',settings:{encrypted:false,updates:true,firewall:false}});
+    await request(app).post('/api/cybershield/customer/checks/health').set('Authorization',ownerAuth).send({deviceId:reused.deviceId,settings:{}}).expect(400);
+    const outsider=await CyberCustomerAccount.create({email:'qa-other-active@example.test',fullName:'Synthetic Other Subscriber',accountType:'individual',passwordHash:hashCustomerPassword('synthetic-outsider'),subscriptionStatus:'active',annualExpiresAt:new Date(Date.now()+86400000),planCode:'personal_monthly',deviceLimit:2});
+    await request(app).post('/api/cybershield/customer/checks/health').set('Authorization','Bearer '+signCustomerToken(String(outsider._id),'individual')).send({deviceId:reused.deviceId,settings:{encrypted:true}}).expect(404);
+    const unchanged=await request(app).get('/api/cybershield/customer/dashboard').set('Authorization',ownerAuth).expect(200);
+    expect(unchanged.body.devices.find((d:any)=>d.id===reused.deviceId).healthReport.settings.encrypted).toBe(false);
     await request(app).post('/api/cybershield/customer/devices/'+reused.deviceId+'/heartbeat').set('Authorization',ownerAuth).send({}).expect(401);
     const dash=await request(app).get('/api/cybershield/customer/dashboard').set('Authorization',ownerAuth).expect(200);
     expect(dash.body.devices.find((d:any)=>d.id===reused.deviceId)).toMatchObject({id:reused.deviceId,status:'connected',platform:'windows'});
@@ -84,6 +107,7 @@ describe('isolated database: Cyber THaD purchase',()=>{
     expect((await CyberCustomerAccount.findById(a._id))?.subscriptionStatus).toBe('inactive');
     expect((await CyberCustomerAccount.findById(b._id))?.subscriptionStatus).toBe('inactive');
     await expect(heartbeatCyberDevice(activation.deviceId,activation.deviceCredential)).rejects.toThrow();
+    await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization',ownerAuth).send({text:'test'}).expect(403);
   },30000);
   it('quotes ₹199 monthly + 18% GST exactly, grants one calendar month, switches terms without losing paid days and restores the preceding term on refund',async()=>{
     const customer=await CyberCustomerAccount.create({email:'qa-cyber-monthly@example.test',fullName:'Synthetic Monthly Tester',accountType:'individual',passwordHash:hashCustomerPassword('synthetic-monthly-123')});

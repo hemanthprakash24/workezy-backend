@@ -6,6 +6,7 @@ import { CandidateProject } from '../models/CandidateProject.js';
 import { CandidateMatch, ICandidateMatch, ISkillMatchItem } from '../models/CandidateMatch.js';
 import { MATCH_RULES, EVIDENCE_STRENGTH } from '../config/constants.js';
 import { SkillKnowledgeService } from './skillKnowledgeService.js';
+import { agencySharingFilter } from './candidateSharingConsent.js';
 import { parseBooleanQuery, evaluateBooleanAst } from './booleanQueryParser.js';
 
 
@@ -954,7 +955,7 @@ export class MatchingEngine {
 
     const batchSize = options.batchSize || 500;
     const baseFilter: Record<string, any> = {
-      'consent.profileVisibility': { $ne: 'private' },
+      ...agencySharingFilter(),
       extractionStatus: { $nin: ['degraded', 'failed'] },
       $or: [{ resumeIntelligence: { $exists: false } }, { isProfileConfirmed: true }],
     };

@@ -57,6 +57,7 @@ describe('Workezzy AI Search Intelligence — Master Remediation & Regression Su
                   candidateId: {
                     _id: new mongoose.Types.ObjectId(),
                     fullName: 'Hidden Candidate One',
+                    consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: true },
                     email: 'hidden1@example.com',
                     phone: '+919999900001',
                     totalExperienceYears: 5,
@@ -77,6 +78,7 @@ describe('Workezzy AI Search Intelligence — Master Remediation & Regression Su
                   candidateId: {
                     _id: new mongoose.Types.ObjectId(),
                     fullName: 'Hidden Candidate Two',
+                    consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: true },
                     email: 'hidden2@example.com',
                     totalExperienceYears: 6,
                     lastActiveAt: new Date(),

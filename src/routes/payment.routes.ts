@@ -42,6 +42,9 @@ import { ExchangePlanId } from '../models/Exchange.js';
 import { CyberCustomerPayment, cyberCheckoutMode, handleCyberPaymentWebhook } from '../services/cyberCustomerBilling.js';
 import { quoteAiChiefsPurchase, fulfillAiChiefsPurchase, revokeAiChiefsPurchaseAfterRefund } from '../services/aiChiefsBilling.js';
 import { AiCsoError } from '../services/aiChiefSales.js';
+import { PackageValidationError } from '../services/workezzyPackages.js';
+import { fulfillChiefBundleCapture, refundChiefBundleCapture, type ChiefBundleQuote } from '../services/chiefBundleBilling.js';
+import { quoteEligibleChiefBundle, checkBundleQuoteConsent, acquireBundleCheckoutLock, releaseBundleCheckoutLock, findExistingBundleOrder } from '../services/bundleCheckout.js';
 
 const router = Router();
 const inFlightOrders = new Set<string>();
@@ -49,11 +52,14 @@ const seatOrderInFlight = new Set<string>();
 const ORDER_TTL_MS = 30 * 60 * 1000;
 const MAX_PACKAGES = 100;
 function itemTypeOrSeatError(itemType:unknown,err:any):boolean{return itemType==='seat_membership'&&[400,409].includes(err?.statusCode);}
+function scopedNativeOwner(req:AuthenticatedRequest,payment:{itemType:string;userId?:unknown;agencyId?:unknown}){return !['ai_chiefs_subscription','workezzy_bundle'].includes(payment.itemType)||req.user?.role===ROLES.SUPER_ADMIN||(String(payment.userId)===req.user?.userId&&String(payment.agencyId)===req.user?.agencyId&&req.organization?.role==='owner');}
 function chiefsCheckoutMode(sku?: string) {return cyberCheckoutMode({...process.env,CYBER_THAD_CHECKOUT_MODE:sku==='ai-ceo'?process.env.AI_CEO_CHECKOUT_MODE:process.env.AI_CHIEFS_CHECKOUT_MODE});}
 async function postRefundAndEntitlements(orderId:string,refundId:string,amountPaise:number,actor:string){
   return financialTransaction(async()=>{
     const result=await postRefund(orderId,refundId,amountPaise,actor);
     if(result?.itemType==='ai_chiefs_subscription'&&result.status==='refunded')await revokeAiChiefsPurchaseAfterRefund(result);
+    if(result?.itemType==='workezzy_bundle'&&result.status==='refunded'&&result.fulfillmentStatus==='fulfilled')await refundChiefBundleCapture(result);
+    if(result&&['job_assist','resume_pro','career_intelligence_apply','resume_pro_upgrade'].includes(result.itemType)&&result.status==='refunded')await CandidateMonetizationService.revokePurchaseAfterRefund(result,financialSession());
     if(result?.itemType==='seat_membership'&&result.status==='refunded')await revokeSeatMembershipAfterRefund(result,financialSession());
     return result;
   });
@@ -120,6 +126,11 @@ export async function deliverPaidOrder(
     if (getTargetEnvironment() !== 'test' && paymentRecord.metadata?.gatewayMode !==
       (getTargetEnvironment()==='production'?'razorpay_live_mode':'razorpay_test_mode')) throw new Error('AI Chiefs payment environment mismatch.');
     return fulfillAiChiefsPurchase(paymentRecord);
+  }
+  if (itemType === 'workezzy_bundle') {
+    if (getTargetEnvironment() !== 'test' && paymentRecord.metadata?.gatewayMode !==
+      (getTargetEnvironment()==='production'?'razorpay_live_mode':'razorpay_test_mode')) throw new Error('Bundle payment environment mismatch.');
+    return fulfillChiefBundleCapture(paymentRecord);
   }
   if (itemType === 'membership') {
     const plan = paymentRecord.metadata?.plan as keyof typeof membershipPlans;
@@ -278,8 +289,17 @@ router.get('/ai-chiefs/quote',requireAuth,async(req:AuthenticatedRequest,res,nex
     return res.json({success:true,...quote,bill,checkoutEnabled:chiefsCheckoutMode(quote.sku)!=='disabled'&&!pricing.launchControls?.pauseNewPayments,mode:chiefsCheckoutMode(quote.sku)});
   }catch(e){if(e instanceof AiCsoError)return res.status(e.statusCode).json({success:false,message:e.message,code:e.code});next(e);}
 });
+router.get('/bundle/quote',requireAuth,async(req:AuthenticatedRequest,res,next)=>{
+  try{
+    if(!req.user?.agencyId||req.user.role!==ROLES.AGENCY_ADMIN||req.organization?.role!=='owner')return res.status(403).json({success:false,message:'Business owner account required.'});
+    const pricing=await BillingService.getPricingSettings();
+    const q=await quoteEligibleChiefBundle(req.user.agencyId,String(req.query.packageId||''),pricing);
+    return res.json({success:true,...q});
+  }catch(err){if(err instanceof PackageValidationError||err instanceof AiCsoError)return res.status(err.statusCode).json({success:false,message:err.message});next(err);}
+});
 router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   let seatOrderLock: string|undefined;
+  let bundleOrderLock: Awaited<ReturnType<typeof acquireBundleCheckoutLock>>|undefined;
   try {
     const {
       itemType,
@@ -291,7 +311,11 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       acceptedPolicyVersion,
     } = req.body;
 
-    if(itemType==='ai_chiefs_subscription'){
+    if(itemType==='workezzy_bundle'){
+      if(!req.user?.agencyId||req.user.role!==ROLES.AGENCY_ADMIN||req.organization?.role!=='owner')return res.status(403).json({success:false,message:'Business owner account required.'});
+      if(req.body.policyAccepted!==true||req.body.policyVersion!=='v1.0-2026-12-15')return res.status(400).json({success:false,message:'Accept the current purchase policies.'});
+      if(quantity!==1||amountRupees!==undefined||req.body.chiefBundleQuote!==undefined)return res.status(400).json({success:false,message:'Bundle order terms are server-controlled.'});
+    } else if(itemType==='ai_chiefs_subscription'){
       if(!req.user?.agencyId||req.user.role!==ROLES.AGENCY_ADMIN||req.organization?.role!=='owner')return res.status(403).json({success:false,message:'Business owner account required.'});
       if(!['ai-ceo','ai-cso'].includes(String(req.body.sku||'')))return res.status(400).json({success:false,message:'Invalid AI Chiefs product.'});
       if(chiefsCheckoutMode(String(req.body.sku))==='disabled'||!RazorpayService.isLiveGatewayConfigured())return res.status(503).json({success:false,message:'Standalone AI Chiefs checkout is not enabled.'});
@@ -304,9 +328,17 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       if (!req.user?.agencyId || !allowedRoles.includes(req.user.role as any)) {
         return res.status(403).json({ success: false, message: 'Forbidden: Agency authorization required for this order type.' });
       }
-    } else if (itemType === 'job_assist') {
-      if (![ROLES.CANDIDATE, ROLES.SUPER_ADMIN].includes(req.user?.role as any)) {
-        return res.status(403).json({ success: false, message: 'Forbidden: Candidate authorization required for Job Assist.' });
+    } else if (['job_assist','resume_pro','career_intelligence_apply','resume_pro_upgrade'].includes(itemType)) {
+      if(req.user?.role!==ROLES.CANDIDATE)return res.status(403).json({success:false,message:'Candidate account required for this product.'});
+      if(itemType!=='job_assist'&&(req.body.policyAccepted!==true||req.body.policyVersion!=='v1.0-2026-12-15'))return res.status(400).json({success:false,message:'Accept the current purchase policies.'});
+      const eligibility=await CandidateMonetizationService.validatePurchaseEligibility(req.user.userId,itemType);
+      if(!eligibility.eligible)return res.status(409).json({success:false,code:eligibility.code,message:eligibility.message});
+      if(itemType!=='job_assist'){
+        bundleOrderLock=await acquireBundleCheckoutLock('candidate:'+req.user.userId);
+        const pendingCandidateOrder=await Payment.exists({userId:req.user.userId,itemType:{$in:['resume_pro','career_intelligence_apply','resume_pro_upgrade']},$or:[
+          {status:'created',expiresAt:{$gt:new Date()}},{status:'authorized'},{status:'paid',fulfillmentStatus:{$ne:'fulfilled'}}
+        ]});
+        if(pendingCandidateOrder)return res.status(409).json({success:false,message:'A candidate payment is already awaiting capture or delivery. Complete or reconcile it before paying again.'});
       }
     }
 
@@ -318,7 +350,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       return res.status(503).json({ success: false, message: 'Payments are temporarily paused for maintenance.' });
     }
     const pricing = await BillingService.getPricingSettings();
-    if (itemType && itemType !== 'academy_course_purchase' && itemType !== 'ai_chiefs_subscription') {
+    if (itemType && itemType !== 'academy_course_purchase' && itemType !== 'ai_chiefs_subscription' && itemType !== 'workezzy_bundle') {
       const recruitmentEnabled = pricing.launchControls?.recruitmentPaymentsEnabled ?? launchSettings?.launchControls?.recruitmentPaymentsEnabled;
       if (recruitmentEnabled === false) {
         return res.status(503).json({
@@ -353,6 +385,8 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
     let resolvedTotalSeats: number | undefined;
     let seatMembershipTerms: ReturnType<typeof buildSeatMembershipTerms>|undefined;
     let chiefsQuote: Awaited<ReturnType<typeof quoteAiChiefsPurchase>> | undefined;
+    let bundleQuote:ChiefBundleQuote|undefined;
+    let bundleGatewayMode:string|undefined;
     if (itemType === 'requirement_slots') {
       const qty = Math.floor(Number(quantity));
       if (!Number.isFinite(qty) || qty < 1 || qty > 100) {
@@ -428,6 +462,20 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       if(period!=='monthly'&&period!=='annual')return res.status(400).json({success:false,message:'Invalid billing period.'});
       chiefsQuote=await quoteAiChiefsPurchase(req.user!.agencyId!,String(req.body.sku||''),period);
       baseAmount=chiefsQuote.amountRupees;resolvedItemId=chiefsQuote.sku;
+    } else if(itemType==='workezzy_bundle'){
+      const result=await quoteEligibleChiefBundle(req.user!.agencyId!,String(req.body.bundleId||''),pricing);
+      if(!result.checkoutAvailable)return res.status(503).json({success:false,message:result.checkoutReason});
+      bundleQuote=result.quote;checkBundleQuoteConsent(bundleQuote,req.body.bundleVersion,req.body.quotedTotalPaise,req.body.bundleReviewToken);
+      baseAmount=bundleQuote.basePaise/100;resolvedItemId=bundleQuote.packageId;
+      bundleGatewayMode=result.mode==='live'?'razorpay_live_mode':'razorpay_test_mode';
+      bundleOrderLock=await acquireBundleCheckoutLock(req.user!.agencyId!);
+      const existing=await findExistingBundleOrder(bundleQuote,req.user!.userId,bundleGatewayMode);
+      if(existing){
+        const bill=BillingService.calculateGST(existing.amountRupees,effectiveGstRate);
+        return res.json({success:true,order_id:existing.orderId,amount:Math.round(existing.totalAmountRupees*100),currency:'INR',key_id:getRazorpayKeyId(),reused:true,order:{
+          id:existing.orderId,amount:Math.round(existing.totalAmountRupees*100),currency:'INR',bill,
+          paymentRecordId:existing._id,invoiceNumber:existing.invoiceNumber,keyId:getRazorpayKeyId(),mode:bundleGatewayMode,expiresAt:existing.expiresAt}});
+      }
     } else if (itemType === 'wallet_topup') {
       const topup = Number(amountRupees);
       if (!Number.isFinite(topup) || topup < 100 || topup > 500_000) {
@@ -462,6 +510,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
     }
 
     const bill = BillingService.calculateGST(baseAmount, effectiveGstRate);
+    if(bundleQuote&&(Math.round(bill.gstAmountRupees*100)!==bundleQuote.taxPaise||Math.round(bill.totalAmountRupees*100)!==bundleQuote.totalPaise))return res.status(409).json({success:false,message:'Bundle tax or price changed. Refresh quote.'});
     const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
     const gatewayOrder = await RazorpayService.createGatewayOrder({
       amountPaise: Math.round(bill.totalAmountRupees * 100),
@@ -469,6 +518,8 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       receipt: invoiceNumber,
       notes: { itemType, userId: String(req.user?.userId || '') },
     });
+    if((chiefsQuote||bundleQuote)&&(gatewayOrder.amount!==Math.round(bill.totalAmountRupees*100)||gatewayOrder.currency!=='INR'))return res.status(503).json({success:false,message:'Payment provider amount or currency mismatch.'});
+    if(bundleQuote&&gatewayOrder.mode!==bundleGatewayMode)return res.status(503).json({success:false,message:'Bundle gateway mode mismatch.'});
     if(chiefsQuote&&gatewayOrder.mode!==(chiefsCheckoutMode(chiefsQuote.sku)==='live'?'razorpay_live_mode':'razorpay_test_mode'))return res.status(503).json({success:false,message:'AI Chiefs gateway mode mismatch.'});
     const orderId = gatewayOrder.id;
     const expiresAt = new Date(Date.now() + ORDER_TTL_MS);
@@ -488,7 +539,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       fulfillmentStatus: 'pending',
       expiresAt,
       invoiceNumber,
-      ...((acceptedPolicyVersion || ((chiefsQuote||seatMembershipTerms) && req.body.policyVersion))
+      ...((acceptedPolicyVersion || ((chiefsQuote||bundleQuote||seatMembershipTerms) && req.body.policyVersion))
         ? { acceptedPolicyVersion: String(acceptedPolicyVersion || req.body.policyVersion).slice(0, 60), acceptedPoliciesAt: new Date() }
         : {}),
       metadata: {
@@ -499,6 +550,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
         requirementId,
         scopeSource,
         gatewayMode: gatewayOrder.mode,
+        ...(bundleQuote?{chiefBundleQuote:bundleQuote}:{}),
         ...(chiefsQuote?{sku:chiefsQuote.sku,period:chiefsQuote.period,months:chiefsQuote.months,maxEmployees:chiefsQuote.maxEmployees}:{}),
       },
     });
@@ -522,6 +574,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       },
     });
   } catch (err: any) {
+    if(err instanceof PackageValidationError)return res.status(err.statusCode).json({success:false,message:err.message});
     if(err instanceof AiCsoError)return res.status(err.statusCode).json({success:false,message:err.message,code:err.code});
     if (err instanceof RazorpayBadRequestError) {
       return res.status(400).json({ success: false, error: err.message, message: err.message });
@@ -534,7 +587,7 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
     }
     if(itemTypeOrSeatError(req.body?.itemType,err))return res.status(err.statusCode).json({success:false,message:err.message});
     next(err);
-  } finally { if(seatOrderLock)seatOrderInFlight.delete(seatOrderLock); }
+  } finally { if(seatOrderLock)seatOrderInFlight.delete(seatOrderLock); if(bundleOrderLock)await releaseBundleCheckoutLock(bundleOrderLock).catch(()=>{}); }
 });
 
 // 2. Verify Razorpay Payment Signature and Fulfill Service
@@ -576,7 +629,9 @@ router.post(['/verify', '/verify-payment'], requireAuth, async (req: Authenticat
       return res.status(404).json({ success: false, message: 'Payment order record not found.' });
     }
 
-    if(existingPayment.itemType==='ai_chiefs_subscription'&&req.user.role!==ROLES.SUPER_ADMIN&&String(existingPayment.userId)!==req.user.userId)return res.status(403).json({success:false,message:'Purchasing owner required.'});
+    if(['ai_chiefs_subscription','workezzy_bundle'].includes(existingPayment.itemType)&&req.user.role!==ROLES.SUPER_ADMIN&&(String(existingPayment.userId)!==req.user.userId||String(existingPayment.agencyId)!==req.user.agencyId||req.organization?.role!=='owner'))return res.status(403).json({success:false,message:'Purchasing owner required.'});
+    const signedCaptureOnly=['ai_chiefs_subscription','workezzy_bundle'].includes(existingPayment.itemType);
+    if(signedCaptureOnly&&existingPayment.paymentId&&existingPayment.paymentId!==paymentId)return res.status(400).json({success:false,message:'Payment ID does not match the recorded gateway order.'});
     // Verify caller owns this payment order (if ownership fields are present on the record)
     const ownerUserId = existingPayment.userId?.toString();
     const ownerAgencyId = existingPayment.agencyId?.toString();
@@ -653,12 +708,13 @@ router.post(['/verify', '/verify-payment'], requireAuth, async (req: Authenticat
 
     // Signature already verified above before any idempotent short-circuit
 
-    if (RazorpayService.isLiveGatewayConfigured() && existingPayment.status !== 'paid') {
+    if ((signedCaptureOnly||RazorpayService.isLiveGatewayConfigured()) && existingPayment.status !== 'paid') {
       // Checkout authenticates the order/payment pair. Only a signed capture confirms settlement.
       return res.status(202).json({ success:false, pending:true, message:'Waiting for verified payment capture.' });
     }
 
     if (inFlightOrders.has(orderId)) {
+      if(signedCaptureOnly)return res.status(202).json({success:false,pending:true,message:'Verified payment processing is in progress.'});
       return res.json({
         success: true,
         message: 'Payment was already verified and fulfilled.',
@@ -685,6 +741,7 @@ router.post(['/verify', '/verify-payment'], requireAuth, async (req: Authenticat
         );
 
         if (!claimed) {
+          if(signedCaptureOnly)return res.status(202).json({success:false,pending:true,message:'Verified payment processing is pending.'});
           return res.json({
             success: true,
             message: 'Payment was already verified and fulfilled.',
@@ -785,7 +842,22 @@ router.post('/webhook', async (req, res, next) => {
       }
 
       if (paymentRecord) {
-        if (Array.isArray(paymentRecord.processedWebhookEvents) && paymentRecord.processedWebhookEvents.includes(eventId)) {
+        const secureNativeCapture=['ai_chiefs_subscription','workezzy_bundle','seat_membership'].includes(paymentRecord.itemType);
+        const captureEvent=['payment.captured','order.paid'].includes(event);
+        const retryNativeCapture=secureNativeCapture&&captureEvent&&paymentRecord.status==='paid'&&paymentRecord.fulfillmentStatus!=='fulfilled';
+        // Paid native orders may be retried after a crash between the durable claim and
+        // transaction. A replay is accepted only for the exact signed captured payment.
+        if(secureNativeCapture&&(captureEvent||event==='payment.authorized')){
+          if(!signature)return res.status(401).json({success:false,message:'Missing Razorpay webhook signature.'});
+          if(!paymentId||paymentEntity.id!==paymentId||paymentEntity.order_id!==orderId||paymentEntity.currency!=='INR'||
+             paymentEntity.amount!==Math.round(paymentRecord.totalAmountRupees*100)||
+             (captureEvent&&paymentEntity.status!=='captured')||
+             (paymentRecord.paymentId&&paymentRecord.paymentId!==paymentId))
+            return res.status(400).json({success:false,message:'Incomplete or inconsistent capture data.'});
+          if(['paid','refunded'].includes(paymentRecord.status)&&(!paymentRecord.paymentId||paymentRecord.paymentId!==paymentId))
+            return res.status(400).json({success:false,message:'Captured payment identity mismatch.'});
+        }
+        if (!retryNativeCapture && Array.isArray(paymentRecord.processedWebhookEvents) && paymentRecord.processedWebhookEvents.includes(eventId)) {
           console.log(`[Razorpay Webhook] Duplicate event ${eventId} ignored for order ${orderId}.`);
           return res.json({ status: 'ok', message: 'Webhook event already processed (idempotent).' });
         }
@@ -803,12 +875,12 @@ router.post('/webhook', async (req, res, next) => {
 
         // IDEMPOTENCY CHECK: If already marked paid and webhook repeats 'order.paid' or 'payment.captured'
         if (['payment.captured', 'order.paid'].includes(event)) {
-          if (paymentRecord.status === 'paid' || paymentRecord.status === 'refunded' || inFlightOrders.has(orderId)) {
+          if ((!retryNativeCapture&&paymentRecord.status === 'paid') || paymentRecord.status === 'refunded' || inFlightOrders.has(orderId)) {
             console.log(`[Razorpay Webhook] Duplicate delivery ignored for order ${orderId} (already fulfilled).`);
             return res.json({ status: 'ok', message: 'Webhook event already processed (idempotent).' });
           }
 
-          if (RazorpayService.isLiveGatewayConfigured() && (!paymentId || paymentEntity.status !== 'captured' ||
+          if ((secureNativeCapture||RazorpayService.isLiveGatewayConfigured()) && (!paymentId || paymentEntity.status !== 'captured' ||
               paymentEntity.order_id !== orderId || paymentEntity.currency !== 'INR' ||
               paymentEntity.amount !== Math.round(paymentRecord.totalAmountRupees * 100))) {
             return res.status(400).json({ success:false, message:'Incomplete or inconsistent capture data.' });
@@ -838,15 +910,18 @@ router.post('/webhook', async (req, res, next) => {
           inFlightOrders.add(orderId);
           try {
             if (mongoose.connection.readyState === 1) {
-              const claimed = await Payment.findOneAndUpdate(
-                { orderId, status: { $nin: ['paid','refunded'] }, processedWebhookEvents: { $ne: eventId } },
-                {
-                  $set: { status: 'paid', paymentMethod: 'razorpay', paymentId: paymentId || paymentRecord.paymentId },
-                  $addToSet: { processedWebhookEvents: eventId },
+              if(!retryNativeCapture){
+                const claimed = await Payment.findOneAndUpdate(
+                  { orderId, status: { $nin: ['paid','refunded'] }, processedWebhookEvents: { $ne: eventId } },
+                  {
+                    $set: { status: 'paid', paymentMethod: 'razorpay', paymentId: paymentId || paymentRecord.paymentId },
+                    $addToSet: { processedWebhookEvents: eventId },
+                  },{new:true}
+                );
+                if (!claimed) {
+                  const current=secureNativeCapture?await Payment.findOne({orderId,status:'paid',paymentId,fulfillmentStatus:{$ne:'fulfilled'}}):null;
+                  if(!current)return res.json({status:'ok',message:'Webhook event already processed (idempotent).'});
                 }
-              );
-              if (!claimed) {
-                return res.json({ status: 'ok', message: 'Webhook event already processed (idempotent).' });
               }
             } else {
               paymentRecord.status = 'paid';
@@ -999,6 +1074,7 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
       query.userId = req.user?.userId;
     }
 
+    if(req.user?.agencyId&&req.user.role!==ROLES.SUPER_ADMIN)query.$or=[{itemType:{ $nin:['ai_chiefs_subscription','workezzy_bundle']}},...(req.organization?.role==='owner'?[{userId:req.user.userId}]:[])];
     const payments = await Payment.find(query).sort({ createdAt: -1 }).limit(50);
     res.json({ success: true, payments });
   } catch (err) {
@@ -1104,6 +1180,7 @@ router.get('/:orderId/receipt', requireAuth, async (req: AuthenticatedRequest, r
     if (!payment) {
       return res.status(404).json({ success: false, message: 'Payment order not found.' });
     }
+    if(!scopedNativeOwner(req,payment))return res.status(403).json({success:false,message:'Purchasing owner required.'});
     const isOwner =
       payment.userId?.toString() === req.user?.userId ||
       (req.user?.agencyId && payment.agencyId?.toString() === req.user.agencyId);
@@ -1112,6 +1189,7 @@ router.get('/:orderId/receipt', requireAuth, async (req: AuthenticatedRequest, r
     }
 
     let productTitle: string = payment.itemType;
+    if(payment.itemType==='workezzy_bundle')productTitle='Workezzy AI Chiefs Bundle - '+(payment.metadata?.chiefBundleQuote?.lines||[]).map((line:any)=>line.item.label).join(' + ');
     if (payment.itemType === 'academy_course_purchase' && payment.itemId) {
       const course = await AcademyCourse.findById(payment.itemId).select('title').lean<any>();
       if (course?.title) productTitle = `Workezzy Academy — ${course.title}`;
@@ -1175,6 +1253,7 @@ router.post('/refund-requests', requireAuth, async (req: AuthenticatedRequest, r
       return res.status(404).json({ success: false, message: 'Payment order not found.' });
     }
 
+    if(!scopedNativeOwner(req,payment))return res.status(403).json({success:false,message:'Purchasing owner required.'});
     const isOwner =
       payment.userId?.toString() === req.user?.userId ||
       (req.user?.agencyId && payment.agencyId?.toString() === req.user.agencyId);
@@ -1217,6 +1296,7 @@ router.post('/refund-requests', requireAuth, async (req: AuthenticatedRequest, r
       });
     }
 
+    if(payment.itemType==='workezzy_bundle'&&Math.round(reqAmount*100)!==Math.round(maxRefundable*100))return res.status(400).json({success:false,message:'Bundles require a full remaining refund; partial refunds cannot revoke a subset of products.'});
     // Advisory eligibility evaluation
     const daysSincePurchase = Math.floor((Date.now() - new Date(payment.createdAt).getTime()) / (24 * 60 * 60 * 1000));
     let advisoryEligible = false;
@@ -1368,6 +1448,7 @@ router.post(
         });
       }
 
+      if(payment.itemType==='workezzy_bundle'&&Math.round(amountToApprove*100)!==Math.round(maxRefundable*100))return res.status(400).json({success:false,message:'Bundles require a full remaining refund.'});
       refundReq.approvedAmountRupees = amountToApprove;
       refundReq.decisionReason = String(decisionReason).trim();
       refundReq.reviewedBy = req.user?.userId as any;
@@ -1504,6 +1585,7 @@ router.get('/order-status/:order_id', requireAuth, async (req: AuthenticatedRequ
     if (!existingPayment) {
       return res.status(404).json({ success: false, message: 'Payment order record not found.' });
     }
+    if(!scopedNativeOwner(req,existingPayment))return res.status(403).json({success:false,message:'Purchasing owner required.'});
     const ownerUserId = existingPayment.userId?.toString();
     const ownerAgencyId = existingPayment.agencyId?.toString();
     if (
@@ -1523,6 +1605,7 @@ router.get('/order-status/:order_id', requireAuth, async (req: AuthenticatedRequ
       payments,
     });
   } catch (err: any) {
+    if(err instanceof PackageValidationError)return res.status(err.statusCode).json({success:false,message:err.message});
     if(err instanceof AiCsoError)return res.status(err.statusCode).json({success:false,message:err.message,code:err.code});
     if (err instanceof RazorpayBadRequestError) {
       return res.status(400).json({ success: false, error: err.message, message: err.message });

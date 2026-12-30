@@ -8,6 +8,7 @@ import { RequirementSlot } from '../models/RequirementSlot.js';
 import { Agency } from '../models/Agency.js';
 import { CandidateMatch } from '../models/CandidateMatch.js';
 import { Candidate } from '../models/Candidate.js';
+import { agencySharingFilter, hasAgencySharingConsent, hasApplicationSharingConsent } from '../services/candidateSharingConsent.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import { ProfilePackage } from '../models/ProfilePackage.js';
 import { JobApplication } from '../models/JobApplication.js';
@@ -1681,6 +1682,14 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
       query.scoreCategory = tier;
     }
 
+    // Re-evaluate the candidate's current consent before counting or paging stored matches.
+    // Previously revealed rows do not survive withdrawn or absent sharing permission.
+    if (mongoose.connection.readyState === 1) {
+      const candidateIds = await CandidateMatch.distinct('candidateId', query);
+      const eligibleIds = await Candidate.distinct('_id', { _id: { $in: candidateIds }, ...agencySharingFilter() });
+      query.candidateId = { $in: eligibleIds };
+    }
+
     const hasPostFilters = Boolean(
       (typeof booleanQuery === 'string' && booleanQuery.trim()) ||
       minExp !== undefined ||
@@ -1724,7 +1733,7 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
 
       const filtered = candidatePool.filter((m: any) => {
         const cand: any = m.candidateId;
-        if (!cand) return false;
+        if (!hasAgencySharingConsent(cand)) return false;
         const exp = Number(cand.totalExperienceYears ?? 0);
         if (minExpNum !== null && Number.isFinite(minExpNum) && exp < minExpNum) return false;
         if (maxExpNum !== null && Number.isFinite(maxExpNum) && exp > maxExpNum) return false;
@@ -1799,7 +1808,7 @@ router.get('/:id/matches', requireAuth, enforceAgencyIsolation, matchReadLimiter
     const appliedCandidateMap = new Map(appliedApps.map((a) => [a.candidateId.toString(), a.source]));
 
     const formatted = matches
-      .filter((m) => m.candidateId?.consent?.profileVisibility !== 'private' && (m.isRevealed || m.candidateId?.consent?.allowResumeSharing !== false))
+      .filter((m) => hasAgencySharingConsent(m.candidateId))
       .map((m, idx) => {
         if (!m.isRevealed) {
           return {
@@ -1945,7 +1954,7 @@ router.post('/:id/reveal-profiles', requireAuth, enforceAgencyIsolation, async (
     if (!['80_plus','70_to_79','50_to_69','below_50'].includes(scoreCategory) || !Number.isSafeInteger(count) || count < 1 || count > 100)
       return res.status(400).json({success:false,message:'Select a category and a valid number of results.'});
     const cohort = await CandidateMatch.find({requirementId:reqId,scoreCategory,isRevealed:false})
-      .sort({overallScore:-1,_id:1}).populate({path:'candidateId',select:'_id',match:{'consent.profileVisibility':{$ne:'private'},'consent.allowResumeSharing':true}});
+      .sort({overallScore:-1,_id:1}).populate({path:'candidateId',select:'_id',match:agencySharingFilter()});
     const targetIds = cohort.filter(m=>m.candidateId).slice(0,count).map(m=>String(m._id));
     if (!targetIds.length) return res.status(409).json({success:false,message:'No further authorized results available.'});
     const result = await BillingService.revealCandidateProfiles(
@@ -2022,15 +2031,9 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
       const isRevealed = cid ? Boolean(revealedMap.get(cid)) : false;
       const ownsApplication = String(app.requirementId || reqId) === String(reqId);
       const isDirectApplicant = app.source === 'candidate_manual' || app.source === 'job_assist_auto';
-      const hasApplicantConsent =
-        cand?.consent?.allowResumeSharing !== false &&
-        (app.applicationConsentScope === 'requirement_only' ||
-          app.applicationConsentScope === 'public_to_agencies' ||
-          cand?.consent?.profileVisibility !== 'private');
-      const canViewPii = Boolean(isRevealed || (ownsApplication && isDirectApplicant && hasApplicantConsent));
-      const canAccessCv = Boolean(
-        (canViewPii || cand?.consent?.allowResumeSharing) && cand?.originalResumeUrl
-      );
+      const hasApplicantConsent = hasApplicationSharingConsent(cand, app.applicationConsentScope);
+      const canViewPii = Boolean((isRevealed && hasAgencySharingConsent(cand)) || (ownsApplication && isDirectApplicant && hasApplicantConsent));
+      const canAccessCv = Boolean(canViewPii && cand?.consent?.allowResumeSharing === true && cand?.originalResumeUrl);
 
       const sanitizedCandidate = cand
         ? canViewPii

@@ -261,7 +261,7 @@ describe('IP Protection, Payment Hardening & Data Exfiltration Security Suite', 
       const limitSpy = vi.fn().mockResolvedValue([
         {
           _id: matchId1,
-          candidateId: { _id: hiddenCandId, fullName: 'Secret Name', email: 'secret@x.com', phone: '9999999999', currentTitle: 'Staff Eng', totalExperienceYears: 7, currentCity: 'Bengaluru' },
+          candidateId: { _id: hiddenCandId, fullName: 'Secret Name', email: 'secret@x.com', phone: '9999999999', currentTitle: 'Staff Eng', totalExperienceYears: 7, currentCity: 'Bengaluru', consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: true } },
           overallScore: 92,
           mandatoryPassed: true,
           scoreCategory: '80_plus',
@@ -271,7 +271,7 @@ describe('IP Protection, Payment Hardening & Data Exfiltration Security Suite', 
         },
         {
           _id: matchId2,
-          candidateId: { _id: revealedCandId, fullName: 'Revealed Name', email: 'rev@x.com', phone: '8888888888', currentTitle: 'Lead Eng', totalExperienceYears: 5, currentCity: 'Pune' },
+          candidateId: { _id: revealedCandId, fullName: 'Revealed Name', email: 'rev@x.com', phone: '8888888888', currentTitle: 'Lead Eng', totalExperienceYears: 5, currentCity: 'Pune', consent: { profileVisibility: 'public_to_agencies', allowResumeSharing: true } },
           overallScore: 84,
           mandatoryPassed: true,
           scoreCategory: '80_plus',
@@ -350,6 +350,8 @@ describe('IP Protection, Payment Hardening & Data Exfiltration Security Suite', 
         userId: new mongoose.Types.ObjectId(candUserId),
         itemType: 'job_assist',
         status: 'paid',
+        paymentId,
+        fulfillmentStatus: 'fulfilled',
       } as any);
       const subSpy = vi.spyOn(JobAssistService, 'subscribeJobAssist');
       const dupRes = await request(app)
@@ -359,6 +361,14 @@ describe('IP Protection, Payment Hardening & Data Exfiltration Security Suite', 
       expect(dupRes.status).toBe(200);
       expect(dupRes.body.alreadyFulfilled).toBe(true);
       expect(subSpy).not.toHaveBeenCalled();
+      vi.spyOn(Payment,'findOne').mockResolvedValueOnce({orderId,userId:new mongoose.Types.ObjectId(candUserId),itemType:'job_assist',status:'created'} as any);
+      const pending=await request(app).post('/api/candidates/subscribe-job-assist').set('Authorization','Bearer '+tokenCandidate).send({orderId,paymentId,signature:sig});
+      expect(pending.status).toBe(202);
+      expect(subSpy).not.toHaveBeenCalled();
+      vi.spyOn(Payment,'findOne').mockResolvedValueOnce({orderId,userId:new mongoose.Types.ObjectId(candUserId),itemType:'job_assist',status:'refunded',paymentId} as any);
+      const refunded=await request(app).post('/api/candidates/subscribe-job-assist').set('Authorization','Bearer '+tokenCandidate).send({orderId,paymentId,signature:sig});
+      expect(refunded.status).toBe(409);
+
     });
 
     it('issues short-lived presigned resume URLs (<= 300s) with Cache-Control: no-store', async () => {

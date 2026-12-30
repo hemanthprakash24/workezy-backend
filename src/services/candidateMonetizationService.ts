@@ -1,11 +1,47 @@
 import mongoose, { ClientSession } from 'mongoose';
 import { Candidate } from '../models/Candidate.js';
-import { Payment } from '../models/Payment.js';
+import { Payment, IPayment } from '../models/Payment.js';
+import { EntitlementLedger } from '../models/EntitlementLedger.js';
 import { Subscription } from '../models/Subscription.js';
 import { SystemSettings } from '../models/SystemSettings.js';
 import { EntitlementLedgerService } from './entitlementLedgerService.js';
+import { loadCanonicalResumeForUser } from './candidateResumeCanonical.js';
+import { canRenderSelectableAtsPdf } from './resumeOptimizationService.js';
 
 export class CandidateMonetizationService {
+  static async validatePurchaseEligibility(userId: string, itemType: string): Promise<{eligible:boolean;code?:string;message?:string}> {
+    if (itemType === 'job_assist') {
+      const exists = await Candidate.exists({userId});
+      return exists ? {eligible:true} : {eligible:false,code:'CANDIDATE_NOT_FOUND',message:'Complete your candidate account before purchasing.'};
+    }
+    const loaded=await loadCanonicalResumeForUser(userId);
+    if(!loaded) return {eligible:false,code:'CANDIDATE_NOT_FOUND',message:'Complete your candidate account before purchasing.'};
+    if(!loaded.candidate.isProfileConfirmed) return {eligible:false,code:'PROFILE_CONFIRMATION_REQUIRED',message:'Review and confirm your candidate profile before purchasing.'};
+    const {skills,experience,projects,education}=loaded.canonical;
+    if(!skills.length&&!experience.length&&!projects.length&&!education.length) return {eligible:false,code:'RESUME_EVIDENCE_REQUIRED',message:'Add real resume skills, experience, projects or education before purchasing.'};
+    if(!canRenderSelectableAtsPdf(loaded.canonical)) return {eligible:false,code:'PDF_SCRIPT_NOT_SUPPORTED',message:'The current PDF exporter cannot reproduce all characters in your resume. Do not purchase this plan until supported.'};
+    return {eligible:true};
+  }
+
+  static async revokePurchaseAfterRefund(payment: IPayment, session: ClientSession) {
+    if(payment.status!=='refunded'||!payment.userId||!['job_assist','resume_pro','career_intelligence_apply','resume_pro_upgrade'].includes(payment.itemType)) return {revoked:false};
+    const candidate=await Candidate.findOne({userId:payment.userId}).session(session);
+    if(!candidate)return {revoked:false};
+    const ref=payment.paymentId||payment.orderId;
+    const reversed=await EntitlementLedger.updateMany({ownerType:'candidate',ownerId:candidate._id,purchaseRef:ref,status:{$ne:'reversed'}},
+      {$set:{status:'reversed',remainingQuantity:0,refundOrReversalStatus:'refunded',reversalReason:'Verified full candidate plan refund'}},{session});
+    if(payment.itemType!=='resume_pro'){
+      const predicates:any[]=[{orderId:payment.orderId}];
+      if(payment.paymentId)predicates.push({paymentId:payment.paymentId});
+      await Subscription.updateMany({candidateId:candidate._id,userId:payment.userId,$or:predicates},{$set:{isActive:false}},{session});
+      const active=await Subscription.findOne({candidateId:candidate._id,userId:payment.userId,isActive:true,expiresDate:{$gt:new Date()}})
+        .sort({expiresDate:-1}).session(session);
+      if(active)await Candidate.updateOne({_id:candidate._id},{$set:{hasActiveJobAssist:true,jobAssistExpiresAt:active.expiresDate}},{session});
+      else await Candidate.updateOne({_id:candidate._id},{$set:{hasActiveJobAssist:false},$unset:{jobAssistExpiresAt:1}},{session});
+    }
+    return {revoked:true,reversedLedgerCount:reversed.modifiedCount};
+  }
+
   static async getCandidateProductConfig() {
     const settings = await SystemSettings.findOne().select('gstRatePercent growthConfig.candidateProducts').lean<any>();
     const cp = settings?.growthConfig?.candidateProducts || {};

@@ -10,7 +10,7 @@ import { WorkezzyPackage, WorkezzyPackageSubscription, type IPackageItem } from 
 import { quoteChiefBundle,fulfillChiefBundleCapture,refundChiefBundleCapture } from '../services/chiefBundleBilling.js';
 let repl:MongoMemoryReplSet;
 beforeAll(async()=>{repl=await MongoMemoryReplSet.create({replSet:{count:1}});await mongoose.connect(repl.getUri());},60000);
-afterAll(async()=>{await mongoose.disconnect();if(repl)await repl.stop();});
+afterAll(async()=>{await mongoose.disconnect();if(repl)await repl.stop();},60000);
 async function setup(mixed=false){
   const id=String(new mongoose.Types.ObjectId());
   const agency=await Agency.create({name:'Synthetic Chief Bundle',officialEmail:id+'@example.test',phone:'0000000000',city:'Test',productAccountType:'ai_chiefs_only'});

@@ -1,4 +1,5 @@
 import { CUSTOMER_PAID_PLANS } from './cyberCustomer.js';
+import { cyberCheckoutMode, type CyberCheckoutMode } from './cyberCustomerBilling.js';
 import type { IPackageItem, IWorkezzyPackage, PackageDivision } from './workezzyPackages.js';
 import { computePackagePricing, isPackageWithinValidityWindow, PackageValidationError } from './workezzyPackages.js';
 
@@ -16,8 +17,8 @@ const cyberOptions: BundleOption[] = CUSTOMER_PAID_PLANS.map((plan,index)=>({
 }));
 export const BUNDLE_OPTIONS: readonly BundleOption[] = Object.freeze([
   ...cyberOptions,
-  {id:'ac-ceo',division:'ai_chiefs',label:'AI CEO Executive Agent',limits:{workspaces:1},defaultEntitlement:'1 executive workspace',checkoutReady:false,billingPeriods:['monthly','annual']},
-  {id:'ac-cso',division:'ai_chiefs',label:'AI Chief Sales Officer',limits:{workspaces:1},defaultEntitlement:'1 sales command workspace',checkoutReady:false,billingPeriods:['monthly','annual']},
+  {id:'ac-ceo',division:'ai_chiefs',label:'AI CEO Executive Agent',limits:{workspaces:1},defaultEntitlement:'1 executive workspace',checkoutReady:true,billingPeriods:['monthly','annual']},
+  {id:'ac-cso',division:'ai_chiefs',label:'AI Chief Sales Officer',limits:{workspaces:1},defaultEntitlement:'1 sales command workspace',checkoutReady:true,billingPeriods:['monthly','annual']},
   {id:'hs-talent',division:'hiresmart',label:'HireSmart Talent Search',limits:{profileReveals:50},defaultEntitlement:'50 candidate reveals (assignment required)',checkoutReady:false,billingPeriods:['monthly','quarterly','annual']},
   {id:'hs-screening',division:'hiresmart',label:'HireSmart CV Screening',limits:{cvScreenings:500},defaultEntitlement:'500 screening credits (result and assignment limits apply)',checkoutReady:false,billingPeriods:['monthly','quarterly','annual']},
   {id:'hs-screening-50',division:'hiresmart',label:'HireSmart 50 CV Screening Credits',limits:{cvScreenings:50},defaultEntitlement:'50 screening credits (result and assignment limits apply)',checkoutReady:false,billingPeriods:['monthly','quarterly','annual']},
@@ -40,16 +41,23 @@ export function normalizeBundleItems(items: IPackageItem[], billingPeriod: strin
     return {division:option.division,serviceCode:option.id,label:option.label,quantity:1,regularPricePaise:item.regularPricePaise,limits:{...option.limits}};
   });
 }
+export function bundleReadiness(items:IPackageItem[],period:string,env=process.env):{mode:CyberCheckoutMode;checkoutAvailable:boolean;checkoutReason:string}{
+  const notReady=(checkoutReason:string)=>({mode:'disabled' as const,checkoutAvailable:false,checkoutReason});
+  if(!['monthly','annual'].includes(period)||!items.length||items.some(i=>i.division!=='ai_chiefs'||!['ac-ceo','ac-cso'].includes(i.serviceCode)||i.quantity!==1)){
+    return notReady('Online checkout is not offered for this combination. Cyber THaD and HireSmart mixed-product fulfillment and account linkage are not yet verified. Contact support for details; no payment will be taken.');
+  }
+  const mode=cyberCheckoutMode({...env,CYBER_THAD_CHECKOUT_MODE:env.WORKEZZY_BUNDLE_CHECKOUT_MODE});
+  if(mode==='disabled')return notReady('AI Chiefs bundle checkout is awaiting commercial enablement. No payment will be taken.');
+  for(const item of items){
+    const nativeMode=cyberCheckoutMode({...env,CYBER_THAD_CHECKOUT_MODE:item.serviceCode==='ac-ceo'?env.AI_CEO_CHECKOUT_MODE:env.AI_CHIEFS_CHECKOUT_MODE});
+    if(nativeMode!==mode)return notReady(item.label+' checkout is not enabled for the same payment environment. No payment will be taken.');
+  }
+  return {mode,checkoutAvailable:true,checkoutReason:'Sign in as the business owner to obtain your authoritative bundle quote. Only the selected AI Chiefs are activated after verified capture.'};
+}
 export function buildBundleQuote(pkg:IWorkezzyPackage, now=new Date()) {
   if(pkg.status!=='published'||!pkg.commercialApproved||!isPackageWithinValidityWindow(pkg,now)) throw new PackageValidationError('Package is not available.',404);
   const items=normalizeBundleItems(pkg.items,pkg.billingPeriod);
   const pricing=computePackagePricing(items,pkg.discountedSellingPricePaise,pkg.gstPct);
-  // Bundle activation uses independent products and requires an account-link and a fully
-  // verified delivery/refund adapter for EVERY SKU. Legacy package ledger rows alone do not
-  // activate the native products. Never collect payment until those adapters are online.
-  return {packageId:String(pkg._id),version:pkg.version,items,billingPeriod:pkg.billingPeriod,...pricing,
-    checkoutAvailable:false,checkoutReason:'Bundle checkout is not yet available. No payment will be taken.'};
-}
-export function assertBundleCheckoutReady(): never {
-  throw new PackageValidationError('Bundle payment is unavailable until all selected product activation and refund adapters are verified.',503);
+  const readiness=bundleReadiness(items,pkg.billingPeriod);
+  return {packageId:String(pkg._id),version:pkg.version,items,billingPeriod:pkg.billingPeriod,...pricing,...readiness};
 }

@@ -1,5 +1,8 @@
 import mongoose from 'mongoose';
 import { Candidate } from '../models/Candidate.js';
+import { JobApplication } from '../models/JobApplication.js';
+import { JobRequirement } from '../models/JobRequirement.js';
+import { hasAgencySharingConsent, hasApplicationSharingConsent } from './candidateSharingConsent.js';
 import { AvailabilityConfirmation, NotificationOutbox } from '../models/CandidatePassport.js';
 
 export const CONFIRMATION_PROMPT_MESSAGE =
@@ -32,7 +35,17 @@ export async function triggerShortlistConfirmation(params: {
   const cand = await Candidate.findById(candidateId).select('consent preferences').lean<any>();
   if (!cand) return { triggered: false, reason: 'candidate_not_found' as const };
 
-  if (cand.consent?.profileVisibility === 'private' && sourceType !== 'job_application') {
+  if (sourceType === 'job_application') {
+    if (!mongoose.isValidObjectId(params.requirementId) || !mongoose.isValidObjectId(params.agencyId) ||
+        !await JobRequirement.exists({ _id: params.requirementId, agencyId: params.agencyId })) {
+      return { triggered: false, reason: 'privacy_restricted' as const };
+    }
+    const application = await JobApplication.findOne({ requirementId: params.requirementId, candidateId,
+      source: { $in: ['candidate_manual', 'job_assist_auto'] } }).select('applicationConsentScope').lean<any>();
+    if (!hasApplicationSharingConsent(cand, application?.applicationConsentScope)) {
+      return { triggered: false, reason: 'privacy_restricted' as const };
+    }
+  } else if (!hasAgencySharingConsent(cand)) {
     return { triggered: false, reason: 'privacy_restricted' as const };
   }
 

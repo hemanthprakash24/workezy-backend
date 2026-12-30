@@ -25,7 +25,7 @@
     "ioredis": "^6.1.0",
     "jsonwebtoken": "^9.0.2",
     "mammoth": "^1.9.0",
-    "mongoose": "^8.9.5",
+    "mongoose": "8.24.14",
     "multer": "^2.5.0",
     "nodemailer": "^10.6.4",
     "pdf-parse": "^1.1.1",

@@ -1115,55 +1115,20 @@ router.post('/subscribe-job-assist', requireAuth, requireRole(ROLES.CANDIDATE), 
     if (!payment) {
       return res.status(404).json({ success: false, message: 'Payment order record not found.' });
     }
-    if (payment.userId && payment.userId.toString() !== req.user?.userId) {
+    if (!payment.userId || payment.userId.toString() !== req.user?.userId) {
       return res.status(403).json({ success: false, message: 'Forbidden: Payment order does not belong to you.' });
     }
-    if (payment.itemType && payment.itemType !== 'job_assist') {
+    if (payment.itemType !== 'job_assist') {
       return res.status(400).json({ success: false, message: 'Invalid order type for Job Assist subscription.' });
     }
-    if (payment.status === 'paid') {
-      return res.json({
-        success: true,
-        alreadyFulfilled: true,
-        message: 'Job Assist subscription was already activated for this payment.',
-      });
+    // This legacy endpoint is status-only. A checkout HMAC authenticates the order/payment pair,
+    // not capture. The central signed webhook/verification service alone activates a paid plan.
+    if (payment.status === 'refunded') return res.status(409).json({ success:false, message:'A refunded order cannot be activated.' });
+    if (payment.paymentId && payment.paymentId !== paymentId) return res.status(409).json({success:false,message:'Payment ID does not match the order.'});
+    if (payment.status === 'paid' && payment.fulfillmentStatus === 'fulfilled') {
+      return res.json({ success:true, alreadyFulfilled:true, message:'Job Assist subscription was already activated for this payment.' });
     }
-
-    if (mongoose.connection.readyState === 1) {
-      const reusedPayment = await Payment.findOne({ paymentId, status: 'paid', orderId: { $ne: orderId } }).lean();
-      if (reusedPayment) {
-        return res.status(409).json({ success: false, message: 'This payment ID has already been used.' });
-      }
-    }
-
-    const claimed = await Payment.findOneAndUpdate(
-      { orderId, status: { $ne: 'paid' } },
-      { status: 'paid', paymentId, signature, paymentMethod: 'razorpay' }
-    );
-    if (!claimed) {
-      return res.json({
-        success: true,
-        alreadyFulfilled: true,
-        message: 'Job Assist subscription was already activated for this payment.',
-      });
-    }
-
-    const result = await JobAssistService.subscribeJobAssist(
-      candidate._id.toString(),
-      req.user!.userId,
-      { paymentId, orderId }
-    );
-
-    // Immediately trigger internal matching pass for the candidate
-    JobAssistService.processAutomatedApplications(candidate._id.toString()).catch((e) =>
-      console.error('[JobAssist Pass Error]', e)
-    );
-
-    res.json({
-      success: true,
-      message: 'Job Assist subscription activated! Workessy will now automatically match and submit your authorized profile to suitable internal openings.',
-      ...result,
-    });
+    return res.status(202).json({ success:false, pending:true, message:'Waiting for verified capture and subscription activation. Retry the central payment verification; do not pay again.' });
   } catch (err) {
     next(err);
   }
@@ -1176,7 +1141,9 @@ router.post('/toggle-auto-apply', requireAuth, requireRole(ROLES.CANDIDATE), asy
     if (!candidate) return res.status(404).json({ success: false, message: 'Candidate not found.' });
 
     const { allow } = req.body;
-    const result = await JobAssistService.toggleAutoApplyAuthorization(candidate._id.toString(), Boolean(allow));
+    if(typeof allow!=='boolean')return res.status(400).json({success:false,message:'Explicit true or false authorization required.'});
+    if(allow&&(!candidate.isProfileConfirmed||['failed','degraded'].includes(candidate.extractionStatus||'')||!candidate.hasActiveJobAssist||!candidate.jobAssistExpiresAt||candidate.jobAssistExpiresAt<=new Date()))return res.status(409).json({success:false,message:'Confirm your resume and activate a Job Assist plan before authorizing automatic applications.'});
+    const result = await JobAssistService.toggleAutoApplyAuthorization(candidate._id.toString(), allow);
 
     res.json({
       success: true,

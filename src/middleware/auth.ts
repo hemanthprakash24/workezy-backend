@@ -153,7 +153,8 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
           // Explicit product/account surface allowlist; no HireSmart recruiting, wallet, CV or exchange APIs.
           const allowed = /^\/api\/(ai-ceo|ai-cso|auth)(\/|$)/.test(path) ||
             /^\/api\/payments\/(ai-chiefs\/quote|history|verify|verify-payment|order-status\/[^/]+|[^/]+\/receipt|refund-requests)$/.test(path) ||
-            (method==='POST' && path==='/api/payments/create-order' && req.body?.itemType==='ai_chiefs_subscription') ||
+            (method==='GET' && path==='/api/payments/bundle/quote') ||
+            (method==='POST' && path==='/api/payments/create-order' && ['ai_chiefs_subscription','workezzy_bundle'].includes(req.body?.itemType)) ||
             (method==='GET' && (path==='/api/organization'||path==='/api/packages/my-products')) ||
             (method==='POST' && path==='/api/organization/appeal');
           if(!allowed)return res.status(403).json({success:false,code:'PRODUCT_ACCESS_RESTRICTED',

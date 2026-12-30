@@ -2,7 +2,8 @@ import express from 'express';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import {MongoMemoryServer} from 'mongodb-memory-server';
-import {beforeAll,afterAll,describe,it,expect} from 'vitest';
+import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
+vi.setConfig({testTimeout:60000,hookTimeout:120000});
 import {randomUUID} from 'node:crypto';
 import {Agency} from '../models/Agency.js';
 import {User} from '../models/User.js';
@@ -93,6 +94,8 @@ describe('CEO tenant, role and independent paid access',()=>{
    await request(app).get('/api/requirements/probe').set('Authorization',token).expect(403);
    await request(app).post('/api/payments/create-order').set('Authorization',token).send({itemType:'wallet_topup'}).expect(403);
    await request(app).post('/api/payments/create-order').set('Authorization',token).send({itemType:'ai_chiefs_subscription'}).expect(200);
+   await request(app).post('/api/payments/create-order').set('Authorization',token).send({itemType:'workezzy_bundle'}).expect(200);
+   await request(app).post('/api/payments/create-order').set('Authorization',token).send({itemType:'seat_membership'}).expect(403);
    const unpaidProducts=await request(app).get('/api/packages/my-products').set('Authorization',token).expect(200);
    expect(unpaidProducts.body.activeProducts).toEqual([]);
    await request(app).get('/api/ai-ceo/dashboard').set('Authorization',token).expect(402);

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import routes from '../routes/cyberShield.routes.js';
 import { User } from '../models/User.js';
 import { generateToken } from '../utils/jwt.js';
+import { CyberCustomerAccount } from '../services/cyberCustomer.js';
 
 const app = express().use(express.json()).use('/api/cybershield', routes);
 const oid = () => new mongoose.Types.ObjectId().toString();
@@ -173,6 +174,12 @@ it('supports family administrator inviting family member with consent and privac
   expect(accepts.filter(r=>r.status===409)).toHaveLength(2);
   const finalDash=await request(app).get('/api/cybershield/customer/dashboard').set('Authorization','Bearer '+famAdmin.body.token).expect(200);
   expect(finalDash.body.familyMembersCount).toBe(4);
+  await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization','Bearer '+adminToken).send({text:'synthetic'}).expect(401);
+  await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization','Bearer '+famMember.body.token).send({text:'synthetic'}).expect(200);
+  await CyberCustomerAccount.updateOne({email:'head@family.example'},{$set:{annualExpiresAt:new Date(Date.now()-1000)}});
+  await request(app).post('/api/cybershield/customer/checks/scam').set('Authorization','Bearer '+famMember.body.token).send({text:'synthetic'}).expect(403);
+  const expired=await request(app).get('/api/cybershield/customer/dashboard').set('Authorization','Bearer '+famMember.body.token).expect(200);
+  expect(expired.body.subscriptionStatus).toBe('inactive');
 });
 
 it('publishes monthly choices, allows only Super Admin to configure prices and leaves unconfigured plans unavailable',async()=>{

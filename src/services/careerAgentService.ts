@@ -42,6 +42,9 @@ export class CareerAgentService {
   private static async deliver(candidateId:string, requirementId:string, auto:boolean) {
     const job = await JobRequirement.findOne({_id:requirementId,...this.openJobs()});
     if (!job) throw new CareerAgentError('This job is no longer accepting applications.',409);
+    // Recheck the latest profile within the delivery transaction, not only at queue time.
+    if(!await Candidate.exists({_id:candidateId,isProfileConfirmed:true}))
+      throw new CareerAgentError('Confirm your candidate profile before submitting this application.',409,'PROFILE_CONFIRMATION_REQUIRED');
     const existing = await JobApplication.findOne({candidateId,requirementId});
     if (existing) return null;
     return JobApplication.create({candidateId,requirementId,source:auto?'job_assist_auto':'candidate_manual',

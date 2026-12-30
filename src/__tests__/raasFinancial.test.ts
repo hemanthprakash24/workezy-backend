@@ -7,6 +7,7 @@ import {ScreeningCreditLot, ScreeningCreditReservation} from '../models/Screenin
 import {Agency} from '../models/Agency.js';
 import {JobRequirement} from '../models/JobRequirement.js';
 import {CandidateMatch} from '../models/CandidateMatch.js';
+import {Candidate} from '../models/Candidate.js';
 import {WalletTransaction} from '../models/WalletTransaction.js';
 import {ProfilePackage} from '../models/ProfilePackage.js';
 import {ProfileReveal} from '../models/ProfileReveal.js';
@@ -22,7 +23,7 @@ beforeAll(async()=>{
   await Promise.all([WalletTransaction.init(), ScreeningCreditReservation.init(),ProfileReveal.init()]);
   vi.spyOn(billing,'getPricingSettings').mockResolvedValue({walletExpiryDays:60,gstRatePercent:18} as any);
   await Agency.create({_id:agencyId,name:'test',officialEmail:'billing@example.invalid',city:'test',phone:'123',address:'test'});
-  await JobRequirement.collection.insertOne({_id:new mongoose.Types.ObjectId(requirementId),agencyId:new mongoose.Types.ObjectId(agencyId),intelligenceVersion:2});
+  await JobRequirement.collection.insertOne({_id:new mongoose.Types.ObjectId(requirementId),agencyId:new mongoose.Types.ObjectId(agencyId),intelligenceVersion:2,status: 'active'});
 });
 afterAll(async()=>{vi.restoreAllMocks();await mongoose.disconnect();});
 
@@ -69,7 +70,13 @@ it('issues one funded package and limits concurrent disclosure to the remaining 
   const pkg=await ProfilePackage.findOneAndUpdate({agencyId},{profilesRevealedCount:9});
   expect(pkg?.requirementVersion).toBe(2);
   const ids=[id(),id()];
-  for(const _id of ids) await CandidateMatch.collection.insertOne({_id,requirementId:new mongoose.Types.ObjectId(requirementId),candidateId:id(),overallScore:90,mandatoryPassed:true,matchingExplanation:"test",scoreCategory:"80_plus"});
+  for(const _id of ids) {
+    const candidate=await Candidate.create({userId:id(),fullName:'Synthetic consented candidate',
+      email:String(_id)+'@example.invalid',phone:'0000000000',
+      consent:{profileVisibility:'public_to_agencies',allowResumeSharing:true,allowInternalAutoApply:false,consentTimestamp:new Date()}});
+    await CandidateMatch.collection.insertOne({_id,requirementId:new mongoose.Types.ObjectId(requirementId),candidateId:candidate._id,
+      overallScore:90,mandatoryPassed:true,matchingExplanation:"test",scoreCategory:"80_plus"});
+  }
   await Promise.allSettled(ids.map(x=>billing.revealCandidateProfiles(agencyId,requirementId,[String(x)],userId)));
   expect(await ProfileReveal.countDocuments({agencyId})).toBe(1);
   expect((await ProfilePackage.findById(pkg?._id))?.profilesRevealedCount).toBe(10);
