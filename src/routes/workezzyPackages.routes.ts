@@ -240,8 +240,16 @@ router.get('/my-products', requireWorkezzyOrCyberCustomerAuth, async (req: Packa
         if(cso) add({division:'ai_chiefs',productCode:'ai-cso',access:'subscription',workspacePath:'/agency/ai-cso',expiresAt:cso.subscriptionExpiresAt});
       }
     } else if(cyberCustomer){
-      const customer=await CyberCustomerAccount.findById(subscriberId).select('subscriptionStatus annualExpiresAt').lean();
-      if(customer&&isCyberCustomerActive(customer)) add({division:'cybershield',productCode:'cybershield',access:'subscription',workspacePath:'/cybershield/dashboard',expiresAt:customer.annualExpiresAt});
+      const customer=await CyberCustomerAccount.findById(subscriberId).select('subscriptionStatus annualExpiresAt accountType invitedByCustomerId familyGroupId').lean();
+      if(customer&&isCyberCustomerActive(customer)){
+        let active=true, expiresAt=customer.annualExpiresAt;
+        if(customer.accountType==='family_member'){
+          const sponsor=customer.invitedByCustomerId&&await CyberCustomerAccount.findById(customer.invitedByCustomerId).select('subscriptionStatus annualExpiresAt familyGroupId').lean();
+          active=!!(sponsor&&isCyberCustomerActive(sponsor)&&customer.familyGroupId&&customer.familyGroupId===sponsor.familyGroupId);
+          if(sponsor&&sponsor.annualExpiresAt&&(!expiresAt||sponsor.annualExpiresAt<expiresAt))expiresAt=sponsor.annualExpiresAt;
+        }
+        if(active)add({division:'cybershield',productCode:'cybershield',access:'subscription',workspacePath:'/cybershield/dashboard',expiresAt});
+      }
     }
     // Legacy sandbox rows never imply native product access in production.
     // Only the independent product status above determines actual workspace access.
