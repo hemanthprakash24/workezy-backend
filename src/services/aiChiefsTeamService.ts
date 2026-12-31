@@ -112,8 +112,8 @@ export async function inviteAiChiefsMember(params: {
 
   await NotificationDeliveryService.sendEmail({
     to: email,
-    subject: 'Workezzy AI Chiefs Team Invitation',
-    text: `You have been invited to join your company's Workezzy AI Chiefs workspace. Use invitation token: ${rawToken}`,
+    subject: 'Workezzy AI Boardroom Team Invitation',
+    text: `You have been invited to join your company's Workezzy AI Boardroom workspace. Use invitation token: ${rawToken}`,
   }).catch(() => undefined);
 
   return {

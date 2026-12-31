@@ -252,7 +252,7 @@ export async function assertWorkPortalEntitled(
   }
   if (!ent.workPortalActive) {
     throw new WorkPortalError(
-      'An active AI Chiefs or Workezzy workspace subscription is required.',
+      'An active AI Boardroom or Workezzy workspace subscription is required.',
       403,
       'WORK_PORTAL_ENTITLEMENT_REQUIRED'
     );

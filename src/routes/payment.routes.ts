@@ -335,8 +335,8 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       if(quantity!==1||amountRupees!==undefined||req.body.chiefBundleQuote!==undefined)return res.status(400).json({success:false,message:'Bundle order terms are server-controlled.'});
     } else if(itemType==='ai_chiefs_subscription'){
       if(!req.user?.agencyId||req.user.role!==ROLES.AGENCY_ADMIN||req.organization?.role!=='owner')return res.status(403).json({success:false,message:'Business owner account required.'});
-      if(!['ai-ceo','ai-cso'].includes(String(req.body.sku||'')))return res.status(400).json({success:false,message:'Invalid AI Chiefs product.'});
-      if(chiefsCheckoutMode(String(req.body.sku))==='disabled'||!RazorpayService.isLiveGatewayConfigured())return res.status(503).json({success:false,message:'Standalone AI Chiefs checkout is not enabled.'});
+      if(!['ai-ceo','ai-cso'].includes(String(req.body.sku||'')))return res.status(400).json({success:false,message:'Invalid AI Boardroom product.'});
+      if(chiefsCheckoutMode(String(req.body.sku))==='disabled'||!RazorpayService.isLiveGatewayConfigured())return res.status(503).json({success:false,message:'Standalone AI Boardroom checkout is not enabled.'});
       if(req.body.policyAccepted!==true||req.body.policyVersion!=='v1.0-2026-12-15')return res.status(400).json({success:false,message:'Accept the current purchase policies.'});
     } else if (['requirement_slots', 'profile_package', 'screening_package', 'wallet_topup', 'seat_membership', 'exchange_subscription'].includes(itemType)) {
       const allowedRoles =
@@ -1277,7 +1277,7 @@ router.get('/:orderId/receipt', requireAuth, async (req: AuthenticatedRequest, r
     }
 
     let productTitle: string = payment.itemType;
-    if(payment.itemType==='workezzy_bundle')productTitle='Workezzy AI Chiefs Bundle - '+(payment.metadata?.chiefBundleQuote?.lines||[]).map((line:any)=>line.item.label).join(' + ');
+    if(payment.itemType==='workezzy_bundle')productTitle='Workezzy AI Boardroom Bundle - '+(payment.metadata?.chiefBundleQuote?.lines||[]).map((line:any)=>line.item.label).join(' + ');
     if (payment.itemType === 'academy_course_purchase' && payment.itemId) {
       const course = await AcademyCourse.findById(payment.itemId).select('title').lean<any>();
       if (course?.title) productTitle = `Workezzy Academy — ${course.title}`;

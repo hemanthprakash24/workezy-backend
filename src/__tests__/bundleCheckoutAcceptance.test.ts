@@ -113,7 +113,7 @@ describe('AI Chiefs bundle HTTP checkout against synthetic signed Razorpay only'
    expect(products.body.activeProducts.map((p:any)=>p.productCode).sort()).toEqual(['ai-ceo','ai-cso']);
    await request(app).get('/api/payments/'+orderId+'/receipt').set('Authorization',other.token).expect(403);
    const receipt=await request(app).get('/api/payments/'+orderId+'/receipt').set('Authorization',owner.token).expect(200);
-   expect(receipt.body.receipt.productName).toContain('AI Chiefs Bundle');
+   expect(receipt.body.receipt.productName).toContain('AI Boardroom Bundle');
    await request(app).post('/api/payments/refund-requests').set('Authorization',owner.token).send({orderId,requestedAmountRupees:1,reason:'Synthetic partial refund'}).expect(400);
    const refundId='rfnd_bundle_'+randomUUID();
    await webhook('refund.processed',{id:refundId,payment_id:pay,amount,currency:'INR',status:'processed'}).expect(200);

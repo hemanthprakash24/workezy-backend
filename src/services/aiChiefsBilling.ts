@@ -15,7 +15,7 @@ function rupeesAsPaise(amount: unknown): number {
   const n = Number(amount);
   const paise = Math.round(n * 100);
   if (!Number.isFinite(n) || !Number.isSafeInteger(paise) || paise < 100 ||
-      Math.abs(n * 100 - paise) > 0.000001) throw new AiCsoError('Invalid AI Chiefs price.', 400, 'INVALID_PRICE');
+      Math.abs(n * 100 - paise) > 0.000001) throw new AiCsoError('Invalid AI Boardroom price.', 400, 'INVALID_PRICE');
   return paise;
 }
 
@@ -32,7 +32,7 @@ export function paidTermExpiry(previous: Date | null | undefined, months: 1 | 12
 }
 
 function assertSku(sku:string): asserts sku is 'ai-cso'|'ai-ceo' {
-  if(sku!=='ai-cso' && sku!=='ai-ceo')throw new AiCsoError('Unknown AI Chiefs product.',400,'INVALID_PRODUCT');
+  if(sku!=='ai-cso' && sku!=='ai-ceo')throw new AiCsoError('Unknown AI Boardroom product.',400,'INVALID_PRODUCT');
 }
 export async function quoteAiChiefsPurchase(agencyId: string, sku: string, period: AiChiefPeriod): Promise<AiChiefQuote> {
   assertSku(sku);
@@ -46,7 +46,7 @@ export async function quoteAiChiefsPurchase(agencyId: string, sku: string, perio
   }
   const pricing = await getPricingConfig();
   const amountPaise = period === 'annual' ? pricing.annualPricePaise : (workspace?.pricePaise ?? pricing.monthlyPricePaise);
-  if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) throw new AiCsoError('This AI Chiefs plan is not currently purchasable.', 503, 'PRICE_NOT_CONFIGURED');
+  if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) throw new AiCsoError('This AI Boardroom plan is not currently purchasable.', 503, 'PRICE_NOT_CONFIGURED');
   return { sku, period, months: period === 'annual' ? 12 : 1, amountRupees: amountPaise / 100 };
 }
 
@@ -63,7 +63,7 @@ export async function fulfillAiChiefsPurchase(payment: IPayment) {
       payment.status !== 'paid' || payment.paymentMethod !== 'razorpay' || payment.currency !== 'INR' ||
       !payment.paymentId || !payment.orderId || !Number.isFinite(payment.gstAmountRupees) || payment.gstAmountRupees < 0 ||
       rupeesAsPaise(payment.amountRupees) + Math.round(payment.gstAmountRupees * 100) !== rupeesAsPaise(payment.totalAmountRupees)) {
-    throw new AiCsoError('Invalid captured AI Chiefs payment.', 400, 'INVALID_PAYMENT');
+    throw new AiCsoError('Invalid captured AI Boardroom payment.', 400, 'INVALID_PAYMENT');
   }
   if(sku==='ai-ceo')return fulfillAiCeoPurchase(payment);
   const session = financialSession();
@@ -110,7 +110,7 @@ export async function revokeAiChiefsPurchaseAfterRefund(payment: IPayment) {
       payment.paymentMethod !== 'razorpay' || !payment.paymentId || !payment.orderId ||
       payment.currency !== 'INR' ||
       rupeesAsPaise(payment.refundedAmountRupees) !== rupeesAsPaise(payment.totalAmountRupees)) {
-    throw new AiCsoError('Verified full AI Chiefs refund required.', 400, 'INVALID_REFUND');
+    throw new AiCsoError('Verified full AI Boardroom refund required.', 400, 'INVALID_REFUND');
   }
   if(sku==='ai-ceo')return revokeAiCeoPurchaseAfterRefund(payment);
   const session = financialSession();

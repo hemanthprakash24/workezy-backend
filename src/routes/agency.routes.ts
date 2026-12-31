@@ -131,7 +131,7 @@ router.post('/register-ai-chiefs', async (req,res,next)=>{
     });
     const token=generateToken({userId:String(user._id),email:user.email,role:user.role,
       agencyId:String(agency._id),tokenVersion:user.tokenVersion??0});
-    return res.status(201).json({success:true,message:'AI Chiefs business account created.',token,
+    return res.status(201).json({success:true,message:'AI Boardroom business account created.',token,
       agency:{id:agency._id,name:agency.name,productAccountType:agency.productAccountType},
       user:{id:user._id,email:user.email,fullName:user.fullName,role:user.role,agencyId:agency._id,productAccountType:agency.productAccountType}});
   }catch(err:any){if(err?.code===11000)return res.status(409).json({success:false,message:'This business account already exists.'});next(err);}

@@ -47,12 +47,12 @@ export function bundleReadiness(items:IPackageItem[],period:string,env=process.e
     return notReady('Online checkout is not offered for this combination. Cyber THaD and HireSmart mixed-product fulfillment and account linkage are not yet verified. Contact support for details; no payment will be taken.');
   }
   const mode=cyberCheckoutMode({...env,CYBER_THAD_CHECKOUT_MODE:env.WORKEZZY_BUNDLE_CHECKOUT_MODE});
-  if(mode==='disabled')return notReady('AI Chiefs bundle checkout is awaiting commercial enablement. No payment will be taken.');
+  if(mode==='disabled')return notReady('AI Boardroom bundle checkout is awaiting commercial enablement. No payment will be taken.');
   for(const item of items){
     const nativeMode=cyberCheckoutMode({...env,CYBER_THAD_CHECKOUT_MODE:item.serviceCode==='ac-ceo'?env.AI_CEO_CHECKOUT_MODE:env.AI_CHIEFS_CHECKOUT_MODE});
     if(nativeMode!==mode)return notReady(item.label+' checkout is not enabled for the same payment environment. No payment will be taken.');
   }
-  return {mode,checkoutAvailable:true,checkoutReason:'Sign in as the business owner to obtain your authoritative bundle quote. Only the selected AI Chiefs are activated after verified capture.'};
+  return {mode,checkoutAvailable:true,checkoutReason:'Sign in as the business owner to obtain your authoritative bundle quote. Only the selected AI Boardroom agents are activated after verified capture.'};
 }
 export function buildBundleQuote(pkg:IWorkezzyPackage, now=new Date()) {
   if(pkg.status!=='published'||!pkg.commercialApproved||!isPackageWithinValidityWindow(pkg,now)) throw new PackageValidationError('Package is not available.',404);

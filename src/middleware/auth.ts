@@ -158,7 +158,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
             (method==='GET' && (path==='/api/organization'||path==='/api/packages/my-products')) ||
             (method==='POST' && path==='/api/organization/appeal');
           if(!allowed)return res.status(403).json({success:false,code:'PRODUCT_ACCESS_RESTRICTED',
-            message:'This account is exclusively for AI Chiefs. HireSmart and its paid features are separate products.'});
+            message:'This account is exclusively for AI Boardroom. HireSmart and its paid features are separate products.'});
         }
         const permissions = access.permissions;
         const financial = /^\/api\/(payments|agency\/(credits-summary|wallet|slots))(\/|$)/.test(path);
