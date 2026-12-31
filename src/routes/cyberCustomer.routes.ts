@@ -196,8 +196,11 @@ router.post('/customer/checkout/quote', async (req: Request, res: Response) => {
   const auth = getCustomerFromReq(req);
   if (!auth) return res.status(401).json({success:false,message:'Authentication required.'});
   try {
-    const body = z.strictObject({planCode:z.string().min(2).max(40)}).parse(req.body);
-    return res.json({ success:true, ...await quoteCyberPurchase(auth.cyberCustomerId,body.planCode) });
+    const body = z.strictObject({
+      planCode:z.string().min(2).max(40),
+      referralCode:z.string().trim().max(32).optional(),
+    }).parse(req.body);
+    return res.json({ success:true, ...await quoteCyberPurchase(auth.cyberCustomerId,body.planCode,body.referralCode) });
   } catch(e) { return replyCheckoutError(res,e); }
 });
 router.post('/customer/checkout/create-order', async (req: Request, res: Response) => {
@@ -207,8 +210,9 @@ router.post('/customer/checkout/create-order', async (req: Request, res: Respons
     const body = z.strictObject({
       planCode:z.string().min(2).max(40), requestId:z.string().uuid(),
       policyAccepted:z.literal(true), policyVersion:z.literal('v1.0-2026-12-15'),
+      referralCode:z.string().trim().max(32).optional(),
     }).parse(req.body);
-    const order = await createCyberOrder(auth.cyberCustomerId,body.planCode,body.requestId,body.policyVersion);
+    const order = await createCyberOrder(auth.cyberCustomerId,body.planCode,body.requestId,body.policyVersion,body.referralCode);
     return res.json({success:true,order});
   } catch(e) { return replyCheckoutError(res,e); }
 });

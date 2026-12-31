@@ -45,6 +45,13 @@ import { AiCsoError } from '../services/aiChiefSales.js';
 import { PackageValidationError } from '../services/workezzyPackages.js';
 import { fulfillChiefBundleCapture, refundChiefBundleCapture, type ChiefBundleQuote } from '../services/chiefBundleBilling.js';
 import { quoteEligibleChiefBundle, checkBundleQuoteConsent, acquireBundleCheckoutLock, releaseBundleCheckoutLock, findExistingBundleOrder } from '../services/bundleCheckout.js';
+import { ReferralError, normalizeReferralCode, reverseOrderCommissions, settleOrderCommissions, snapshotOrderReferral, validateReferralCodeForCheckout } from '../services/referralCommissionService.js';
+import { ReferralAttribution, UnifiedProduct } from '../models/Partner.js';
+
+function resolveUnifiedProduct(itemType: string): UnifiedProduct {
+  if (itemType === 'ai_chiefs_subscription' || itemType === 'workezzy_bundle') return 'ai_chiefs';
+  return 'hiresmart';
+}
 
 const router = Router();
 const inFlightOrders = new Set<string>();
@@ -61,6 +68,15 @@ async function postRefundAndEntitlements(orderId:string,refundId:string,amountPa
     if(result?.itemType==='workezzy_bundle'&&result.status==='refunded'&&result.fulfillmentStatus==='fulfilled')await refundChiefBundleCapture(result);
     if(result&&['job_assist','resume_pro','career_intelligence_apply','resume_pro_upgrade'].includes(result.itemType)&&result.status==='refunded')await CandidateMonetizationService.revokePurchaseAfterRefund(result,financialSession());
     if(result?.itemType==='seat_membership'&&result.status==='refunded')await revokeSeatMembershipAfterRefund(result,financialSession());
+    if (result) {
+      await reverseOrderCommissions({
+        orderId,
+        refundedPaise: Math.round((result.refundedAmountRupees || 0) * 100) || amountPaise,
+        totalPaidPaise: Math.round((result.totalAmountRupees || 0) * 100),
+        reason: `Razorpay refund (${actor})`,
+        eventId: refundId,
+      });
+    }
     return result;
   });
 }
@@ -98,7 +114,9 @@ async function fulfillPaymentOrder(...args: Parameters<typeof deliverPaidOrder>)
         return {alreadyFulfilled:true};
       throw new Error('Paid order required.');
     }
-    return deliverPackages(order);
+    const res = await deliverPackages(order);
+    await settleOrderCommissions(order.orderId);
+    return res;
   });
 }
 
@@ -511,6 +529,38 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
 
     const bill = BillingService.calculateGST(baseAmount, effectiveGstRate);
     if(bundleQuote&&(Math.round(bill.gstAmountRupees*100)!==bundleQuote.taxPaise||Math.round(bill.totalAmountRupees*100)!==bundleQuote.totalPaise))return res.status(409).json({success:false,message:'Bundle tax or price changed. Refresh quote.'});
+    const explicitRefCode = normalizeReferralCode(req.body?.referralCode);
+    const unifiedProduct = resolveUnifiedProduct(itemType);
+    const skuOrPlan = String(chiefsQuote?.sku || resolvedItemId || packageType || itemType);
+    let resolvedReferralCode = '';
+    if (explicitRefCode) {
+      const validated = await validateReferralCodeForCheckout({
+        referralCode: explicitRefCode,
+        product: unifiedProduct,
+        skuOrPlan,
+        buyerUserId: req.user?.userId,
+        buyerEmail: req.user?.email,
+        buyerAgencyId: req.user?.agencyId,
+      });
+      resolvedReferralCode = validated.referralCode;
+    } else if (mongoose.connection.readyState === 1 && req.user?.userId) {
+      const attr = await ReferralAttribution.findOne({ referredUserId: req.user.userId, expiresAt: { $gt: new Date() } }).lean<any>();
+      if (attr?.referralCode) {
+        try {
+          const validated = await validateReferralCodeForCheckout({
+            referralCode: attr.referralCode,
+            product: unifiedProduct,
+            skuOrPlan,
+            buyerUserId: req.user.userId,
+            buyerEmail: req.user.email,
+            buyerAgencyId: req.user.agencyId,
+          });
+          resolvedReferralCode = validated.referralCode;
+        } catch {
+          // Ignore stale/ineligible background attribution
+        }
+      }
+    }
     const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
     const gatewayOrder = await RazorpayService.createGatewayOrder({
       amountPaise: Math.round(bill.totalAmountRupees * 100),
@@ -552,12 +602,35 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
         gatewayMode: gatewayOrder.mode,
         ...(bundleQuote?{chiefBundleQuote:bundleQuote}:{}),
         ...(chiefsQuote?{sku:chiefsQuote.sku,period:chiefsQuote.period,months:chiefsQuote.months,maxEmployees:chiefsQuote.maxEmployees}:{}),
+        ...(resolvedReferralCode ? { referralCode: resolvedReferralCode } : {}),
       },
     });
-
-    res.json({
+    if (resolvedReferralCode && mongoose.connection.readyState === 1) {
+      const priorPaid = await Payment.exists({
+        userId: req.user?.userId,
+        itemType,
+        status: { $in: ['paid', 'refunded'] },
+        orderId: { $ne: orderId },
+      });
+      await snapshotOrderReferral({
+        orderId,
+        product: unifiedProduct,
+        skuOrPlan,
+        buyerAccountRef: `user:${String(req.user?.userId || '')}`,
+        referralCode: resolvedReferralCode,
+        buyerUserId: req.user?.userId,
+        buyerEmail: req.user?.email,
+        buyerAgencyId: req.user?.agencyId,
+        isRenewal: Boolean(priorPaid),
+        eligibleAmountPaise: Math.round(bill.basePriceRupees * 100),
+        gstAmountPaise: Math.round(bill.gstAmountRupees * 100),
+        totalPaidPaise: Math.round(bill.totalAmountRupees * 100),
+      });
+    }
+ res.json({
       success: true,
       order_id: orderId,
+      ...(resolvedReferralCode ? { referralCode: resolvedReferralCode } : {}),
       amount: gatewayOrder.amount,
       currency: 'INR',
       key_id: getRazorpayKeyId(),
@@ -574,7 +647,8 @@ router.post('/create-order', requireAuth, async (req: AuthenticatedRequest, res,
       },
     });
   } catch (err: any) {
-    if(err instanceof PackageValidationError)return res.status(err.statusCode).json({success:false,message:err.message});
+    if (err instanceof ReferralError) return res.status(err.statusCode).json({ success: false, code: err.code, message: err.message });
+if(err instanceof PackageValidationError)return res.status(err.statusCode).json({success:false,message:err.message});
     if(err instanceof AiCsoError)return res.status(err.statusCode).json({success:false,message:err.message,code:err.code});
     if (err instanceof RazorpayBadRequestError) {
       return res.status(400).json({ success: false, error: err.message, message: err.message });
@@ -786,9 +860,7 @@ router.post(['/verify', '/verify-payment'], requireAuth, async (req: Authenticat
           existingPayment.fulfillmentError = fulfillErr?.message || 'Fulfillment failed';
         }
         throw fulfillErr;
-      }
-
-      res.json({
+      } res.json({
         success: true,
         message: 'Payment verified and service successfully activated.',
         fulfillment: fulfillmentResult,
@@ -828,9 +900,9 @@ router.post('/webhook', async (req, res, next) => {
     const paymentEntity = payload.payment?.entity || {};
     const orderEntity = payload.order?.entity || {};
 
-    const paymentId = paymentEntity.id || payload.refund?.entity?.payment_id || req.body.paymentId;
+    const paymentId = paymentEntity.id || payload.refund?.entity?.payment_id || payload.dispute?.entity?.payment_id || req.body.paymentId;
     const orderId = paymentEntity.order_id || orderEntity.id || req.body.orderId ||
-      (event === 'refund.processed' && paymentId ? (await Payment.findOne({ paymentId }))?.orderId : undefined);
+      (['refund.processed', 'payment.dispute.created', 'payment.dispute.lost'].includes(event) && paymentId ? (await Payment.findOne({ paymentId }))?.orderId || (await CyberCustomerPayment.findOne({ paymentId }))?.orderId : undefined);
     const eventId = (req.headers['x-razorpay-event-id'] as string) || `${event || 'unknown'}:${orderId || ''}:${paymentId || ''}`;
 
     console.log(`[Razorpay Webhook] Processing event: ${event} for order: ${orderId}, payment: ${paymentId}`);
@@ -992,15 +1064,38 @@ router.post('/webhook', async (req, res, next) => {
             entityId: paymentRecord._id.toString(),
             details: { orderId, paymentId, refundId:refund.id, amountPaise:refund.amount },
           });
+        } else if (['payment.dispute.created', 'payment.dispute.lost'].includes(event)) {
+          const dispute = payload.dispute?.entity || {};
+          const totalPaise = Math.round((paymentRecord.totalAmountRupees || 0) * 100);
+          await reverseOrderCommissions({
+            orderId,
+            refundedPaise: Number(dispute.amount || totalPaise),
+            totalPaidPaise: totalPaise,
+            reason: 'Razorpay chargeback (' + event + ')',
+            isChargeback: true,
+            eventId,
+          });
         }
       }
     }
 
+    if (orderId && ['payment.dispute.created', 'payment.dispute.lost'].includes(event) && mongoose.connection.readyState === 1) {
+      const cyberOrder = await CyberCustomerPayment.findOne({ orderId }).lean<any>();
+      if (cyberOrder) {
+        await reverseOrderCommissions({
+          orderId,
+          refundedPaise: Number(payload.dispute?.entity?.amount || cyberOrder.totalPaise),
+          totalPaidPaise: cyberOrder.totalPaise,
+          reason: 'Cyber THaD chargeback (' + event + ')',
+          isChargeback: true,
+          eventId,
+        });
+      }
+    }
     if (!orderId && event === 'refund.processed' && mongoose.connection.readyState === 1 &&
         await handleCyberPaymentWebhook(event, undefined, paymentEntity, payload.refund?.entity)) {
       return res.json({status:'ok',received:true});
-    }
-    res.json({ status: 'ok', received: true, event });
+    } res.json({ status: 'ok', received: true, event });
   } catch (err) {
     next(err);
   }
@@ -1052,9 +1147,7 @@ router.post('/refund', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req: 
       entityType: 'Payment',
       entityId: payment._id.toString(),
       details: { orderId, amountRupees: payment.totalAmountRupees, reason },
-    });
-
-    res.json({
+    }); res.json({
       success: true,
       message: `Payment order ${orderId} refunded successfully.`,
       payment,
@@ -1075,8 +1168,7 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res, next)
     }
 
     if(req.user?.agencyId&&req.user.role!==ROLES.SUPER_ADMIN)query.$or=[{itemType:{ $nin:['ai_chiefs_subscription','workezzy_bundle']}},...(req.organization?.role==='owner'?[{userId:req.user.userId}]:[])];
-    const payments = await Payment.find(query).sort({ createdAt: -1 }).limit(50);
-    res.json({ success: true, payments });
+    const payments = await Payment.find(query).sort({ createdAt: -1 }).limit(50); res.json({ success: true, payments });
   } catch (err) {
     next(err);
   }
@@ -1113,9 +1205,7 @@ router.get('/reconcile', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (_re
             { $match: { count: { $gt: 1 } } },
           ])
         : Promise.resolve([]),
-    ]);
-
-    res.json({
+    ]); res.json({
       success: true,
       summary: {
         paidWithoutFulfillmentCount: paidWithoutFulfillment.length,
@@ -1161,9 +1251,7 @@ router.post('/reconcile/:orderId/retry', requireAuth, requireRole(ROLES.SUPER_AD
       entityType: 'Payment',
       entityId: payment._id.toString(),
       details: { orderId, itemType: payment.itemType },
-    });
-
-    res.json({
+    }); res.json({
       success: true,
       message: `Successfully retried fulfillment for order ${orderId}.`,
       fulfillment: fulfillmentResult,
@@ -1596,8 +1684,7 @@ router.get('/order-status/:order_id', requireAuth, async (req: AuthenticatedRequ
     ) {
       return res.status(403).json({ success: false, message: 'Forbidden: You do not own this payment order.' });
     }
-    const payments = await RazorpayService.fetchOrderPayments(orderId);
-    res.json({
+    const payments = await RazorpayService.fetchOrderPayments(orderId); res.json({
       success: true,
       order_id: orderId,
       internalStatus: existingPayment.status,
