@@ -152,6 +152,24 @@ describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E'
     expect(denied.status).toBe(403);
   }, 15000);
 
+  it('initializes one organization and owner profile when the portal makes concurrent first-load requests', async () => {
+    const tenant = await createTenant({
+      name: 'Concurrent Portal QA',
+      preset: 'general',
+      productAccountType: 'ai_chiefs_only',
+      aiCsoActive: true,
+    });
+    const paths = ['/api/work/context', '/api/work/my-work', '/api/work/context',
+      '/api/work/my-work', '/api/work/org/employees', '/api/work/org/config'];
+    const results = await Promise.all(paths.map(path => request(app).get(path)
+      .set('Authorization', `Bearer ${tenant.ownerToken}`)));
+    expect(results.map(result => result.status)).toEqual(paths.map(() => 200));
+    expect(await WorkOrganizationConfig.countDocuments({ agencyId: tenant.agencyId })).toBe(1);
+    const employees = await WorkEmployee.find({ agencyId: tenant.agencyId, userId: tenant.ownerId });
+    expect(employees).toHaveLength(1);
+    expect(employees[0].portalRole).toBe('owner');
+  }, 15000);
+
   it('integrates existing HireSmart user without duplicate identity', async () => {
     const hsTenant = await createTenant({
       name: 'HireSmart Agency',

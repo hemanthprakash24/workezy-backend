@@ -6,6 +6,28 @@ import { MATCH_RULES, EVIDENCE_STRENGTH } from '../config/constants.js';
 const skill = (skillName:string,category:string,yearsExperience:number) => ({skillName,category,yearsExperience,evidenceStrength:EVIDENCE_STRENGTH.STRONG});
 const requirement = (matchRule:string) => ({skillName:'Java',matchRule,minYearsExperience:3,weight:10});
 
+describe('Explicit-skill umbrella duplication regression', () => {
+  const samples = [
+    { title: 'Site Engineer', domain: 'engineering_manufacturing' as const,
+      mandatory: ['AutoCAD', 'Quantity Surveying'], preferred: 'Revit', unwanted: 'CAD / SolidWorks Design' },
+    { title: 'Sales Executive', domain: 'sales_marketing' as const,
+      mandatory: ['Lead Generation', 'CRM'], preferred: 'Salesforce', unwanted: 'Lead Generation & Outbound Sales' },
+  ];
+  for (const sample of samples) it('keeps explicitly stated skills without duplicate umbrella: '+sample.title, () => {
+    const jd = [sample.title, 'Experience: 4 - 6 years', 'Location: Bengaluru',
+      'Mandatory skills: '+sample.mandatory.join(', '), 'Preferred skills: '+sample.preferred,
+      'Responsibilities: Deliver projects using '+sample.mandatory.join(' and ')+'. Review quality with clients and document outcomes.'].join('\n');
+    const result = JDIntelligenceService.deterministicUniversalExtraction(sample.title, jd, JDIntelligenceService.segmentJDSections(jd), sample.domain, 80);
+    expect(result.extractedSkills.some(skill=>skill.skillName === sample.unwanted)).toBe(false);
+    for(const name of [sample.mandatory[0], sample.preferred]) expect(result.extractedSkills.some(skill=>skill.skillName.toLowerCase()===name.toLowerCase())).toBe(true);
+  });
+  it('preserves separately stated catalog evidence', () => {
+    const jd = 'Sales Executive\nMandatory skills: Lead Generation, CRM\nPreferred skills: Salesforce\nResponsibilities: Perform outbound sales and prospecting.';
+    const result = JDIntelligenceService.deterministicUniversalExtraction('Sales Executive', jd, JDIntelligenceService.segmentJDSections(jd), 'sales_marketing', 80);
+    expect(result.extractedSkills.some(skill=>skill.skillName === 'Lead Generation & Outbound Sales')).toBe(true);
+  });
+});
+
 describe('Held-out JD and project evidence semantics',()=>{
   it('uses qualifying prior evidence rather than insufficient current alias for current-or-previous',()=>{
     const evidence=[skill('Java','current_project',1),skill('Core Java','previous_project',4)];

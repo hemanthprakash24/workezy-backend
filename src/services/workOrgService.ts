@@ -261,15 +261,24 @@ export async function assertWorkPortalEntitled(
 }
 
 export async function getOrCreateOrgConfig(agencyId: string) {
-  let cfg = await WorkOrganizationConfig.findOne({ agencyId });
-  if (cfg) return cfg;
+  const existing = await WorkOrganizationConfig.findOne({ agencyId });
+  if (existing) return existing;
   const agency = await Agency.findById(agencyId).select('name').lean();
-  cfg = await WorkOrganizationConfig.create({
-    agencyId,
-    companyName: agency?.name || 'Workezzy Organization',
-    industryPreset: 'general',
-    kpiTemplates: Object.values(INDUSTRY_KPI_TEMPLATES),
-  });
+  // The portal loads several API routes in parallel on first access.
+  // Insert once without overwriting a concurrent setup or existing config.
+  try {
+    const cfg = await WorkOrganizationConfig.findOneAndUpdate(
+      { agencyId },
+      { $setOnInsert: { agencyId, companyName: agency?.name || 'Workezzy Organization',
+        industryPreset: 'general', kpiTemplates: Object.values(INDUSTRY_KPI_TEMPLATES) } },
+      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+    );
+    if (cfg) return cfg;
+  } catch (error: any) {
+    if (error?.code !== 11000) throw error;
+  }
+  const cfg = await WorkOrganizationConfig.findOne({ agencyId });
+  if (!cfg) throw new Error('Unable to initialize work organization');
   return cfg;
 }
 
@@ -341,7 +350,7 @@ export async function ensureWorkEmployeeForUser(agencyId: string, userId: string
     leaveBalances[lt.key] = lt.annualQuota;
   }
 
-  return WorkEmployee.create({
+  const initialEmployee = {
     agencyId,
     userId: user._id,
     email: user.email.toLowerCase(),
@@ -354,7 +363,21 @@ export async function ensureWorkEmployeeForUser(agencyId: string, userId: string
     leaveBalances,
     status: 'active',
     hiresmartIntegrated: user.role === ROLES.RECRUITER || user.role === ROLES.AGENCY_ADMIN,
-  });
+  };
+  try {
+    const employee = await WorkEmployee.findOneAndUpdate(
+      { agencyId, userId: user._id },
+      { $setOnInsert: initialEmployee },
+      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+    );
+    if (employee) return employee.status === 'active' ? employee : null;
+  } catch (error: any) {
+    if (error?.code !== 11000) throw error;
+    const employee = await WorkEmployee.findOne({ agencyId, userId: user._id });
+    if (!employee) throw error; // Never silently link another identity's email.
+    return employee.status === 'active' ? employee : null;
+  }
+  return null;
 }
 
 export async function upsertOrgConfig(

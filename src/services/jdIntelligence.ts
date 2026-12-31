@@ -3504,8 +3504,21 @@ export class JDIntelligenceService {
     }
 
     // LAYER 2A: Curated Precision Skill Catalog (preserves strict service separation & domain categories)
+    const compactSkill = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const explicitlyNamed = new Set(explicitDeclared.flatMap(skill => [
+      compactSkill(skill.skillName),
+      compactSkill(skill.normalizedSkillName || skill.skillName),
+    ]));
     for (const item of skillCatalog) {
       if (item.domains.includes(domain) && item.pattern.test(text)) {
+        // An umbrella matched solely by explicitly declared tools/competencies adds no
+        // independent evidence. Keep the explicit skill and its priority rather than
+        // fabricating a second gate (e.g. AutoCAD -> CAD / SolidWorks Design).
+        const triggers = Array.from(text.matchAll(new RegExp(item.pattern.source,
+          item.pattern.flags.includes('g') ? item.pattern.flags : item.pattern.flags + 'g')),
+          match => compactSkill(match[0])).filter(Boolean);
+        if (!seenCompact.has(compactSkill(item.name)) && triggers.length &&
+            triggers.every(trigger => explicitlyNamed.has(trigger))) continue;
         // Determine whether skill is mentioned in requirements (mandatory) or preferred
         let assignedRule = item.defaultRule;
         let matchedSection = 'requirements';
