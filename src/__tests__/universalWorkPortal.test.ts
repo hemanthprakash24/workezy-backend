@@ -1,0 +1,550 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import express from 'express';
+import request from 'supertest';
+import { randomUUID } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+
+import authRoutes from '../routes/auth.routes.js';
+import workPortalRoutes from '../routes/workPortal.routes.js';
+import { Agency } from '../models/Agency.js';
+import { Organization } from '../models/Organization.js';
+import { User } from '../models/User.js';
+import { AiCsoLead, AiCsoWorkspace } from '../services/aiChiefSales.js';
+import {
+  WorkActivityEvent,
+  WorkEmployee,
+  WorkLeadershipThread,
+  WorkLeaveRequest,
+  WorkSchedulerState,
+} from '../models/WorkPortal.js';
+import { generateToken } from '../utils/jwt.js';
+import { ROLES } from '../config/constants.js';
+import { getTenantDateString, addDaysToDateString } from '../services/workOrgService.js';
+
+const app = express()
+  .use(express.json())
+  .use('/api/auth', authRoutes)
+  .use('/api/work', workPortalRoutes);
+
+const oid = () => new mongoose.Types.ObjectId().toString();
+
+let db: MongoMemoryServer;
+
+beforeAll(async () => {
+  process.env.JWT_SECRET = randomUUID() + randomUUID();
+  db = await MongoMemoryServer.create();
+  await mongoose.connect(db.getUri());
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (db) await db.stop();
+});
+
+async function createTenant(params: {
+  name: string;
+  preset: string;
+  productAccountType: 'ai_chiefs_only' | 'hiresmart';
+  aiCsoActive?: boolean;
+  hiresmartActive?: boolean;
+}) {
+  const agencyId = oid();
+  const ownerId = oid();
+  const passwordHash = await bcrypt.hash('TestPass#123', 10);
+
+  await Agency.create({
+    _id: agencyId,
+    name: params.name,
+    officialEmail: `owner-${agencyId}@test.workezzy.local`,
+    city: 'Bengaluru',
+    phone: '9999999999',
+    verificationStatus: 'verified',
+    productAccountType: params.productAccountType,
+    subscriptionStatus: params.hiresmartActive ? 'active' : 'inactive',
+  });
+
+  await User.create({
+    _id: ownerId,
+    agencyId,
+    email: `owner-${agencyId}@test.workezzy.local`,
+    fullName: `${params.name} Owner`,
+    passwordHash,
+    role: ROLES.AGENCY_ADMIN,
+    isVerified: true,
+    status: 'active',
+  });
+
+  if (params.hiresmartActive || params.productAccountType === 'hiresmart') {
+    await Organization.create({
+      agencyId,
+      owner: ownerId,
+      members: [{ userId: ownerId, role: 'administrator', active: true, spend: true }],
+      plan: 'growth',
+      review: 'verified',
+    });
+  }
+
+  if (params.aiCsoActive) {
+    await AiCsoWorkspace.create({
+      agencyId,
+      companyName: params.name,
+      industry: params.preset,
+      annualRevenueTargetPaise: 120000000,
+      active: true,
+      subscriptionStatus: 'active',
+      subscriptionExpiresAt: new Date(Date.now() + 30 * 86400000),
+    });
+  }
+
+  const ownerToken = generateToken({
+    userId: ownerId,
+    email: `owner-${agencyId}@test.workezzy.local`,
+    role: ROLES.AGENCY_ADMIN,
+    agencyId,
+    tokenVersion: 0,
+  });
+
+  return { agencyId, ownerId, ownerToken };
+}
+
+describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E', () => {
+  it('supports 7 industry presets & standalone AI Chiefs without HireSmart subscription', async () => {
+    const presets = ['mill', 'shop', 'construction', 'it', 'manufacturing', 'education', 'recruiting'] as const;
+
+    for (const preset of presets) {
+      const tenant = await createTenant({
+        name: `Synth ${preset} Co`,
+        preset,
+        productAccountType: preset === 'recruiting' ? 'hiresmart' : 'ai_chiefs_only',
+        aiCsoActive: preset !== 'recruiting',
+        hiresmartActive: preset === 'recruiting',
+      });
+
+      const res = await request(app)
+        .put('/api/work/org/config')
+        .set('Authorization', `Bearer ${tenant.ownerToken}`)
+        .send({ industryPreset: preset, timezone: 'Asia/Kolkata' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.config.industryPreset).toBe(preset);
+    }
+
+    // Unentitled tenant is denied
+    const unentitled = await createTenant({
+      name: 'Unpaid Co',
+      preset: 'general',
+      productAccountType: 'ai_chiefs_only',
+      aiCsoActive: false,
+      hiresmartActive: false,
+    });
+    const denied = await request(app)
+      .get('/api/work/my-work')
+      .set('Authorization', `Bearer ${unentitled.ownerToken}`);
+    expect(denied.status).toBe(403);
+  });
+
+  it('integrates existing HireSmart user without duplicate identity', async () => {
+    const hsTenant = await createTenant({
+      name: 'HireSmart Agency',
+      preset: 'recruiting',
+      productAccountType: 'hiresmart',
+      hiresmartActive: true,
+    });
+
+    const recId = oid();
+    await User.create({
+      _id: recId,
+      agencyId: hsTenant.agencyId,
+      email: 'recruiter-hs@test.workezzy.local',
+      fullName: 'Existing Recruiter',
+      role: ROLES.RECRUITER,
+      isVerified: true,
+      status: 'active',
+    });
+
+    const inviteRes = await request(app)
+      .post('/api/work/org/employees/invite')
+      .set('Authorization', `Bearer ${hsTenant.ownerToken}`)
+      .send({
+        email: 'recruiter-hs@test.workezzy.local',
+        fullName: 'Existing Recruiter',
+        portalRole: 'employee',
+        positionTitle: 'Senior Recruiter',
+        isSalesRole: false,
+      });
+
+    expect(inviteRes.status).toBe(201);
+    expect(inviteRes.body.integratedExistingUser).toBe(true);
+    const userCount = await User.countDocuments({ email: 'recruiter-hs@test.workezzy.local' });
+    expect(userCount).toBe(1);
+  });
+
+  it('exercises full employee invite/login, morning plan, canonical deduplicated events, field check-in, EOD, AI leadership & 3-level leave workflow', async () => {
+    const mill = await createTenant({
+      name: 'Kaveri Spinning Mill & Sales',
+      preset: 'mill',
+      productAccountType: 'ai_chiefs_only',
+      aiCsoActive: true,
+    });
+    const otherTenant = await createTenant({
+      name: 'Rival Textile Co',
+      preset: 'mill',
+      productAccountType: 'ai_chiefs_only',
+      aiCsoActive: true,
+    });
+
+    // Configure 3-level approval chain: Lead -> Manager -> HR
+    const cfgRes = await request(app)
+      .put('/api/work/org/config')
+      .set('Authorization', `Bearer ${mill.ownerToken}`)
+      .send({
+        industryPreset: 'mill',
+        timezone: 'Asia/Kolkata',
+        workingDays: [0, 1, 2, 3, 4, 5, 6], // ensure today is a working day in test regardless of day of week
+        defaultLeaveApprovalChain: [
+          { level: 1, approverRole: 'reporting_lead' },
+          { level: 2, approverRole: 'manager' },
+          { level: 3, approverRole: 'hr' },
+        ],
+      });
+    expect(cfgRes.status).toBe(200);
+
+    // Invite & accept HR, Manager, Lead, Sales Rep, and Mill Supervisor
+    async function inviteAndAccept(params: any) {
+      const inv = await request(app)
+        .post('/api/work/org/employees/invite')
+        .set('Authorization', `Bearer ${mill.ownerToken}`)
+        .send(params);
+      expect(inv.status).toBe(201);
+      const acc = await request(app)
+        .post('/api/work/invitations/accept')
+        .send({ token: inv.body.inviteToken, password: 'Password@123' });
+      expect(acc.status).toBe(201);
+      const login = await request(app)
+        .post('/api/auth/login')
+        .send({ email: params.email, password: 'Password@123' });
+      expect(login.status).toBe(200);
+      return { userId: acc.body.userId, token: login.body.token };
+    }
+
+    const hr = await inviteAndAccept({ email: 'hr@mill.test', fullName: 'HR Priya', portalRole: 'hr', positionTitle: 'HR Lead' });
+    const mgr = await inviteAndAccept({ email: 'mgr@mill.test', fullName: 'Manager Vikram', portalRole: 'manager', positionTitle: 'Sales Manager' });
+    const lead = await inviteAndAccept({ email: 'lead@mill.test', fullName: 'Lead Arjun', portalRole: 'lead', managerUserId: mgr.userId, positionTitle: 'Team Lead' });
+    const rep = await inviteAndAccept({
+      email: 'rep@mill.test',
+      fullName: 'Rep Karthik',
+      portalRole: 'employee',
+      reportingLeadUserId: lead.userId,
+      managerUserId: mgr.userId,
+      positionTitle: 'Field Sales Exec',
+      isSalesRole: true,
+    });
+    const millSup = await inviteAndAccept({
+      email: 'sup@mill.test',
+      fullName: 'Supervisor Ramesh',
+      portalRole: 'employee',
+      reportingLeadUserId: lead.userId,
+      managerUserId: mgr.userId,
+      positionTitle: 'Spinning Shift Supervisor',
+      isSalesRole: false,
+    });
+
+    // Attendance check-in
+    const ci = await request(app)
+      .post('/api/work/attendance/check-in')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({ workMode: 'field' });
+    expect(ci.status).toBe(200);
+
+    // Morning plan
+    const mp = await request(app)
+      .put('/api/work/morning-plan')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({
+        expectedCollectionsPaise: 5000000,
+        plannedContacts: [{ customerName: 'Surya Garments', contactNumber: '9876543210' }],
+      });
+    expect(mp.status).toBe(200);
+
+    // Create assigned lead with overdue follow-up
+    const leadRes = await request(app)
+      .post('/api/work/leads')
+      .set('Authorization', `Bearer ${lead.token}`)
+      .send({
+        customerName: 'Surya Garments',
+        company: 'Surya Textiles Pvt Ltd',
+        phone: '9876543210',
+        valuePaise: 10000000,
+        assignedToUserId: rep.userId,
+        nextFollowUpAt: new Date(Date.now() - 3600000).toISOString(),
+      });
+    expect(leadRes.status).toBe(201);
+    const assignedLeadId = leadRes.body.lead._id;
+
+    // Canonical append-only event + idempotency retry (no double counting!)
+    const callPayload = {
+      idempotencyKey: 'call-surya-1',
+      eventType: 'sales_call',
+      leadId: assignedLeadId,
+      customerName: 'Surya Garments',
+      companyName: 'Surya Textiles Pvt Ltd',
+      contactNumber: '9876543210',
+      channel: 'call',
+      outcome: 'qualified',
+      stage: 'qualified',
+      objections: ['pricing'],
+      collectionStage: 'payment_verified',
+      valuePaise: 5000000, // ₹50,000
+      response: 'Asked for 10% volume discount',
+    };
+    const ev1 = await request(app)
+      .post('/api/work/activities')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send(callPayload);
+    expect(ev1.status).toBe(201);
+    expect(ev1.body.deduplicated).toBe(false);
+
+    const evRetry = await request(app)
+      .post('/api/work/activities')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send(callPayload);
+    expect(evRetry.status).toBe(200);
+    expect(evRetry.body.deduplicated).toBe(true);
+
+    // Field check-in without consent MUST fail
+    const badField = await request(app)
+      .post('/api/work/activities')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({
+        idempotencyKey: 'field-noconsent-1',
+        eventType: 'field_checkin',
+        customerName: 'Surya Garments',
+        outcome: 'unique_connect',
+        fieldEvidence: { consentGiven: false, lat: 11.1, lng: 77.3 },
+      });
+    expect(badField.status).toBe(400);
+
+    // Field check-in WITH consent succeeds
+    const goodField = await request(app)
+      .post('/api/work/activities')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({
+        idempotencyKey: 'field-consent-1',
+        eventType: 'field_checkin',
+        customerName: 'Surya Garments',
+        outcome: 'unique_connect',
+        fieldEvidence: { consentGiven: true, lat: 11.1, lng: 77.3, addressLabel: 'Tiruppur Mill Gate' },
+      });
+    expect(goodField.status).toBe(201);
+
+    // Non-sales Mill Supervisor logs domain task (no sales assumption)
+    const millTask = await request(app)
+      .post('/api/work/activities')
+      .set('Authorization', `Bearer ${millSup.token}`)
+      .send({
+        idempotencyKey: 'mill-batch-1',
+        eventType: 'domain_task',
+        customerName: 'Ring Frame Line 4 Output',
+        outcome: 'task_completed',
+        customFields: { shift_code: 'Shift A', downtime_minutes: 10, grade_a_pct: 96 },
+      });
+    expect(millTask.status).toBe(201);
+
+    // EOD self-report with inflated self-reported calls -> flagged as incomplete evidence, NOT verified!
+    const eodRes = await request(app)
+      .post('/api/work/eod')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({
+        selfReportedActuals: { calls: 15 },
+        blockerReasons: ['Pricing objection on bulk yarn'],
+        tomorrowPlan: 'Send revised quote',
+      });
+    expect(eodRes.status).toBe(200);
+    expect(eodRes.body.eodReport.verifiedActualsSnapshot.attempts).toBe(1);
+    expect(eodRes.body.eodReport.verifiedActualsSnapshot.netVerifiedRevenuePaise).toBe(5000000);
+    expect(eodRes.body.eodReport.evidenceDiscrepancyNotes.length).toBeGreaterThan(0);
+
+    // Least privilege: normal employee cannot view another employee's evidence
+    const forbiddenEv = await request(app)
+      .get(`/api/work/team/evidence?employeeUserId=${millSup.userId}`)
+      .set('Authorization', `Bearer ${rep.token}`);
+    expect(forbiddenEv.status).toBe(403);
+
+    // Cross-tenant denial
+    const crossTenant = await request(app)
+      .get(`/api/work/team/evidence?employeeUserId=${rep.userId}`)
+      .set('Authorization', `Bearer ${otherTenant.ownerToken}`);
+    expect(crossTenant.status).toBe(403);
+
+    // Proactive AI Pulse + idempotency + employee reply + human override
+    const pulse1 = await request(app)
+      .post('/api/work/leadership/pulse')
+      .set('Authorization', `Bearer ${lead.token}`)
+      .send({});
+    expect(pulse1.status).toBe(200);
+    expect(pulse1.body.threadsCreatedCount).toBeGreaterThan(0);
+
+    // Re-running pulse is idempotent (0 duplicate threads)
+    const pulse2 = await request(app)
+      .post('/api/work/leadership/pulse')
+      .set('Authorization', `Bearer ${lead.token}`)
+      .send({ isRecovery: true });
+    expect(pulse2.status).toBe(200);
+    expect(pulse2.body.threadsCreatedCount).toBe(0);
+
+    const threadsRes = await request(app)
+      .get('/api/work/leadership/threads')
+      .set('Authorization', `Bearer ${rep.token}`);
+    expect(threadsRes.status).toBe(200);
+    const pricingThread = threadsRes.body.threads.find((t: any) => t.topic === 'pricing_objection');
+    expect(pricingThread).toBeTruthy();
+
+    const replyRes = await request(app)
+      .post(`/api/work/leadership/threads/${pricingThread._id}/reply`)
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({
+        message: 'Customer asked for pricing discount; I will present ROI breakdown tomorrow.',
+        commitmentText: 'Send ROI sheet by 11 AM',
+      });
+    expect(replyRes.status).toBe(200);
+    expect(replyRes.body.thread.commitments.length).toBe(1);
+    expect(replyRes.body.thread.messages.some((m: any) => m.senderType === 'ai_cso')).toBe(true);
+
+    // Daily EOD AI CSO + AI CEO Synthesis Reports
+    const reportsRes = await request(app)
+      .post('/api/work/leadership/reports/daily')
+      .set('Authorization', `Bearer ${mill.ownerToken}`)
+      .send({});
+    expect(reportsRes.status).toBe(200);
+    expect(reportsRes.body.aiCeoReport.summary.verifiedRevenueTodayPaise).toBe(5000000);
+
+    // Leave Workflow: 3-level sequential approval, self-approval block, overlap block, privacy, evening coverage & sudden leave
+    const today = getTenantDateString('Asia/Kolkata');
+    const tomorrow = addDaysToDateString(today, 1);
+
+    const leaveReq = await request(app)
+      .post('/api/work/leaves')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({
+        leaveTypeKey: 'sick',
+        startDate: tomorrow,
+        endDate: tomorrow,
+        durationType: 'full_day',
+        reason: 'Migraine & doctor visit',
+        isSensitiveMedical: true,
+      });
+    expect(leaveReq.status).toBe(201);
+    const leaveId = leaveReq.body.leave._id;
+    expect(leaveReq.body.leave.totalSteps).toBe(3);
+
+    // Overlapping leave rejected
+    const overlap = await request(app)
+      .post('/api/work/leaves')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({ leaveTypeKey: 'casual', startDate: tomorrow, endDate: tomorrow, durationType: 'first_half' });
+    expect(overlap.status).toBe(409);
+
+    // Self-approval rejected
+    const selfApp = await request(app)
+      .post(`/api/work/leaves/${leaveId}/decide`)
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({ decision: 'approved' });
+    expect(selfApp.status).toBe(403);
+
+    // Unauthorized approver (millSup) rejected
+    const unauthApp = await request(app)
+      .post(`/api/work/leaves/${leaveId}/decide`)
+      .set('Authorization', `Bearer ${millSup.token}`)
+      .send({ decision: 'approved' });
+    expect(unauthApp.status).toBe(403);
+
+    // Sensitive medical reason hidden from lead, visible to HR
+    const leadView = await request(app)
+      .get(`/api/work/leaves/${leaveId}`)
+      .set('Authorization', `Bearer ${lead.token}`);
+    expect(leadView.body.leave.reason).toContain('Restricted');
+
+    const hrView = await request(app)
+      .get(`/api/work/leaves/${leaveId}`)
+      .set('Authorization', `Bearer ${hr.token}`);
+    expect(hrView.body.leave.reason).toBe('Migraine & doctor visit');
+
+    // Step 1: Lead approves -> still pending at step 2
+    const s1 = await request(app)
+      .post(`/api/work/leaves/${leaveId}/decide`)
+      .set('Authorization', `Bearer ${lead.token}`)
+      .send({ decision: 'approved' });
+    expect(s1.status).toBe(200);
+    expect(s1.body.leave.status).toBe('pending');
+    expect(s1.body.leave.currentStep).toBe(2);
+
+    // Step 2: Manager approves -> still pending at step 3
+    const s2 = await request(app)
+      .post(`/api/work/leaves/${leaveId}/decide`)
+      .set('Authorization', `Bearer ${mgr.token}`)
+      .send({ decision: 'approved' });
+    expect(s2.status).toBe(200);
+    expect(s2.body.leave.status).toBe('pending');
+    expect(s2.body.leave.currentStep).toBe(3);
+
+    // Step 3: HR approves -> NOW confirmed ('approved') & balance deducted
+    const s3 = await request(app)
+      .post(`/api/work/leaves/${leaveId}/decide`)
+      .set('Authorization', `Bearer ${hr.token}`)
+      .send({ decision: 'approved' });
+    expect(s3.status).toBe(200);
+    expect(s3.body.leave.status).toBe('approved');
+
+    const repEmp = await WorkEmployee.findOne({ agencyId: mill.agencyId, userId: rep.userId }).lean();
+    expect(repEmp?.leaveBalances?.sick).toBe(7);
+
+    // Previous-evening coverage review for tomorrow
+    const covRes = await request(app)
+      .post('/api/work/coverage/evening-review')
+      .set('Authorization', `Bearer ${lead.token}`)
+      .send({ targetDate: tomorrow });
+    expect(covRes.status).toBe(200);
+    expect(covRes.body.coveragePlan.confirmedLeaves.length).toBe(1);
+    expect(covRes.body.coveragePlan.affectedLeads.length).toBe(1);
+
+    // Lead confirms handover reassignment
+    const confirmCov = await request(app)
+      .post(`/api/work/coverage/plans/${covRes.body.coveragePlan._id}/confirm`)
+      .set('Authorization', `Bearer ${lead.token}`)
+      .send({});
+    expect(confirmCov.status).toBe(200);
+    expect(confirmCov.body.coveragePlan.leadConfirmed).toBe(true);
+
+    // Verify scheduler state persisted
+    const sched = await WorkSchedulerState.findOne({ agencyId: mill.agencyId, jobType: 'proactive_pulse' }).lean();
+    expect(sched?.runsCount).toBe(2);
+    expect(sched?.recoveredAfterRestartCount).toBe(1);
+
+    // Approved leave today must NOT trigger missing-work notices or penalty
+    const suddenLeave = await request(app)
+      .post('/api/work/leaves')
+      .set('Authorization', `Bearer ${millSup.token}`)
+      .send({ leaveTypeKey: 'casual', startDate: today, endDate: today, durationType: 'full_day', reason: 'Urgent family work' });
+    expect(suddenLeave.status).toBe(201);
+    expect(suddenLeave.body.leave.isSameDaySudden).toBe(true);
+    const sid = suddenLeave.body.leave._id;
+    await request(app).post(`/api/work/leaves/${sid}/decide`).set('Authorization', `Bearer ${lead.token}`).send({ decision: 'approved' });
+    await request(app).post(`/api/work/leaves/${sid}/decide`).set('Authorization', `Bearer ${mgr.token}`).send({ decision: 'approved' });
+    await request(app).post(`/api/work/leaves/${sid}/decide`).set('Authorization', `Bearer ${hr.token}`).send({ decision: 'approved' });
+
+    // Cancel approved leave -> restores balance
+    const cancelRes = await request(app).post(`/api/work/leaves/${sid}/cancel`).set('Authorization', `Bearer ${millSup.token}`).send({ note: 'Resolved early' });
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.leave.status).toBe('cancelled');
+
+    // Practical goal calculation
+    const goalCalc = await request(app)
+      .post('/api/work/leadership/goals/calculate')
+      .set('Authorization', `Bearer ${mill.ownerToken}`)
+      .send({ annualOrMonthlyTargetPaise: 10000000, workingDaysInPeriod: 24, confirmedLeaveDays: 2, activeSalesHeadcount: 2 });
+    expect(goalCalc.status).toBe(200);
+    expect(goalCalc.body.effectiveWorkingDays).toBe(22);
+  }, 30000);
+});

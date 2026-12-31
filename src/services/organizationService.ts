@@ -2,6 +2,7 @@ import mongoose, { ClientSession, Types } from 'mongoose';
 import { JobRequirement } from '../models/JobRequirement.js';
 import { Organization, MembershipPeriod } from '../models/Organization.js';
 import { Agency } from '../models/Agency.js';
+import { WorkEmployee } from '../models/WorkPortal.js';
 import { User } from '../models/User.js';
 import { SystemSettings } from '../models/SystemSettings.js';
 import { EntitlementLedgerService } from './entitlementLedgerService.js';
@@ -89,7 +90,15 @@ export async function resolveOrganizationAccess(agencyId:string,userId:string) {
   if (org) return accessFor(org, userId, new Date(), agency?.productAccountType === 'ai_chiefs_only');
   // Existing organizations retain their original primary administrator pending migration.
   const owner = user.role==='agency_admin' && agency?.officialEmail === user.email;
-  return owner ? {role:'owner',permissions:['manage','assign','finance','recruit','spend','transfer']} : null;
+  if (owner) return {role:'owner',permissions:['manage','assign','finance','recruit','spend','transfer']};
+  if (agency?.productAccountType === 'ai_chiefs_only') {
+    const workEmp = await WorkEmployee.findOne({ agencyId, userId, status: 'active' }).select('portalRole').lean();
+    if (workEmp) {
+      const r = ['owner', 'admin', 'hr'].includes(workEmp.portalRole) ? 'administrator' : ['manager', 'lead'].includes(workEmp.portalRole) ? 'manager' : 'recruiter';
+      return { role: r, permissions: [] };
+    }
+  }
+  return null;
 }
 
 export function canAddSeat(org:Workspace, pending:number, now = new Date()){
