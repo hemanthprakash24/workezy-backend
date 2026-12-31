@@ -739,4 +739,75 @@ describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E'
     });
     expect(servicedCount).toBe(32);
   }, 30000);
+
+  it('enforces EOD cutoff >= shiftEnd, rejects overnight config, validates pulseIntervalMinutes, and fails safe on legacy overnight docs', async () => {
+    const t = await createTenant({
+      name: 'Cutoff Test Co',
+      preset: 'it',
+      productAccountType: 'ai_chiefs_only',
+      aiCsoActive: true,
+    });
+
+    // Reject overnight shift configuration
+    const overnightRes = await request(app)
+      .put('/api/work/org/config')
+      .set('Authorization', `Bearer ${t.ownerToken}`)
+      .send({ shiftStart: '22:00', shiftEnd: '06:00' });
+    expect(overnightRes.status).toBe(400);
+    expect(overnightRes.body.code).toBe('OVERNIGHT_SHIFT_NOT_SUPPORTED');
+
+    // Reject out-of-range pulseIntervalMinutes
+    const badPulse = await request(app)
+      .put('/api/work/org/config')
+      .set('Authorization', `Bearer ${t.ownerToken}`)
+      .send({ pulseIntervalMinutes: 5 });
+    expect(badPulse.status).toBe(400);
+    expect(badPulse.body.code).toBe('INVALID_PULSE_INTERVAL');
+
+    // Accept valid pulseIntervalMinutes and normal shift with eodReviewTime < shiftEnd
+    const validCfg = await request(app)
+      .put('/api/work/org/config')
+      .set('Authorization', `Bearer ${t.ownerToken}`)
+      .send({
+        shiftStart: '09:30',
+        shiftEnd: '18:30',
+        eodReviewTime: '18:00',
+        pulseIntervalMinutes: 60,
+        workingDays: [0, 1, 2, 3, 4, 5, 6],
+      });
+    expect(validCfg.status).toBe(200);
+    expect(validCfg.body.config.pulseIntervalMinutes).toBe(60);
+
+    // At 18:15 IST (after eodReviewTime=18:00, BEFORE shiftEnd=18:30), EOD must NOT fire!
+    await WorkSchedulerState.deleteOne({ key: '__global__:org_cursor' });
+    const beforeShiftEnd = new Date('2027-03-10T12:45:00Z'); // 18:15 IST
+    await runWorkPortalSchedulerTick({ now: beforeShiftEnd, maxOrgsPerTick: 100 });
+    const eodEarly = await JobExecutionLock.findOne({
+      executionKey: `work_eod_report:${t.agencyId}:2027-03-10`,
+    }).lean();
+    expect(eodEarly).toBeNull();
+
+    // At 18:35 IST (AFTER shiftEnd=18:30), EOD DOES fire!
+    await WorkSchedulerState.deleteOne({ key: '__global__:org_cursor' });
+    const afterShiftEnd = new Date('2027-03-10T13:05:00Z'); // 18:35 IST
+    await runWorkPortalSchedulerTick({ now: afterShiftEnd, maxOrgsPerTick: 100 });
+    const eodOnTime = await JobExecutionLock.findOne({
+      executionKey: `work_eod_report:${t.agencyId}:2027-03-10`,
+      status: 'completed',
+    }).lean();
+    expect(eodOnTime).toBeTruthy();
+
+    // Fail-safe for pre-existing overnight config in DB: after-midnight 00:30 IST before 06:00 must NOT fire EOD
+    await WorkOrganizationConfig.updateOne(
+      { agencyId: t.agencyId },
+      { $set: { shiftStart: '22:00', shiftEnd: '06:00', eodReviewTime: '00:15' } }
+    );
+    await WorkSchedulerState.deleteOne({ key: '__global__:org_cursor' });
+    const afterMidnight = new Date('2027-03-10T19:00:00Z'); // 2027-03-11 00:30 IST
+    await runWorkPortalSchedulerTick({ now: afterMidnight, maxOrgsPerTick: 100 });
+    const overnightEod = await JobExecutionLock.findOne({
+      executionKey: `work_eod_report:${t.agencyId}:2027-03-11`,
+    }).lean();
+    expect(overnightEod).toBeNull();
+  }, 15000);
 });

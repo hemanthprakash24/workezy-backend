@@ -176,6 +176,7 @@ router.put('/org/config', async (req: AuthenticatedRequest, res, next) => {
       shiftStart: b.shiftStart,
       shiftEnd: b.shiftEnd,
       eodReviewTime: b.eodReviewTime,
+      pulseIntervalMinutes: b.pulseIntervalMinutes,
       holidays: b.holidays,
       departments: b.departments,
       teams: b.teams,

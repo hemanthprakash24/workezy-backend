@@ -368,6 +368,7 @@ export async function upsertOrgConfig(
     shiftStart: string;
     shiftEnd: string;
     eodReviewTime: string;
+    pulseIntervalMinutes: number;
     holidays: Array<{ date: string; name: string }>;
     departments: any[];
     teams: any[];
@@ -392,9 +393,42 @@ export async function upsertOrgConfig(
   if (Array.isArray(input.workingDays)) {
     cfg.workingDays = input.workingDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
   }
-  if (input.shiftStart) cfg.shiftStart = input.shiftStart;
-  if (input.shiftEnd) cfg.shiftEnd = input.shiftEnd;
-  if (input.eodReviewTime) cfg.eodReviewTime = input.eodReviewTime;
+  if (input.shiftStart !== undefined) {
+    if (!/^\d{1,2}:\d{2}$/.test(String(input.shiftStart))) {
+      throw new WorkPortalError('Invalid shiftStart format (expected HH:MM).', 400, 'INVALID_SHIFT_TIME');
+    }
+    cfg.shiftStart = input.shiftStart;
+  }
+  if (input.shiftEnd !== undefined) {
+    if (!/^\d{1,2}:\d{2}$/.test(String(input.shiftEnd))) {
+      throw new WorkPortalError('Invalid shiftEnd format (expected HH:MM).', 400, 'INVALID_SHIFT_TIME');
+    }
+    cfg.shiftEnd = input.shiftEnd;
+  }
+  const toMins = (v: string) => {
+    const [h, m] = v.split(':').map(Number);
+    return h * 60 + m;
+  };
+  if (toMins(cfg.shiftEnd) <= toMins(cfg.shiftStart)) {
+    throw new WorkPortalError(
+      'Overnight shifts (shiftEnd <= shiftStart) are not supported yet; configure same-day shift hours.',
+      400,
+      'OVERNIGHT_SHIFT_NOT_SUPPORTED'
+    );
+  }
+  if (input.eodReviewTime !== undefined) {
+    if (!/^\d{1,2}:\d{2}$/.test(String(input.eodReviewTime))) {
+      throw new WorkPortalError('Invalid eodReviewTime format (expected HH:MM).', 400, 'INVALID_SHIFT_TIME');
+    }
+    cfg.eodReviewTime = input.eodReviewTime;
+  }
+  if (input.pulseIntervalMinutes !== undefined) {
+    const pim = Number(input.pulseIntervalMinutes);
+    if (!Number.isInteger(pim) || pim < 15 || pim > 480) {
+      throw new WorkPortalError('pulseIntervalMinutes must be an integer between 15 and 480.', 400, 'INVALID_PULSE_INTERVAL');
+    }
+    cfg.pulseIntervalMinutes = pim;
+  }
   if (Array.isArray(input.holidays)) cfg.holidays = input.holidays;
   if (Array.isArray(input.departments)) {
     for (const d of input.departments) {

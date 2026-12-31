@@ -192,43 +192,29 @@ export async function runWorkPortalSchedulerTick(options?: {
       const localMins = parseHHMM(getTenantLocalTimeHHMM(tz, now), 720);
       const shiftStartMins = parseHHMM(cfg.shiftStart || '09:30', 570);
       const shiftEndMins = parseHHMM(cfg.shiftEnd || '18:30', 1110);
-      const eodCutoffMins = parseHHMM(cfg.eodReviewTime || cfg.shiftEnd || '18:00', 1080);
+      const eodReviewMins = parseHHMM(cfg.eodReviewTime || cfg.shiftEnd || '18:30', 1110);
+      const effectiveCutoffMins = Math.max(shiftEndMins, eodReviewMins);
       const pulseInterval = Math.max(15, Number(cfg.pulseIntervalMinutes || 120));
 
-      const isOvernight = shiftEndMins < shiftStartMins;
-      let inShift = false;
-      let minutesIntoShift = 0;
-      let totalShiftMinutes = 540;
-      let shiftDate = today;
-
-      if (isOvernight) {
-        totalShiftMinutes = 1440 - shiftStartMins + shiftEndMins;
-        if (localMins >= shiftStartMins) {
-          inShift = true;
-          minutesIntoShift = localMins - shiftStartMins;
-        } else if (localMins <= shiftEndMins) {
-          inShift = true;
-          minutesIntoShift = 1440 - shiftStartMins + localMins;
-          shiftDate = addDaysToDateString(today, -1);
-        }
-      } else {
-        totalShiftMinutes = Math.max(60, shiftEndMins - shiftStartMins);
-        if (localMins >= shiftStartMins && localMins <= shiftEndMins) {
-          inShift = true;
-          minutesIntoShift = localMins - shiftStartMins;
-        }
+      // Fail-safe: overnight shifts (shiftEnd <= shiftStart) are restricted until full shift-date semantics are supported
+      if (shiftEndMins <= shiftStartMins) {
+        continue;
       }
 
+      const totalShiftMinutes = Math.max(60, shiftEndMins - shiftStartMins);
+      const inShift = localMins >= shiftStartMins && localMins <= shiftEndMins;
+      const minutesIntoShift = inShift ? localMins - shiftStartMins : 0;
+
       // 1. Periodic Intraday Proactive AI Pulses (stable interval bucket IDs, morning grace & time-proportional targets)
-      if (inShift && isWorkingDate(cfg, shiftDate)) {
+      if (inShift && isWorkingDate(cfg, today)) {
         const bucket = Math.floor(minutesIntoShift / pulseInterval);
         const elapsedRatio = Math.min(1, Math.max(0.1, minutesIntoShift / totalShiftMinutes));
         const isMorningGrace = minutesIntoShift < 60;
-        const pulseKey = `work_pulse:${agencyId}:${shiftDate}:b${bucket}`;
+        const pulseKey = `work_pulse:${agencyId}:${today}:b${bucket}`;
 
         if (await acquireJobLease('work_pulse', pulseKey, ownerId, leaseDurationMs, now)) {
           try {
-            const res = await runProactiveSalesLeadershipPulse(agencyId, shiftDate, isRecovery, {
+            const res = await runProactiveSalesLeadershipPulse(agencyId, today, isRecovery, {
               elapsedRatio,
               isMorningGrace,
               bucket,
@@ -245,7 +231,7 @@ export async function runWorkPortalSchedulerTick(options?: {
         }
       }
 
-      // 2. Recover missed previous working day's EOD report if worker slept/restarted
+      // 2. Recover missed previous working day's EOD report & today's missed coverage if worker slept/restarted
       const prevWorkingDay = findPreviousWorkingDay(cfg, today);
       if (prevWorkingDay) {
         const prevEodKey = `work_eod_report:${agencyId}:${prevWorkingDay}`;
@@ -259,9 +245,21 @@ export async function runWorkPortalSchedulerTick(options?: {
           }
         }
       }
+      if (isWorkingDate(cfg, today) && localMins >= shiftStartMins && localMins < effectiveCutoffMins) {
+        const todayCovKey = `work_evening_cov:${agencyId}:${today}`;
+        if (await acquireJobLease('work_evening_cov', todayCovKey, ownerId, leaseDurationMs, now)) {
+          try {
+            await generateCoveragePlan(agencyId, today, 'morning_brief', true);
+            await completeJobLease(todayCovKey, ownerId, 'completed', { recovered: true });
+            summary.eveningReviewsRun++;
+          } catch (err: any) {
+            await completeJobLease(todayCovKey, ownerId, 'failed', undefined, err?.message);
+          }
+        }
+      }
 
-      // 3. Evening Next-Working-Day Coverage & EOD CSO->CEO Report (only after EOD cutoff on working day)
-      if (isWorkingDate(cfg, today) && localMins >= eodCutoffMins) {
+      // 3. Evening Next-Working-Day Coverage & EOD CSO->CEO Report (only after shiftEnd AND eodReviewTime cutoff)
+      if (isWorkingDate(cfg, today) && localMins >= effectiveCutoffMins) {
         const nextWorkingDay = findNextWorkingDay(cfg, today);
         const covKey = `work_evening_cov:${agencyId}:${nextWorkingDay}`;
         if (await acquireJobLease('work_evening_cov', covKey, ownerId, leaseDurationMs, now)) {

@@ -118,7 +118,7 @@ const WorkOrganizationConfigSchema = new Schema<IWorkOrganizationConfig>(
     workingDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] },
     shiftStart: { type: String, default: '09:30' },
     shiftEnd: { type: String, default: '18:30' },
-    eodReviewTime: { type: String, default: '18:00' },
+    eodReviewTime: { type: String, default: '18:30' },
     pulseIntervalMinutes: { type: Number, default: 120, min: 15, max: 480 },
     holidays: {
       type: [{ _id: false, date: { type: String, required: true }, name: { type: String, required: true } }],
