@@ -596,4 +596,192 @@ describe('Unified Referral & Commission Platform', () => {
       .expect(200);
     expect(csvRes.text).toContain('UTR123456789');
   });
+
+  it('prevents parent freelancer self-referral via assigned shop, prevents concurrent payout races, rejects stale payouts on refund before approval or before mark-paid, and deducts paid clawback on next payout', async () => {
+    // 1. Parent freelancer cannot self-refer via their assigned CCTV agency (EAGLE_CCTV)
+    await Candidate.create({
+      userId: freelancerUserId,
+      fullName: 'Freelancer One',
+      email: 'freelancer@workezzy.test',
+      phone: '9777777777',
+    });
+    const parentSelfRef = await request(app)
+      .post('/api/payments/create-order')
+      .set('Authorization', `Bearer ${freelancerToken}`)
+      .send({ itemType: 'job_assist', referralCode: 'EAGLE_CCTV' })
+      .expect(400);
+    expect(parentSelfRef.body.code).toBe('SELF_REFERRAL_BLOCKED');
+
+    // 2. Create a settled CCTV order (₹750 agency + ₹250 rep)
+    const { snapshotOrderReferral, settleOrderCommissions } = await import('../services/referralCommissionService.js');
+    const cctvOrderId = 'order_cctv_race_1';
+    const cctvCust = await CyberCustomerAccount.create({
+      fullName: 'CCTV Buyer',
+      email: 'cctvbuyer@workezzy.test',
+      passwordHash: 'x',
+      accountType: 'shop_owner',
+      planCode: 'cyber_shop_annual',
+      subscriptionStatus: 'inactive',
+      deviceLimit: 0,
+      memberLimit: 1,
+    });
+    await CyberCustomerPayment.create({
+      customerId: cctvCust._id,
+      requestId: randomUUID(),
+      orderId: cctvOrderId,
+      paymentId: 'pay_cctv_1',
+      planCode: 'cyber_shop_annual',
+      accountType: 'shop_owner',
+      months: 12,
+      devices: 5,
+      members: 1,
+      basePaise: 200000,
+      gstPaise: 36000,
+      totalPaise: 236000,
+      invoiceNumber: 'CT-TEST-CCTV-1',
+      mode: 'test',
+      status: 'paid',
+      policyVersion: 'v1.0-2026-12-15',
+      acceptedPoliciesAt: new Date(),
+      referralCode: 'EAGLE_CCTV',
+    });
+    await snapshotOrderReferral({
+      orderId: cctvOrderId,
+      product: 'cyber_thad',
+      skuOrPlan: 'cyber_shop_annual',
+      buyerAccountRef: `cyber:${cctvCust._id}`,
+      referralCode: 'EAGLE_CCTV',
+      buyerEmail: 'cctvbuyer@workezzy.test',
+      isRenewal: false,
+      eligibleAmountPaise: 200000,
+      gstAmountPaise: 36000,
+      totalPaidPaise: 236000,
+    });
+    await settleOrderCommissions(cctvOrderId);
+
+    // 3. Concurrent payout requests by CCTV agency: only ONE can succeed
+    const [p1, p2] = await Promise.all([
+      request(app).post('/api/growth/partners/payout-request').set('Authorization', `Bearer ${cctvToken}`).send({}),
+      request(app).post('/api/growth/partners/payout-request').set('Authorization', `Bearer ${cctvToken}`).send({}),
+    ]);
+    const statuses = [p1.status, p2.status].sort();
+    expect(statuses[0]).toBe(201);
+    expect([400, 409]).toContain(statuses[1]);
+    const firstPayoutId = (p1.status === 201 ? p1 : p2).body.payoutRequest._id;
+
+    // 4. Partial refund (50% = 118000 paise) BEFORE admin approval -> admin approval must reject stale payout (409)
+    const partialCctvRefund = {
+      event: 'refund.processed',
+      payload: {
+        refund: { entity: { id: 'rfnd_cctv_1', payment_id: 'pay_cctv_1', amount: 118000, currency: 'INR' } },
+      },
+    };
+    await request(app)
+      .post('/api/payments/webhook')
+      .set('x-razorpay-signature', signWebhook(partialCctvRefund))
+      .send(partialCctvRefund)
+      .expect(200);
+
+    const staleReview = await request(app)
+      .patch(`/api/growth/partners/admin/payouts/${firstPayoutId}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' })
+      .expect(409);
+    expect(staleReview.body.code).toBe('STALE_PAYOUT_REJECTED');
+
+    // 5. Partner submits fresh payout for remaining ₹375 (37500 paise) -> Admin approves
+    const freshPayout = await request(app)
+      .post('/api/growth/partners/payout-request')
+      .set('Authorization', `Bearer ${cctvToken}`)
+      .send({})
+      .expect(201);
+    expect(freshPayout.body.payoutRequest.netPayablePaise).toBe(37500);
+    const freshPayoutId = freshPayout.body.payoutRequest._id;
+
+    await request(app)
+      .patch(`/api/growth/partners/admin/payouts/${freshPayoutId}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' })
+      .expect(200);
+
+    // 6. Remaining 50% refund happens BETWEEN approval and mark-paid -> mark-paid must reject stale approved payout (409)
+    const finalCctvRefund = {
+      event: 'refund.processed',
+      payload: {
+        refund: { entity: { id: 'rfnd_cctv_2', payment_id: 'pay_cctv_1', amount: 118000, currency: 'INR' } },
+      },
+    };
+    await request(app)
+      .post('/api/payments/webhook')
+      .set('x-razorpay-signature', signWebhook(finalCctvRefund))
+      .send(finalCctvRefund)
+      .expect(200);
+
+    const staleMarkPaid = await request(app)
+      .patch(`/api/growth/partners/admin/payouts/${freshPayoutId}/mark-paid`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ offPlatformPaidRef: 'UTR_STALE_001' })
+      .expect(409);
+    expect(staleMarkPaid.body.code).toBe('STALE_PAYOUT_REQUIRES_NEW_APPROVAL');
+
+    // 7. Shop (which has 40000 paise paid clawback balance) earns a new ₹750 / ₹400 commission and requests payout -> clawback is deducted!
+    const shopOrder2 = 'order_cyber_shop_clawback_offset';
+    await CyberCustomerPayment.create({
+      customerId: cctvCust._id,
+      requestId: randomUUID(),
+      orderId: shopOrder2,
+      paymentId: 'pay_shop_2',
+      planCode: 'cyber_individual_annual',
+      accountType: 'individual',
+      months: 12,
+      devices: 2,
+      members: 1,
+      basePaise: 100000,
+      gstPaise: 18000,
+      totalPaise: 118000,
+      invoiceNumber: 'CT-TEST-SHOP-2',
+      mode: 'test',
+      status: 'paid',
+      policyVersion: 'v1.0-2026-12-15',
+      acceptedPoliciesAt: new Date(),
+      referralCode: 'BALAJI_SHP',
+    });
+    await snapshotOrderReferral({
+      orderId: shopOrder2,
+      product: 'cyber_thad',
+      skuOrPlan: 'cyber_individual_annual',
+      buyerAccountRef: `cyber:${cctvCust._id}`,
+      referralCode: 'BALAJI_SHP',
+      buyerEmail: 'cctvbuyer@workezzy.test',
+      isRenewal: false,
+      eligibleAmountPaise: 100000,
+      gstAmountPaise: 18000,
+      totalPaidPaise: 118000,
+    });
+    await settleOrderCommissions(shopOrder2);
+
+    const offsetPayout = await request(app)
+      .post('/api/growth/partners/payout-request')
+      .set('Authorization', `Bearer ${shopToken}`)
+      .send({})
+      .expect(201);
+    expect(offsetPayout.body.payoutRequest.requestedAmountPaise).toBe(40000);
+    expect(offsetPayout.body.payoutRequest.clawbackDeductedPaise).toBe(40000);
+    expect(offsetPayout.body.payoutRequest.netPayablePaise).toBe(0);
+
+    await request(app)
+      .patch(`/api/growth/partners/admin/payouts/${offsetPayout.body.payoutRequest._id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' })
+      .expect(200);
+
+    await request(app)
+      .patch(`/api/growth/partners/admin/payouts/${offsetPayout.body.payoutRequest._id}/mark-paid`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ offPlatformPaidRef: 'CLAWBACK_OFFSET_SETTLED' })
+      .expect(200);
+
+    const shopFinal = await Partner.findById(shopPartnerId).lean<any>();
+    expect(shopFinal.clawbackBalancePaise).toBe(0);
+  });
 });

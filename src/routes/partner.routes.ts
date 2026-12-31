@@ -28,7 +28,9 @@ import {
   buildProductReferralUrls,
   createPartnerPayoutRequest,
   generateUniqueReferralCode,
+  markPartnerPayoutPaid,
   normalizeReferralCode,
+  reviewPartnerPayoutRequest,
   validateCustomAliasFormat,
   validateReferralCodeForCheckout,
 } from '../services/referralCommissionService.js';
@@ -769,30 +771,25 @@ router.patch('/admin/payouts/:payoutId/review', requireRole('super_admin'), asyn
     if (!['approved', 'rejected'].includes(decision)) {
       return res.status(400).json({ success: false, message: 'decision must be approved or rejected.' });
     }
-    const payout = await PayoutRequest.findById(req.params.payoutId);
-    if (!payout) return res.status(404).json({ success: false, message: 'Payout request not found.' });
-    if (payout.status !== 'pending') {
-      return res.status(409).json({ success: false, message: 'Only pending payout requests can be reviewed.' });
+    const result = await reviewPartnerPayoutRequest(
+      String(req.params.payoutId),
+      req.user!.userId,
+      decision,
+      rejectionReason
+    );
+    if (result.staleRejected) {
+      return res.status(409).json({
+        success: false,
+        code: 'STALE_PAYOUT_REJECTED',
+        message: 'Payout request became stale after refund or clawback update and was rejected; submit a new request.',
+        payoutRequest: result.payoutRequest,
+      });
     }
-
-    payout.status = decision;
-    payout.reviewedBy = new mongoose.Types.ObjectId(req.user!.userId);
-    payout.reviewedAt = new Date();
-    if (decision === 'rejected') {
-      payout.rejectionReason = typeof rejectionReason === 'string' ? rejectionReason.trim().slice(0, 250) : 'Rejected by Super Admin';
-      await CommissionLedger.updateMany(
-        { _id: { $in: payout.ledgerEntryIds } },
-        { $unset: { payoutRequestId: 1 } }
-      );
-    } else {
-      await CommissionLedger.updateMany(
-        { _id: { $in: payout.ledgerEntryIds }, status: 'pending' },
-        { $set: { status: 'approved', approvedBy: req.user!.userId, approvedAt: new Date() } }
-      );
-    }
-    await payout.save();
-    res.json({ success: true, payoutRequest: payout });
+    res.json({ success: true, payoutRequest: result.payoutRequest });
   } catch (err) {
+    if (err instanceof ReferralError) {
+      return res.status(err.statusCode).json({ success: false, code: err.code, message: err.message });
+    }
     next(err);
   }
 });
@@ -801,46 +798,25 @@ router.patch('/admin/payouts/:payoutId/review', requireRole('super_admin'), asyn
 router.patch('/admin/payouts/:payoutId/mark-paid', requireRole('super_admin'), async (req: AuthenticatedRequest, res, next) => {
   try {
     const { offPlatformPaidRef, paymentNotes } = req.body || {};
-    const ref = String(offPlatformPaidRef || '').trim();
-    if (!ref || ref.length < 3) {
-      return res.status(400).json({ success: false, message: 'Valid off-platform paid reference (e.g. UTR/NEFT ref) is required.' });
-    }
-
-    const payout = await PayoutRequest.findById(req.params.payoutId);
-    if (!payout) return res.status(404).json({ success: false, message: 'Payout request not found.' });
-    if (payout.status !== 'approved') {
-      return res.status(409).json({ success: false, message: 'Payout request must be approved before marking paid.' });
-    }
-
-    payout.status = 'paid';
-    payout.paidBy = new mongoose.Types.ObjectId(req.user!.userId);
-    payout.paidAt = new Date();
-    payout.offPlatformPaidRef = ref.slice(0, 120);
-    payout.paymentNotes = typeof paymentNotes === 'string' ? paymentNotes.trim().slice(0, 250) : undefined;
-    await payout.save();
-
-    await CommissionLedger.updateMany(
-      { _id: { $in: payout.ledgerEntryIds }, status: { $in: ['pending', 'approved'] } },
-      { $set: { status: 'paid', paidAt: new Date(), offPlatformPaidRef: payout.offPlatformPaidRef } }
+    const result = await markPartnerPayoutPaid(
+      String(req.params.payoutId),
+      req.user!.userId,
+      offPlatformPaidRef,
+      paymentNotes
     );
-
-    if (payout.clawbackDeductedPaise > 0) {
-      await Partner.updateOne(
-        { _id: payout.partnerId },
-        { $inc: { clawbackBalancePaise: -payout.clawbackDeductedPaise } }
-      );
+    if (result.staleRejected) {
+      return res.status(409).json({
+        success: false,
+        code: 'STALE_PAYOUT_REQUIRES_NEW_APPROVAL',
+        message: 'Approved payout became stale after refund or clawback; rejected and requires a new payout request and approval.',
+        payoutRequest: result.payoutRequest,
+      });
     }
-
-    await AuditLog.create({
-      userId: req.user!.userId,
-      entityType: 'PayoutRequest',
-      entityId: payout._id,
-      action: 'payout.marked_paid_off_platform',
-      details: { offPlatformPaidRef: payout.offPlatformPaidRef, netPayablePaise: payout.netPayablePaise },
-    }).catch(() => undefined);
-
-    res.json({ success: true, payoutRequest: payout });
+    res.json({ success: true, payoutRequest: result.payoutRequest });
   } catch (err) {
+    if (err instanceof ReferralError) {
+      return res.status(err.statusCode).json({ success: false, code: err.code, message: err.message });
+    }
     next(err);
   }
 });

@@ -13,7 +13,7 @@ import {
 } from '../models/Partner.js';
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
-import { financialSession } from './financialTransaction.js';
+import { financialSession, financialTransaction } from './financialTransaction.js';
 
 function getOptionalSession() {
   try {
@@ -145,10 +145,31 @@ export async function validateReferralCodeForCheckout(
   }
 
   let approvedParentId: string | undefined;
-  if (partner.parentPartnerId && partner.parentAssignmentStatus === 'approved') {
-    const parent = await Partner.findById(partner.parentPartnerId).select('status').lean<any>();
-    if (parent && parent.status === 'approved') {
-      approvedParentId = String(parent._id);
+  if (partner.parentPartnerId) {
+    const parent = await Partner.findById(partner.parentPartnerId).select('userId status').lean<any>();
+    if (parent) {
+      // Prevent parent freelancer from self-referring via their own assigned shop
+      if (input.buyerUserId && String(parent.userId) === String(input.buyerUserId)) {
+        throw new ReferralError(400, 'SELF_REFERRAL_BLOCKED', 'Parent partner cannot self-refer via an assigned shop.');
+      }
+      const parentUser = await User.findById(parent.userId).select('email agencyId').lean<any>();
+      if (
+        input.buyerEmail &&
+        parentUser?.email &&
+        parentUser.email.toLowerCase() === input.buyerEmail.trim().toLowerCase()
+      ) {
+        throw new ReferralError(400, 'SELF_REFERRAL_BLOCKED', 'Parent partner cannot self-refer via an assigned shop.');
+      }
+      if (
+        input.buyerAgencyId &&
+        parentUser?.agencyId &&
+        String(parentUser.agencyId) === String(input.buyerAgencyId)
+      ) {
+        throw new ReferralError(400, 'SELF_REFERRAL_BLOCKED', 'Parent partner cannot self-refer within the same organization.');
+      }
+      if (partner.parentAssignmentStatus === 'approved' && parent.status === 'approved') {
+        approvedParentId = String(parent._id);
+      }
     }
   }
 
@@ -488,50 +509,343 @@ export async function reverseOrderCommissions(params: {
 }
 
 export async function createPartnerPayoutRequest(partnerId: string) {
-  const partner = await Partner.findById(partnerId).lean<any>();
-  if (!partner) throw new ReferralError(404, 'PARTNER_NOT_FOUND', 'Partner not found.');
-  if (partner.status !== 'approved') {
-    throw new ReferralError(403, 'PARTNER_NOT_ACTIVE', 'Only approved active partners can request payouts.');
-  }
+  return financialTransaction(async () => {
+    const session = getOptionalSession();
+    const partner = await Partner.findById(partnerId).session(session ?? null).lean<any>();
+    if (!partner) throw new ReferralError(404, 'PARTNER_NOT_FOUND', 'Partner not found.');
+    if (partner.status !== 'approved') {
+      throw new ReferralError(403, 'PARTNER_NOT_ACTIVE', 'Only approved active partners can request payouts.');
+    }
 
-  const now = new Date();
-  const eligibleEntries = await CommissionLedger.find({
-    partnerId: partner._id,
-    status: { $in: ['pending', 'approved'] },
-    payoutRequestId: { $exists: false },
-    $or: [{ eligibleForPayoutAt: { $lte: now } }, { eligibleForPayoutAt: { $exists: false } }],
-  }).lean<any[]>();
+    const now = new Date();
+    const candidateEntries = await CommissionLedger.find({
+      partnerId: partner._id,
+      status: { $in: ['pending', 'approved'] },
+      payoutRequestId: { $exists: false },
+      $or: [{ eligibleForPayoutAt: { $lte: now } }, { eligibleForPayoutAt: { $exists: false } }],
+    })
+      .session(session ?? null)
+      .lean<any[]>();
 
-  if (eligibleEntries.length === 0) {
-    throw new ReferralError(400, 'NO_ELIGIBLE_COMMISSIONS', 'No commissions have cleared the holding period for payout.');
-  }
+    const eligibleCandidates = candidateEntries.filter(
+      (e) => Math.max(0, (e.commissionAmountPaise || 0) - (e.reversedAmountPaise || 0)) > 0
+    );
+    if (eligibleCandidates.length === 0) {
+      throw new ReferralError(400, 'NO_ELIGIBLE_COMMISSIONS', 'No commissions have cleared the holding period for payout.');
+    }
 
-  const requestedAmountPaise = eligibleEntries.reduce(
+    const payoutId = new mongoose.Types.ObjectId();
+    const candidateIds = eligibleCandidates.map((e) => e._id);
+
+    // Atomically reserve only unreserved eligible entries so concurrent requests cannot double-claim
+    await CommissionLedger.updateMany(
+      {
+        _id: { $in: candidateIds },
+        partnerId: partner._id,
+        status: { $in: ['pending', 'approved'] },
+        payoutRequestId: { $exists: false },
+        $or: [{ eligibleForPayoutAt: { $lte: now } }, { eligibleForPayoutAt: { $exists: false } }],
+      },
+      { $set: { payoutRequestId: payoutId } },
+      { session }
+    );
+
+    const reservedEntries = await CommissionLedger.find({
+      _id: { $in: candidateIds },
+      partnerId: partner._id,
+      payoutRequestId: payoutId,
+      status: { $in: ['pending', 'approved'] },
+    })
+      .session(session ?? null)
+      .lean<any[]>();
+
+    if (reservedEntries.length === 0) {
+      throw new ReferralError(409, 'CONCURRENT_PAYOUT_CONFLICT', 'Eligible commissions were already reserved by another payout request.');
+    }
+
+    const requestedAmountPaise = reservedEntries.reduce(
+      (sum, e) => sum + Math.max(0, (e.commissionAmountPaise || 0) - (e.reversedAmountPaise || 0)),
+      0
+    );
+    if (requestedAmountPaise <= 0) {
+      await CommissionLedger.updateMany(
+        { _id: { $in: reservedEntries.map((e) => e._id) }, payoutRequestId: payoutId },
+        { $unset: { payoutRequestId: 1 } },
+        { session }
+      );
+      throw new ReferralError(400, 'ZERO_PAYOUT_AMOUNT', 'Eligible payout amount is zero.');
+    }
+
+    const clawbackAvailable = Math.max(0, partner.clawbackBalancePaise || 0);
+    const clawbackDeductedPaise = Math.min(requestedAmountPaise, clawbackAvailable);
+    const netPayablePaise = requestedAmountPaise - clawbackDeductedPaise;
+    const entryIds = reservedEntries.map((e) => e._id);
+
+    const [payout] = await PayoutRequest.create(
+      [
+        {
+          _id: payoutId,
+          partnerId: partner._id,
+          requestedAmountPaise,
+          clawbackDeductedPaise,
+          netPayablePaise,
+          ledgerEntryIds: entryIds,
+          status: 'pending',
+        },
+      ],
+      { session }
+    );
+
+    return payout;
+  });
+}
+
+async function computeCurrentPayoutTotals(payout: any, session: any) {
+  const entries = await CommissionLedger.find({
+    _id: { $in: payout.ledgerEntryIds || [] },
+    partnerId: payout.partnerId,
+    payoutRequestId: payout._id,
+  })
+    .session(session ?? null)
+    .lean<any[]>();
+
+  const activeEntries = entries.filter((e) => e.status !== 'reversed' && e.status !== 'paid');
+  const currentRequestedPaise = activeEntries.reduce(
     (sum, e) => sum + Math.max(0, (e.commissionAmountPaise || 0) - (e.reversedAmountPaise || 0)),
     0
   );
-  if (requestedAmountPaise <= 0) {
-    throw new ReferralError(400, 'ZERO_PAYOUT_AMOUNT', 'Eligible payout amount is zero.');
+
+  const partner = await Partner.findById(payout.partnerId).session(session ?? null).lean<any>();
+  const clawbackAvailable = Math.max(0, partner?.clawbackBalancePaise || 0);
+  const expectedClawbackDeductedPaise = Math.min(currentRequestedPaise, clawbackAvailable);
+  const expectedNetPayablePaise = currentRequestedPaise - expectedClawbackDeductedPaise;
+
+  const isStale =
+    activeEntries.length !== (payout.ledgerEntryIds || []).length ||
+    currentRequestedPaise <= 0 ||
+    currentRequestedPaise !== payout.requestedAmountPaise ||
+    expectedClawbackDeductedPaise !== payout.clawbackDeductedPaise ||
+    expectedNetPayablePaise !== payout.netPayablePaise;
+
+  return {
+    isStale,
+    currentRequestedPaise,
+    expectedClawbackDeductedPaise,
+    expectedNetPayablePaise,
+    partnerStatus: partner?.status,
+  };
+}
+
+export async function reviewPartnerPayoutRequest(
+  payoutId: string,
+  adminUserId: string,
+  decision: 'approved' | 'rejected',
+  rejectionReason?: string
+) {
+  return financialTransaction(async () => {
+    const session = getOptionalSession();
+    const payout = await PayoutRequest.findById(payoutId).session(session ?? null);
+    if (!payout) throw new ReferralError(404, 'PAYOUT_NOT_FOUND', 'Payout request not found.');
+    if (payout.status !== 'pending') {
+      throw new ReferralError(409, 'INVALID_PAYOUT_STATE', 'Only pending payout requests can be reviewed.');
+    }
+
+    if (decision === 'rejected') {
+      const updated = await PayoutRequest.findOneAndUpdate(
+        { _id: payout._id, status: 'pending' },
+        {
+          $set: {
+            status: 'rejected',
+            reviewedBy: new mongoose.Types.ObjectId(adminUserId),
+            reviewedAt: new Date(),
+            rejectionReason:
+              typeof rejectionReason === 'string' && rejectionReason.trim()
+                ? rejectionReason.trim().slice(0, 250)
+                : 'Rejected by Super Admin',
+          },
+        },
+        { new: true, session }
+      );
+      if (!updated) throw new ReferralError(409, 'CONCURRENT_PAYOUT_CONFLICT', 'Payout request state changed.');
+      await CommissionLedger.updateMany(
+        { _id: { $in: payout.ledgerEntryIds }, payoutRequestId: payout._id },
+        { $unset: { payoutRequestId: 1 } },
+        { session }
+      );
+      return { staleRejected: false, payoutRequest: updated };
+    }
+
+    const totals = await computeCurrentPayoutTotals(payout, session);
+    if (totals.isStale || totals.partnerStatus !== 'approved') {
+      const rejected = await PayoutRequest.findOneAndUpdate(
+        { _id: payout._id, status: 'pending' },
+        {
+          $set: {
+            status: 'rejected',
+            reviewedBy: new mongoose.Types.ObjectId(adminUserId),
+            reviewedAt: new Date(),
+            rejectionReason: 'Stale payout totals after refund/clawback or partner status change; submit a new payout request.',
+          },
+        },
+        { new: true, session }
+      );
+      await CommissionLedger.updateMany(
+        { _id: { $in: payout.ledgerEntryIds }, payoutRequestId: payout._id },
+        { $unset: { payoutRequestId: 1 } },
+        { session }
+      );
+      await AuditLog.create(
+        [
+          {
+            userId: adminUserId,
+            entityType: 'PayoutRequest',
+            entityId: payout._id,
+            action: 'payout.stale_rejected_on_review',
+            details: {
+              storedRequested: payout.requestedAmountPaise,
+              currentRequested: totals.currentRequestedPaise,
+              storedNet: payout.netPayablePaise,
+              expectedNet: totals.expectedNetPayablePaise,
+            },
+          },
+        ],
+        { session }
+      ).catch(() => undefined);
+      return { staleRejected: true, payoutRequest: rejected };
+    }
+
+    const approved = await PayoutRequest.findOneAndUpdate(
+      { _id: payout._id, status: 'pending' },
+      {
+        $set: {
+          status: 'approved',
+          reviewedBy: new mongoose.Types.ObjectId(adminUserId),
+          reviewedAt: new Date(),
+        },
+      },
+      { new: true, session }
+    );
+    if (!approved) throw new ReferralError(409, 'CONCURRENT_PAYOUT_CONFLICT', 'Payout request state changed.');
+
+    await CommissionLedger.updateMany(
+      { _id: { $in: payout.ledgerEntryIds }, payoutRequestId: payout._id, status: 'pending' },
+      {
+        $set: {
+          status: 'approved',
+          approvedBy: new mongoose.Types.ObjectId(adminUserId),
+          approvedAt: new Date(),
+        },
+      },
+      { session }
+    );
+
+    return { staleRejected: false, payoutRequest: approved };
+  });
+}
+
+export async function markPartnerPayoutPaid(
+  payoutId: string,
+  adminUserId: string,
+  offPlatformPaidRef: string,
+  paymentNotes?: string
+) {
+  const ref = String(offPlatformPaidRef || '').trim();
+  if (!ref || ref.length < 3) {
+    throw new ReferralError(400, 'INVALID_PAID_REF', 'Valid off-platform paid reference (e.g. UTR/NEFT ref) is required.');
   }
 
-  const clawbackAvailable = Math.max(0, partner.clawbackBalancePaise || 0);
-  const clawbackDeductedPaise = Math.min(requestedAmountPaise, clawbackAvailable);
-  const netPayablePaise = requestedAmountPaise - clawbackDeductedPaise;
-  const entryIds = eligibleEntries.map((e) => e._id);
+  return financialTransaction(async () => {
+    const session = getOptionalSession();
+    const payout = await PayoutRequest.findById(payoutId).session(session ?? null);
+    if (!payout) throw new ReferralError(404, 'PAYOUT_NOT_FOUND', 'Payout request not found.');
+    if (payout.status !== 'approved') {
+      throw new ReferralError(409, 'INVALID_PAYOUT_STATE', 'Payout request must be approved before marking paid.');
+    }
 
-  const payout = await PayoutRequest.create({
-    partnerId: partner._id,
-    requestedAmountPaise,
-    clawbackDeductedPaise,
-    netPayablePaise,
-    ledgerEntryIds: entryIds,
-    status: 'pending',
+    const totals = await computeCurrentPayoutTotals(payout, session);
+    if (totals.isStale || totals.partnerStatus !== 'approved') {
+      const rejected = await PayoutRequest.findOneAndUpdate(
+        { _id: payout._id, status: 'approved' },
+        {
+          $set: {
+            status: 'rejected',
+            reviewedBy: new mongoose.Types.ObjectId(adminUserId),
+            reviewedAt: new Date(),
+            rejectionReason: 'Stale approved payout after refund/clawback; new payout request and approval required.',
+          },
+        },
+        { new: true, session }
+      );
+      await CommissionLedger.updateMany(
+        { _id: { $in: payout.ledgerEntryIds }, payoutRequestId: payout._id },
+        { $unset: { payoutRequestId: 1 } },
+        { session }
+      );
+      await AuditLog.create(
+        [
+          {
+            userId: adminUserId,
+            entityType: 'PayoutRequest',
+            entityId: payout._id,
+            action: 'payout.stale_rejected_on_mark_paid',
+            details: {
+              storedRequested: payout.requestedAmountPaise,
+              currentRequested: totals.currentRequestedPaise,
+              storedNet: payout.netPayablePaise,
+              expectedNet: totals.expectedNetPayablePaise,
+            },
+          },
+        ],
+        { session }
+      ).catch(() => undefined);
+      return { staleRejected: true, payoutRequest: rejected };
+    }
+
+    if (payout.clawbackDeductedPaise > 0) {
+      const clawbackUpdated = await Partner.findOneAndUpdate(
+        { _id: payout.partnerId, clawbackBalancePaise: { $gte: payout.clawbackDeductedPaise } },
+        { $inc: { clawbackBalancePaise: -payout.clawbackDeductedPaise } },
+        { new: true, session }
+      );
+      if (!clawbackUpdated) {
+        throw new ReferralError(409, 'CLAWBACK_BALANCE_CHANGED', 'Partner clawback balance changed; re-approve payout.');
+      }
+    }
+
+    const paid = await PayoutRequest.findOneAndUpdate(
+      { _id: payout._id, status: 'approved' },
+      {
+        $set: {
+          status: 'paid',
+          paidBy: new mongoose.Types.ObjectId(adminUserId),
+          paidAt: new Date(),
+          offPlatformPaidRef: ref.slice(0, 120),
+          paymentNotes: typeof paymentNotes === 'string' ? paymentNotes.trim().slice(0, 250) : undefined,
+        },
+      },
+      { new: true, session }
+    );
+    if (!paid) throw new ReferralError(409, 'CONCURRENT_PAYOUT_CONFLICT', 'Payout request state changed.');
+
+    await CommissionLedger.updateMany(
+      { _id: { $in: payout.ledgerEntryIds }, payoutRequestId: payout._id, status: { $in: ['pending', 'approved'] } },
+      { $set: { status: 'paid', paidAt: paid.paidAt, offPlatformPaidRef: paid.offPlatformPaidRef } },
+      { session }
+    );
+
+    await AuditLog.create(
+      [
+        {
+          userId: adminUserId,
+          entityType: 'PayoutRequest',
+          entityId: paid._id,
+          action: 'payout.marked_paid_off_platform',
+          details: { offPlatformPaidRef: paid.offPlatformPaidRef, netPayablePaise: paid.netPayablePaise },
+        },
+      ],
+      { session }
+    ).catch(() => undefined);
+
+    return { staleRejected: false, payoutRequest: paid };
   });
-
-  await CommissionLedger.updateMany(
-    { _id: { $in: entryIds } },
-    { $set: { payoutRequestId: payout._id } }
-  );
-
-  return payout;
 }
