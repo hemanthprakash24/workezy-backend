@@ -475,5 +475,24 @@ export async function generateDailyLeadershipReports(agencyId: string, requested
     { upsert: true, new: true }
   );
 
+  // Deliver EOD synthesis to owner/lead inbox (deduplicated per recipient & date)
+  const recipients = employees.filter((e) => ['owner', 'admin', 'lead', 'manager'].includes(e.portalRole));
+  for (const rec of recipients.slice(0, 5)) {
+    const uid = String(rec.userId);
+    await upsertLeadershipThread({
+      agencyId,
+      employeeUserId: uid,
+      date,
+      topic: 'general',
+      sourceChef: 'ai_ceo',
+      dedupKey: `eod_synthesis:${uid}:${date}`,
+      question:
+        `Daily EOD Synthesis (${date}): Verified revenue ₹${(revenue.netVerifiedRevenuePaise / 100).toLocaleString('en-IN')} ` +
+        `(Booked ₹${(revenue.bookedPaise / 100).toLocaleString('en-IN')}, Invoiced ₹${(revenue.invoicedPaise / 100).toLocaleString('en-IN')}). ` +
+        `Sales: ${aiCsoSummary.totalCalls} calls, ${aiCsoSummary.totalUniqueConnects} unique connects, ${aiCsoSummary.totalConversions} conversions. ` +
+        `Ops tasks: ${aiCeoSummary.operationsSummary.domainTasksCompleted}. Escalations: ${escalations.length}.`,
+    });
+  }
+
   return { aiCsoReport, aiCeoReport };
 }

@@ -31,6 +31,7 @@ import aiCeoRoutes from './routes/aiCeo.routes.js';
 import aiChiefSalesRoutes from './routes/aiChiefSales.routes.js';
 import workPortalRoutes from './routes/workPortal.routes.js';
 import { startAiCsoScheduler } from './services/aiChiefSales.js';
+import { startWorkPortalScheduler, stopWorkPortalScheduler } from './services/workSchedulerService.js';
 import { startCyberHybridScheduler } from './services/cyberHybridLaunch.js';
 import cyberShield from './routes/cyberShield.routes.js';
 import workezzyPackagesRoutes from './routes/workezzyPackages.routes.js';
@@ -287,6 +288,7 @@ async function startServer() {
         console.log('[Workessy Server] Initializing background processing queues...');
         await BackgroundProcessingEngine.initialize();
         startAiCsoScheduler();
+        startWorkPortalScheduler();
         console.log('[Workessy Server] Background processing engine initialized.');
       } catch (initErr: any) {
         console.error('[Workessy Server] Post-bind initialization warning:', sanitizeMongoError(initErr));
@@ -297,6 +299,7 @@ async function startServer() {
   const gracefulShutdown = (signal: string) => {
     console.log(`[Workessy Server] Received ${signal}. Shutting down gracefully...`);
     stopQualityWorker();
+    stopWorkPortalScheduler();
     BackgroundProcessingEngine.stop();
     UpstashRedisService.shutdown();
     clearInterval(reviews);

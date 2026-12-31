@@ -273,12 +273,46 @@ export async function getOrCreateOrgConfig(agencyId: string) {
   return cfg;
 }
 
-export async function ensureWorkEmployeeForUser(agencyId: string, userId: string): Promise<IWorkEmployee | null> {
-  const existing = await WorkEmployee.findOne({ agencyId, userId });
-  if (existing) return existing;
+export async function assertSameTenantUser(agencyId: string, userId: string, label = 'User'): Promise<mongoose.Types.ObjectId> {
+  if (!mongoose.Types.ObjectId.isValid(userId)) {
+    throw new WorkPortalError(`Invalid ${label} identifier.`, 400, 'INVALID_REFERENCE_ID');
+  }
+  const user = await User.findOne({ _id: userId, agencyId, status: 'active' }).select('_id').lean();
+  if (!user) {
+    throw new WorkPortalError(`${label} does not belong to this organization or is inactive.`, 403, 'CROSS_TENANT_REFERENCE');
+  }
+  return new mongoose.Types.ObjectId(userId);
+}
 
+export function assertCanGrantPortalRole(inviterRole: PortalRole, targetRole: PortalRole) {
+  if (targetRole === 'owner') {
+    throw new WorkPortalError('Cannot invite or grant owner role.', 403, 'ROLE_ESCALATION_FORBIDDEN');
+  }
+  const allowedByRole: Record<PortalRole, PortalRole[]> = {
+    owner: ['admin', 'hr', 'manager', 'lead', 'employee'],
+    admin: ['hr', 'manager', 'lead', 'employee'],
+    hr: ['manager', 'lead', 'employee'],
+    manager: [],
+    lead: [],
+    employee: [],
+  };
+  if (!allowedByRole[inviterRole]?.includes(targetRole)) {
+    throw new WorkPortalError(
+      `Role ${inviterRole} is not permitted to grant ${targetRole}.`,
+      403,
+      'ROLE_ESCALATION_FORBIDDEN'
+    );
+  }
+}
+
+export async function ensureWorkEmployeeForUser(agencyId: string, userId: string): Promise<IWorkEmployee | null> {
   const user = await User.findOne({ _id: userId, agencyId, status: 'active' }).lean();
   if (!user) return null;
+
+  const existing = await WorkEmployee.findOne({ agencyId, userId });
+  if (existing) {
+    return existing.status === 'active' ? existing : null;
+  }
 
   const org = await Organization.findOne({ agencyId }).lean();
   const isOwner =
@@ -362,8 +396,19 @@ export async function upsertOrgConfig(
   if (input.shiftEnd) cfg.shiftEnd = input.shiftEnd;
   if (input.eodReviewTime) cfg.eodReviewTime = input.eodReviewTime;
   if (Array.isArray(input.holidays)) cfg.holidays = input.holidays;
-  if (Array.isArray(input.departments)) cfg.departments = input.departments;
-  if (Array.isArray(input.teams)) cfg.teams = input.teams;
+  if (Array.isArray(input.departments)) {
+    for (const d of input.departments) {
+      if (d?.headUserId) await assertSameTenantUser(agencyId, String(d.headUserId), 'Department head');
+    }
+    cfg.departments = input.departments;
+  }
+  if (Array.isArray(input.teams)) {
+    for (const t of input.teams) {
+      if (t?.leadUserId) await assertSameTenantUser(agencyId, String(t.leadUserId), 'Team lead');
+      if (t?.managerUserId) await assertSameTenantUser(agencyId, String(t.managerUserId), 'Team manager');
+    }
+    cfg.teams = input.teams;
+  }
   if (Array.isArray(input.positions)) cfg.positions = input.positions;
   if (Array.isArray(input.kpiTemplates)) cfg.kpiTemplates = input.kpiTemplates;
   if (Array.isArray(input.leaveTypes)) cfg.leaveTypes = input.leaveTypes;
@@ -371,9 +416,19 @@ export async function upsertOrgConfig(
     if (input.defaultLeaveApprovalChain.length < 1 || input.defaultLeaveApprovalChain.length > 3) {
       throw new WorkPortalError('Approval chain must have 1 to 3 levels.', 400, 'INVALID_APPROVAL_CHAIN');
     }
+    for (const step of input.defaultLeaveApprovalChain) {
+      if (step?.specificUserId) await assertSameTenantUser(agencyId, String(step.specificUserId), 'Approval step user');
+      if (step?.delegateUserId) await assertSameTenantUser(agencyId, String(step.delegateUserId), 'Approval delegate user');
+    }
     cfg.defaultLeaveApprovalChain = input.defaultLeaveApprovalChain;
   }
   if (Array.isArray(input.departmentApprovalChains)) {
+    for (const dc of input.departmentApprovalChains) {
+      for (const step of dc?.chain || []) {
+        if (step?.specificUserId) await assertSameTenantUser(agencyId, String(step.specificUserId), 'Department approval user');
+        if (step?.delegateUserId) await assertSameTenantUser(agencyId, String(step.delegateUserId), 'Department approval delegate');
+      }
+    }
     cfg.departmentApprovalChains = input.departmentApprovalChains;
   }
 
@@ -395,6 +450,7 @@ function digestToken(token: string): string {
 export async function inviteWorkEmployee(params: {
   agencyId: string;
   invitedByUserId: string;
+  inviterPortalRole?: PortalRole;
   email: string;
   fullName: string;
   portalRole?: PortalRole;
@@ -404,6 +460,7 @@ export async function inviteWorkEmployee(params: {
   positionTitle?: string;
   reportingLeadUserId?: string;
   managerUserId?: string;
+  delegateApproverUserId?: string;
   kpiTemplateKey?: string;
   isSalesRole?: boolean;
   monthlyRevenueTargetPaise?: number;
@@ -412,6 +469,35 @@ export async function inviteWorkEmployee(params: {
   const email = params.email.toLowerCase().trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new WorkPortalError('Valid work email is required.', 400, 'INVALID_EMAIL');
+  }
+
+  const targetRole: PortalRole = params.portalRole || 'employee';
+  if (params.inviterPortalRole) {
+    assertCanGrantPortalRole(params.inviterPortalRole, targetRole);
+  } else if (targetRole === 'owner') {
+    throw new WorkPortalError('Cannot invite or grant owner role.', 403, 'ROLE_ESCALATION_FORBIDDEN');
+  }
+
+  // Validate all referenced users belong to the SAME tenant
+  const validatedLeadId = params.reportingLeadUserId
+    ? await assertSameTenantUser(params.agencyId, params.reportingLeadUserId, 'Reporting lead')
+    : null;
+  const validatedManagerId = params.managerUserId
+    ? await assertSameTenantUser(params.agencyId, params.managerUserId, 'Manager')
+    : null;
+  const validatedDelegateId = params.delegateApproverUserId
+    ? await assertSameTenantUser(params.agencyId, params.delegateApproverUserId, 'Delegate approver')
+    : null;
+
+  const cfgForValidation = await getOrCreateOrgConfig(params.agencyId);
+  if (params.departmentId && cfgForValidation.departments.length > 0 && !cfgForValidation.departments.some((d) => d.id === params.departmentId)) {
+    throw new WorkPortalError('Department does not exist in this organization.', 400, 'INVALID_DEPARTMENT');
+  }
+  if (params.teamId && cfgForValidation.teams.length > 0 && !cfgForValidation.teams.some((t) => t.id === params.teamId)) {
+    throw new WorkPortalError('Team does not exist in this organization.', 400, 'INVALID_TEAM');
+  }
+  if (params.positionId && cfgForValidation.positions.length > 0 && !cfgForValidation.positions.some((p) => p.id === params.positionId)) {
+    throw new WorkPortalError('Position does not exist in this organization.', 400, 'INVALID_POSITION');
   }
 
   // Check if user already exists in THIS agency -> integrate seamlessly without duplicate identity!
@@ -424,7 +510,7 @@ export async function inviteWorkEmployee(params: {
     if (existingEmployee) {
       throw new WorkPortalError('This employee is already in the Work Portal.', 409, 'ALREADY_MEMBER');
     }
-    const cfg = await getOrCreateOrgConfig(params.agencyId);
+    const cfg = cfgForValidation;
     const tpl =
       cfg.kpiTemplates.find((t) => t.key === params.kpiTemplateKey) ||
       INDUSTRY_KPI_TEMPLATES[cfg.industryPreset] ||
@@ -437,13 +523,14 @@ export async function inviteWorkEmployee(params: {
       userId: existingUser._id,
       email,
       fullName: params.fullName.trim() || existingUser.fullName,
-      portalRole: params.portalRole || 'employee',
+      portalRole: targetRole,
       departmentId: params.departmentId,
       teamId: params.teamId,
       positionId: params.positionId,
       positionTitle: params.positionTitle || 'Team Member',
-      reportingLeadUserId: params.reportingLeadUserId ? new mongoose.Types.ObjectId(params.reportingLeadUserId) : null,
-      managerUserId: params.managerUserId ? new mongoose.Types.ObjectId(params.managerUserId) : null,
+      reportingLeadUserId: validatedLeadId,
+      managerUserId: validatedManagerId,
+      delegateApproverUserId: validatedDelegateId,
       kpiTemplateKey: tpl.key,
       isSalesRole: params.isSalesRole ?? tpl.isSalesRole,
       monthlyRevenueTargetPaise: params.monthlyRevenueTargetPaise ?? 0,
@@ -470,13 +557,13 @@ export async function inviteWorkEmployee(params: {
     agencyId: params.agencyId,
     email,
     fullName: params.fullName.trim(),
-    portalRole: params.portalRole || 'employee',
+    portalRole: targetRole,
     departmentId: params.departmentId,
     teamId: params.teamId,
     positionId: params.positionId,
     positionTitle: (params.positionTitle || 'Team Member').trim(),
-    reportingLeadUserId: params.reportingLeadUserId ? new mongoose.Types.ObjectId(params.reportingLeadUserId) : null,
-    managerUserId: params.managerUserId ? new mongoose.Types.ObjectId(params.managerUserId) : null,
+    reportingLeadUserId: validatedLeadId,
+    managerUserId: validatedManagerId,
     kpiTemplateKey: params.kpiTemplateKey,
     isSalesRole: Boolean(params.isSalesRole),
     monthlyRevenueTargetPaise: params.monthlyRevenueTargetPaise || 0,

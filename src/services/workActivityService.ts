@@ -143,8 +143,19 @@ export async function recordActivityEvent(
       photoMimeType?: string;
       photoSizeBytes?: number;
     };
-  }
+  },
+  options?: { allowVerifiedCollection?: boolean }
 ) {
+  if (
+    !options?.allowVerifiedCollection &&
+    (input.collectionStage === 'payment_verified' || input.collectionStage === 'refunded')
+  ) {
+    throw new WorkPortalError(
+      'Payment-verified collections and refunds cannot be self-reported. Use owner/finance reconciliation.',
+      403,
+      'REVENUE_RECONCILIATION_RESTRICTED'
+    );
+  }
   const cfg = await getOrCreateOrgConfig(agencyId);
   const date = input.date || getTenantDateString(cfg.timezone);
   const idempotencyKey = (input.idempotencyKey || '').trim();
@@ -259,6 +270,59 @@ export async function recordActivityEvent(
     fieldEvidence: validatedFieldEvidence,
   });
 
+  return { event: created.toObject(), deduplicated: false };
+}
+
+export async function reconcileCollectionEvent(
+  agencyId: string,
+  actorUserId: string,
+  sourceEventId: string,
+  input: {
+    collectionStage: 'payment_verified' | 'refunded';
+    valuePaise?: number;
+    referenceNote?: string;
+    idempotencyKey?: string;
+  }
+) {
+  if (!mongoose.Types.ObjectId.isValid(sourceEventId)) {
+    throw new WorkPortalError('Invalid source eventId.', 400, 'INVALID_EVENT_ID');
+  }
+  const source = await WorkActivityEvent.findOne({ _id: sourceEventId, agencyId }).lean();
+  if (!source) {
+    throw new WorkPortalError('Activity event not found in this organization.', 404, 'EVENT_NOT_FOUND');
+  }
+  const idemKey =
+    (input.idempotencyKey || '').trim() || `reconcile:${sourceEventId}:${input.collectionStage}`;
+  const existing = await WorkActivityEvent.findOne({ agencyId, idempotencyKey: idemKey }).lean();
+  if (existing) return { event: existing, deduplicated: true };
+
+  const cfg = await getOrCreateOrgConfig(agencyId);
+  const date = source.date || getTenantDateString(cfg.timezone);
+  const valuePaise = Math.max(
+    0,
+    Math.round(Number(input.valuePaise !== undefined ? input.valuePaise : source.valuePaise || 0))
+  );
+
+  const created = await WorkActivityEvent.create({
+    agencyId,
+    employeeUserId: source.employeeUserId,
+    date,
+    idempotencyKey: idemKey,
+    eventType: 'collection_event',
+    leadId: source.leadId,
+    customerName: source.customerName,
+    companyName: source.companyName,
+    contactNumber: source.contactNumber,
+    occurredAt: new Date(),
+    channel: 'internal',
+    response: input.referenceNote || `Reconciled by owner/admin from ${sourceEventId}`,
+    stage: source.stage,
+    outcome: source.outcome,
+    conversionType: source.conversionType,
+    collectionStage: input.collectionStage,
+    valuePaise,
+    notes: `Reconciled by ${actorUserId}: ${input.referenceNote || ''}`.trim(),
+  });
   return { event: created.toObject(), deduplicated: false };
 }
 

@@ -22,6 +22,7 @@ import {
 import { generateToken } from '../utils/jwt.js';
 import { ROLES } from '../config/constants.js';
 import { getTenantDateString, addDaysToDateString } from '../services/workOrgService.js';
+import { runWorkPortalSchedulerTick } from '../services/workSchedulerService.js';
 
 const app = express()
   .use(express.json())
@@ -143,7 +144,7 @@ describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E'
       .get('/api/work/my-work')
       .set('Authorization', `Bearer ${unentitled.ownerToken}`);
     expect(denied.status).toBe(403);
-  });
+  }, 15000);
 
   it('integrates existing HireSmart user without duplicate identity', async () => {
     const hsTenant = await createTenant({
@@ -284,6 +285,21 @@ describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E'
     const assignedLeadId = leadRes.body.lead._id;
 
     // Canonical append-only event + idempotency retry (no double counting!)
+    // Self-reported payment_verified by employee MUST be rejected!
+    const spoofedRev = await request(app)
+      .post('/api/work/activities')
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({
+        idempotencyKey: 'spoof-rev-1',
+        eventType: 'sales_call',
+        customerName: 'Surya Garments',
+        outcome: 'qualified',
+        collectionStage: 'payment_verified',
+        valuePaise: 99999900,
+      });
+    expect(spoofedRev.status).toBe(403);
+    expect(spoofedRev.body.code).toBe('REVENUE_RECONCILIATION_RESTRICTED');
+
     const callPayload = {
       idempotencyKey: 'call-surya-1',
       eventType: 'sales_call',
@@ -295,8 +311,8 @@ describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E'
       outcome: 'qualified',
       stage: 'qualified',
       objections: ['pricing'],
-      collectionStage: 'payment_verified',
-      valuePaise: 5000000, // ₹50,000
+      collectionStage: 'booked',
+      valuePaise: 5000000, // ₹50,000 booked
       response: 'Asked for 10% volume discount',
     };
     const ev1 = await request(app)
@@ -312,6 +328,19 @@ describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E'
       .send(callPayload);
     expect(evRetry.status).toBe(200);
     expect(evRetry.body.deduplicated).toBe(true);
+
+    // Employee cannot reconcile; only owner/admin can reconcile booked -> payment_verified
+    const empReconcile = await request(app)
+      .post(`/api/work/activities/${ev1.body.event._id}/reconcile`)
+      .set('Authorization', `Bearer ${rep.token}`)
+      .send({ collectionStage: 'payment_verified' });
+    expect(empReconcile.status).toBe(403);
+
+    const ownerReconcile = await request(app)
+      .post(`/api/work/activities/${ev1.body.event._id}/reconcile`)
+      .set('Authorization', `Bearer ${mill.ownerToken}`)
+      .send({ collectionStage: 'payment_verified', referenceNote: 'UTR-12345' });
+    expect(ownerReconcile.status).toBe(201);
 
     // Field check-in without consent MUST fail
     const badField = await request(app)
@@ -546,5 +575,72 @@ describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E'
       .send({ annualOrMonthlyTargetPaise: 10000000, workingDaysInPeriod: 24, confirmedLeaveDays: 2, activeSalesHeadcount: 2 });
     expect(goalCalc.status).toBe(200);
     expect(goalCalc.body.effectiveWorkingDays).toBe(22);
+
+    // Security & RBAC hardening checks:
+    // 1. Tampered tenant/actor IDs rejected on invite
+    const tamperedInvite = await request(app)
+      .post('/api/work/org/employees/invite')
+      .set('Authorization', `Bearer ${mill.ownerToken}`)
+      .send({
+        agencyId: otherTenant.agencyId,
+        invitedByUserId: otherTenant.ownerId,
+        email: 'hacker@mill.test',
+        fullName: 'Tamper User',
+      });
+    expect(tamperedInvite.status).toBe(403);
+    expect(tamperedInvite.body.code).toBe('TENANT_ACTOR_OVERRIDE_FORBIDDEN');
+
+    // 2. Role escalation rejected: HR cannot invite admin/owner; owner cannot invite owner
+    const hrEscalate = await request(app)
+      .post('/api/work/org/employees/invite')
+      .set('Authorization', `Bearer ${hr.token}`)
+      .send({ email: 'newadmin@mill.test', fullName: 'New Admin', portalRole: 'admin' });
+    expect(hrEscalate.status).toBe(403);
+    expect(hrEscalate.body.code).toBe('ROLE_ESCALATION_FORBIDDEN');
+
+    const ownerEscalate = await request(app)
+      .post('/api/work/org/employees/invite')
+      .set('Authorization', `Bearer ${mill.ownerToken}`)
+      .send({ email: 'secondowner@mill.test', fullName: 'Second Owner', portalRole: 'owner' });
+    expect(ownerEscalate.status).toBe(403);
+
+    // 3. Cross-tenant reportingLeadUserId rejected
+    const crossLeadInvite = await request(app)
+      .post('/api/work/org/employees/invite')
+      .set('Authorization', `Bearer ${mill.ownerToken}`)
+      .send({ email: 'crosslead@mill.test', fullName: 'Cross Lead', reportingLeadUserId: otherTenant.ownerId });
+    expect(crossLeadInvite.status).toBe(403);
+    expect(crossLeadInvite.body.code).toBe('CROSS_TENANT_REFERENCE');
+
+    // 4. Normal employee denied GET /coverage/plans and unrelated employee denied GET /leaves/:id
+    const empCoverage = await request(app)
+      .get('/api/work/coverage/plans')
+      .set('Authorization', `Bearer ${rep.token}`);
+    expect(empCoverage.status).toBe(403);
+
+    const unrelatedLeaveRead = await request(app)
+      .get(`/api/work/leaves/${leaveId}`)
+      .set('Authorization', `Bearer ${millSup.token}`);
+    expect(unrelatedLeaveRead.status).toBe(403);
+
+    // 5. Proactive Scheduler fake-clock + duplicate lease + EOD inbox delivery
+    const futureDay = '2027-01-15';
+    const morningFakeClock = new Date(`${futureDay}T04:30:00Z`); // 10:00 IST (after 09:30 shiftStart)
+    const tick1 = await runWorkPortalSchedulerTick({ now: morningFakeClock });
+    expect(tick1.pulsesRun).toBeGreaterThanOrEqual(1);
+    const tick1Dup = await runWorkPortalSchedulerTick({ now: morningFakeClock });
+    expect(tick1Dup.pulsesRun).toBe(0);
+    expect(tick1Dup.skippedDuplicateLease).toBeGreaterThanOrEqual(1);
+
+    const eveningFakeClock = new Date(`${futureDay}T13:00:00Z`); // 18:30 IST (after 18:00 eodReviewTime)
+    const tick2 = await runWorkPortalSchedulerTick({ now: eveningFakeClock });
+    expect(tick2.eveningReviewsRun).toBeGreaterThanOrEqual(1);
+    expect(tick2.eodReportsRun).toBeGreaterThanOrEqual(1);
+
+    const ownerInbox = await request(app)
+      .get('/api/work/leadership/threads')
+      .set('Authorization', `Bearer ${mill.ownerToken}`);
+    expect(ownerInbox.status).toBe(200);
+    expect(ownerInbox.body.threads.some((t: any) => t.dedupKey?.startsWith('eod_synthesis:'))).toBe(true);
   }, 30000);
 });

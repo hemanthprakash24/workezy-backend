@@ -11,7 +11,9 @@ import {
 } from '../models/WorkPortal.js';
 import {
   addDaysToDateString,
+  assertSameTenantUser,
   getOrCreateOrgConfig,
+  getSubordinateUserIds,
   getTenantDateString,
   WorkPortalError,
 } from './workOrgService.js';
@@ -447,13 +449,36 @@ export async function getMorningLeaveBrief(agencyId: string, viewerUserId: strin
   ]);
 
   const viewerRole = viewerEmp?.portalRole || 'employee';
+  let scopedUserIds: Set<string> | null = null;
+  if (!['owner', 'admin', 'hr'].includes(viewerRole)) {
+    if (['manager', 'lead'].includes(viewerRole)) {
+      const subs = await getSubordinateUserIds(agencyId, viewerUserId);
+      scopedUserIds = new Set([String(viewerUserId), ...Array.from(subs)]);
+    } else {
+      scopedUserIds = new Set([String(viewerUserId)]);
+    }
+  }
+
+  const scopedEmployees = scopedUserIds
+    ? allEmployees.filter((e) => scopedUserIds!.has(String(e.userId)))
+    : allEmployees;
   const empNameMap = new Map(allEmployees.map((e) => [String(e.userId), e.fullName]));
   const onLeaveUserIds = new Set(todayApproved.map((l) => String(l.employeeUserId)));
-  const availableStaff = allEmployees.filter((e) => !onLeaveUserIds.has(String(e.userId)));
+  const availableStaff = scopedEmployees.filter((e) => !onLeaveUserIds.has(String(e.userId)));
+
+  const scopedTodayApproved = scopedUserIds
+    ? todayApproved.filter((l) => scopedUserIds!.has(String(l.employeeUserId)))
+    : todayApproved;
+  const scopedTodayPending = scopedUserIds
+    ? todayPending.filter((l) => scopedUserIds!.has(String(l.employeeUserId)))
+    : todayPending;
+  const scopedFutureLeaves = scopedUserIds
+    ? futureLeaves.filter((l) => scopedUserIds!.has(String(l.employeeUserId)))
+    : futureLeaves;
 
   const myPendingApprovals = pendingForApprover
     .filter((req) => {
-      if (['owner', 'hr'].includes(viewerRole)) return String(req.employeeUserId) !== String(viewerUserId);
+      if (['owner', 'hr', 'admin'].includes(viewerRole)) return String(req.employeeUserId) !== String(viewerUserId);
       const step = req.approvalChain[req.currentStep - 1];
       return (
         step &&
@@ -469,9 +494,9 @@ export async function getMorningLeaveBrief(agencyId: string, viewerUserId: strin
 
   return {
     date: today,
-    totalActiveStaff: allEmployees.length,
+    totalActiveStaff: scopedEmployees.length,
     availableStaffCount: availableStaff.length,
-    onLeaveToday: todayApproved.map((l) => ({
+    onLeaveToday: scopedTodayApproved.map((l) => ({
       leaveRequestId: String(l._id),
       employeeUserId: String(l.employeeUserId),
       employeeName: empNameMap.get(String(l.employeeUserId)) || 'Employee',
@@ -479,7 +504,7 @@ export async function getMorningLeaveBrief(agencyId: string, viewerUserId: strin
       leaveTypeKey: l.leaveTypeKey,
       isSensitiveMedical: Boolean(l.isSensitiveMedical),
     })),
-    pendingRisksToday: todayPending.map((l) => ({
+    pendingRisksToday: scopedTodayPending.map((l) => ({
       leaveRequestId: String(l._id),
       employeeUserId: String(l.employeeUserId),
       employeeName: empNameMap.get(String(l.employeeUserId)) || 'Employee',
@@ -493,7 +518,7 @@ export async function getMorningLeaveBrief(agencyId: string, viewerUserId: strin
       departmentId: e.departmentId,
     })),
     myPendingApprovals,
-    futureCalendar: futureLeaves.map((l) => ({
+    futureCalendar: scopedFutureLeaves.map((l) => ({
       ...sanitizeLeaveForViewer(l, viewerUserId, viewerRole),
       employeeName: empNameMap.get(String(l.employeeUserId)) || 'Employee',
     })),
@@ -680,22 +705,35 @@ export async function confirmOrEditCoveragePlan(
     throw new WorkPortalError('Coverage plan not found.', 404, 'COVERAGE_PLAN_NOT_FOUND');
   }
 
+  const actorEmp = await WorkEmployee.findOne({ agencyId, userId: actorUserId, status: 'active' }).lean();
+  const actorRole = actorEmp?.portalRole || 'employee';
+  const isOrgWide = ['owner', 'admin', 'hr'].includes(actorRole);
+  const scopedSubs = isOrgWide ? null : await getSubordinateUserIds(agencyId, actorUserId);
+
   if (Array.isArray(input.leadReassignments)) {
     for (const r of input.leadReassignments) {
-      if (!mongoose.Types.ObjectId.isValid(r.leadId) || !mongoose.Types.ObjectId.isValid(r.reassignedToUserId)) continue;
+      if (!mongoose.Types.ObjectId.isValid(r.leadId) || !mongoose.Types.ObjectId.isValid(r.reassignedToUserId)) {
+        throw new WorkPortalError('Invalid leadId or reassignedToUserId.', 400, 'INVALID_REASSIGNMENT');
+      }
+      await assertSameTenantUser(agencyId, r.reassignedToUserId, 'Reassigned teammate');
+      const item = plan.affectedLeads.find((al) => String(al.leadId) === String(r.leadId));
+      if (!item) {
+        throw new WorkPortalError('Lead is not part of this coverage plan.', 400, 'LEAD_NOT_IN_PLAN');
+      }
+      if (!isOrgWide && scopedSubs && !scopedSubs.has(String(item.fromUserId))) {
+        throw new WorkPortalError('Forbidden: Lead is outside your reporting scope.', 403, 'OUTSIDE_REPORTING_SCOPE');
+      }
       await AiCsoLead.updateOne(
         { _id: r.leadId, agencyId },
         { $set: { assignedToUserId: new mongoose.Types.ObjectId(r.reassignedToUserId) } }
       );
-      const item = plan.affectedLeads.find((al) => String(al.leadId) === String(r.leadId));
-      if (item) {
-        item.reassignedToUserId = new mongoose.Types.ObjectId(r.reassignedToUserId);
-        item.status = 'edited';
-      }
+      item.reassignedToUserId = new mongoose.Types.ObjectId(r.reassignedToUserId);
+      item.status = 'edited';
     }
   } else {
-    // Confirm all suggested reassignments
+    // Confirm all suggested reassignments within actor's scope
     for (const item of plan.affectedLeads) {
+      if (!isOrgWide && scopedSubs && !scopedSubs.has(String(item.fromUserId))) continue;
       if (item.suggestedToUserId) {
         await AiCsoLead.updateOne(
           { _id: item.leadId, agencyId },
