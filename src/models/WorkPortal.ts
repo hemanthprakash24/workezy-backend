@@ -54,6 +54,7 @@ export interface IWorkOrganizationConfig extends Document {
   shiftStart: string;
   shiftEnd: string;
   eodReviewTime: string;
+  pulseIntervalMinutes?: number;
   holidays: Array<{ date: string; name: string }>;
   departments: Array<{
     id: string;
@@ -118,6 +119,7 @@ const WorkOrganizationConfigSchema = new Schema<IWorkOrganizationConfig>(
     shiftStart: { type: String, default: '09:30' },
     shiftEnd: { type: String, default: '18:30' },
     eodReviewTime: { type: String, default: '18:00' },
+    pulseIntervalMinutes: { type: Number, default: 120, min: 15, max: 480 },
     holidays: {
       type: [{ _id: false, date: { type: String, required: true }, name: { type: String, required: true } }],
       default: [],
@@ -809,9 +811,10 @@ export const WorkDailyLeadershipReport =
 
 export interface IWorkSchedulerState extends Document {
   key: string;
-  agencyId: mongoose.Types.ObjectId;
+  agencyId?: mongoose.Types.ObjectId;
   jobType: string;
   targetDate: string;
+  cursorId?: string | null;
   status: 'completed' | 'failed';
   runsCount: number;
   lastRunAt: Date;
@@ -821,9 +824,10 @@ export interface IWorkSchedulerState extends Document {
 const WorkSchedulerStateSchema = new Schema<IWorkSchedulerState>(
   {
     key: { type: String, required: true, unique: true },
-    agencyId: { type: Schema.Types.ObjectId, ref: 'Agency', required: true, index: true },
+    agencyId: { type: Schema.Types.ObjectId, ref: 'Agency', index: true },
     jobType: { type: String, required: true },
     targetDate: { type: String, required: true },
+    cursorId: { type: String, default: null },
     status: { type: String, enum: ['completed', 'failed'], default: 'completed' },
     runsCount: { type: Number, default: 1 },
     lastRunAt: { type: Date, default: Date.now },

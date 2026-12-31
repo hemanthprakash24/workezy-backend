@@ -4,6 +4,8 @@ export interface IJobExecutionLock extends Document {
   jobName: string;
   executionKey: string; // e.g. "wallet_expiry_2026-11-26" or "job_assist_2026-11-26T04:00"
   status: 'running' | 'completed' | 'failed';
+  ownerId?: string;
+  attempt?: number;
   startedAt: Date;
   completedAt?: Date;
   result?: Record<string, any>;
@@ -28,6 +30,13 @@ const JobExecutionLockSchema = new Schema<IJobExecutionLock>(
       type: String,
       enum: ['running', 'completed', 'failed'],
       default: 'running',
+    },
+    ownerId: {
+      type: String,
+    },
+    attempt: {
+      type: Number,
+      default: 1,
     },
     startedAt: {
       type: Date,

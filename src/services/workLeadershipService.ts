@@ -88,7 +88,8 @@ async function upsertLeadershipThread(params: {
 export async function runProactiveSalesLeadershipPulse(
   agencyId: string,
   requestedDate?: string,
-  isRecovery = false
+  isRecovery = false,
+  options?: { elapsedRatio?: number; isMorningGrace?: boolean; bucket?: number }
 ) {
   const cfg = await getOrCreateOrgConfig(agencyId);
   const date = requestedDate || getTenantDateString(cfg.timezone);
@@ -208,10 +209,13 @@ export async function runProactiveSalesLeadershipPulse(
       if (res.created) threadsCreated.push(res.thread);
     }
 
-    // 4. Morning plan check / Target gap & objective escalation
+    // 4. Morning plan check / Time-proportional Target gap & objective escalation
+    const elapsedRatio = Math.min(1, Math.max(0.1, options?.elapsedRatio ?? 1));
+    const isMorningGrace = Boolean(options?.isMorningGrace);
     const primaryTarget = emp.isSalesRole
       ? emp.dailyTargets?.calls_made || emp.dailyTargets?.student_calls || emp.dailyTargets?.field_visits || 10
       : emp.dailyTargets?.tasks_completed || emp.dailyTargets?.production_kg || 3;
+    const expectedByNow = Math.max(1, Math.floor(primaryTarget * elapsedRatio));
     const primaryActual = emp.isSalesRole
       ? verified.attempts + verified.fieldCheckIns
       : verified.domainTasksCompleted;
@@ -230,7 +234,7 @@ export async function runProactiveSalesLeadershipPulse(
           `. Keep sharing what worked with your team!`,
       });
       if (res.created) threadsCreated.push(res.thread);
-    } else if (!morningPlan && emp.portalRole !== 'owner') {
+    } else if (!isMorningGrace && !morningPlan && emp.portalRole !== 'owner') {
       const res = await upsertLeadershipThread({
         agencyId,
         employeeUserId: uid,
@@ -243,7 +247,7 @@ export async function runProactiveSalesLeadershipPulse(
           `What are your top 3 priorities and expected outcomes today?`,
       });
       if (res.created) threadsCreated.push(res.thread);
-    } else if (priorOpenThreads >= 2 && primaryActual < Math.ceil(primaryTarget * 0.5)) {
+    } else if (!isMorningGrace && elapsedRatio >= 0.5 && priorOpenThreads >= 2 && primaryActual < Math.ceil(expectedByNow * 0.5)) {
       // Objective repeated gap -> escalate to Lead, AI CEO, and Owner with constructive suggestion (NO firing/trait scoring)
       const res = await upsertLeadershipThread({
         agencyId,

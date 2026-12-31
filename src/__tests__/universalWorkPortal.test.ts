@@ -17,12 +17,18 @@ import {
   WorkEmployee,
   WorkLeadershipThread,
   WorkLeaveRequest,
+  WorkOrganizationConfig,
   WorkSchedulerState,
 } from '../models/WorkPortal.js';
+import { JobExecutionLock } from '../models/JobExecutionLock.js';
 import { generateToken } from '../utils/jwt.js';
 import { ROLES } from '../config/constants.js';
 import { getTenantDateString, addDaysToDateString } from '../services/workOrgService.js';
-import { runWorkPortalSchedulerTick } from '../services/workSchedulerService.js';
+import {
+  acquireJobLease,
+  completeJobLease,
+  runWorkPortalSchedulerTick,
+} from '../services/workSchedulerService.js';
 
 const app = express()
   .use(express.json())
@@ -623,24 +629,114 @@ describe('Workezzy Universal Employee Work Portal & Proactive AI Leadership E2E'
       .set('Authorization', `Bearer ${millSup.token}`);
     expect(unrelatedLeaveRead.status).toBe(403);
 
-    // 5. Proactive Scheduler fake-clock + duplicate lease + EOD inbox delivery
-    const futureDay = '2027-01-15';
-    const morningFakeClock = new Date(`${futureDay}T04:30:00Z`); // 10:00 IST (after 09:30 shiftStart)
-    const tick1 = await runWorkPortalSchedulerTick({ now: morningFakeClock });
-    expect(tick1.pulsesRun).toBeGreaterThanOrEqual(1);
-    const tick1Dup = await runWorkPortalSchedulerTick({ now: morningFakeClock });
-    expect(tick1Dup.pulsesRun).toBe(0);
-    expect(tick1Dup.skippedDuplicateLease).toBeGreaterThanOrEqual(1);
+    // 5. Proactive Scheduler fake-clock + duplicate lease + EOD inbox delivery + intraday buckets
+    const futureDay = '2027-01-15'; // Friday
+    const morningGraceClock = new Date(`${futureDay}T04:15:00Z`); // 09:45 IST (15m into shift -> morning grace)
+    const tickGrace = await runWorkPortalSchedulerTick({ now: morningGraceClock });
+    expect(tickGrace.pulsesRun).toBeGreaterThanOrEqual(1);
+
+    const middayClock = new Date(`${futureDay}T07:30:00Z`); // 13:00 IST (bucket b1)
+    const tickMidday = await runWorkPortalSchedulerTick({ now: middayClock });
+    expect(tickMidday.pulsesRun).toBeGreaterThanOrEqual(1);
+    const tickMiddayDup = await runWorkPortalSchedulerTick({ now: middayClock });
+    expect(tickMiddayDup.pulsesRun).toBe(0);
+    expect(tickMiddayDup.skippedDuplicateLease).toBeGreaterThanOrEqual(1);
 
     const eveningFakeClock = new Date(`${futureDay}T13:00:00Z`); // 18:30 IST (after 18:00 eodReviewTime)
     const tick2 = await runWorkPortalSchedulerTick({ now: eveningFakeClock });
     expect(tick2.eveningReviewsRun).toBeGreaterThanOrEqual(1);
     expect(tick2.eodReportsRun).toBeGreaterThanOrEqual(1);
 
+    // Missed previous working day EOD recovery (next day wake-up)
+    const nextDayWake = new Date('2027-01-16T05:00:00Z');
+    await JobExecutionLock.deleteOne({ executionKey: `work_eod_report:${mill.agencyId}:${futureDay}` });
+    const tickRec = await runWorkPortalSchedulerTick({ now: nextDayWake, isRecovery: true });
+    expect(tickRec.recoveredEodReports).toBeGreaterThanOrEqual(1);
+
     const ownerInbox = await request(app)
       .get('/api/work/leadership/threads')
       .set('Authorization', `Bearer ${mill.ownerToken}`);
     expect(ownerInbox.status).toBe(200);
     expect(ownerInbox.body.threads.some((t: any) => t.dedupKey?.startsWith('eod_synthesis:'))).toBe(true);
+  }, 30000);
+
+  it('guarantees fair rotating cursor pagination across 32+ orgs and atomic lease reclamation/fencing', async () => {
+    // 1. Atomic lease reclamation & owner fencing
+    const leaseKey = 'test_lease_fence:org1:2027-02-01';
+    const t0 = new Date('2027-02-01T10:00:00Z');
+    expect(await acquireJobLease('test_job', leaseKey, 'worker-A', 1000, t0)).toBe(true);
+    // Active lease cannot be stolen before expiry
+    expect(await acquireJobLease('test_job', leaseKey, 'worker-B', 1000, new Date(t0.getTime() + 500))).toBe(false);
+    // Expired running lease CAN be reclaimed by worker-B
+    expect(await acquireJobLease('test_job', leaseKey, 'worker-B', 5000, new Date(t0.getTime() + 2000))).toBe(true);
+    // Stale worker-A completion cannot overwrite worker-B's active lease
+    await completeJobLease(leaseKey, 'worker-A', 'completed');
+    const lockMid = await JobExecutionLock.findOne({ executionKey: leaseKey }).lean();
+    expect(lockMid?.status).toBe('running');
+    expect(lockMid?.ownerId).toBe('worker-B');
+    expect(lockMid?.attempt).toBe(2);
+    // worker-B completes -> completed job cannot be re-acquired
+    await completeJobLease(leaseKey, 'worker-B', 'completed');
+    expect(await acquireJobLease('test_job', leaseKey, 'worker-C', 5000, new Date(t0.getTime() + 3000))).toBe(false);
+
+    // Failed lease CAN be retried
+    const failKey = 'test_lease_fail:org1:2027-02-01';
+    expect(await acquireJobLease('test_job', failKey, 'worker-A', 5000, t0)).toBe(true);
+    await completeJobLease(failKey, 'worker-A', 'failed', undefined, 'Transient error');
+    expect(await acquireJobLease('test_job', failKey, 'worker-B', 5000, t0)).toBe(true);
+
+    // 2. Fair rotating cursor pagination across 32+ organizations (zero starvation)
+    const createdAgencyIds: string[] = [];
+    for (let i = 0; i < 32; i++) {
+      const aid = oid();
+      createdAgencyIds.push(aid);
+      await Agency.create({
+        _id: aid,
+        name: `FairOrg ${i}`,
+        officialEmail: `fair-${i}-${aid}@test.workezzy.local`,
+        city: 'Bengaluru',
+        phone: '9999999999',
+        verificationStatus: 'verified',
+        productAccountType: 'ai_chiefs_only',
+      });
+      await AiCsoWorkspace.create({
+        agencyId: aid,
+        companyName: `FairOrg ${i}`,
+        industry: 'general',
+        annualRevenueTargetPaise: 10000000,
+        active: true,
+        subscriptionStatus: 'active',
+        subscriptionExpiresAt: new Date(Date.now() + 30 * 86400000),
+      });
+      await WorkOrganizationConfig.create({
+        agencyId: aid,
+        companyName: `FairOrg ${i}`,
+        industryPreset: 'general',
+        timezone: 'Asia/Kolkata',
+        workingDays: [0, 1, 2, 3, 4, 5, 6],
+        shiftStart: '09:30',
+        shiftEnd: '18:30',
+        pulseIntervalMinutes: 120,
+      });
+    }
+
+    const totalOrgs = await WorkOrganizationConfig.countDocuments();
+    expect(totalOrgs).toBeGreaterThanOrEqual(32);
+
+    // Reset global cursor and tick with maxOrgsPerTick=10 across enough ticks to cover ALL orgs
+    await WorkSchedulerState.deleteOne({ key: '__global__:org_cursor' });
+    const tickTime = new Date('2027-02-02T06:00:00Z'); // 11:30 IST (bucket b1)
+    const ticksNeeded = Math.ceil(totalOrgs / 10);
+    for (let t = 0; t < ticksNeeded; t++) {
+      await runWorkPortalSchedulerTick({ now: tickTime, maxOrgsPerTick: 10 });
+    }
+
+    // Every single one of the 32 new orgs must have a completed work_pulse lock (zero starvation!)
+    const servicedCount = await JobExecutionLock.countDocuments({
+      jobName: 'work_pulse',
+      status: 'completed',
+      executionKey: { $in: createdAgencyIds.map((id) => `work_pulse:${id}:2027-02-02:b1`) },
+    });
+    expect(servicedCount).toBe(32);
   }, 30000);
 });

@@ -267,6 +267,7 @@ async function startServer() {
   void notify();
   setInterval(notify,15*60*1000).unref();
   startCyberHybridScheduler();
+  startWorkPortalScheduler();
   reviews.unref();
   const server = app.listen(PORT, HOST, () => {
     console.log(`[Workessy Server] Server running on http://${HOST}:${PORT}`);
@@ -288,7 +289,6 @@ async function startServer() {
         console.log('[Workessy Server] Initializing background processing queues...');
         await BackgroundProcessingEngine.initialize();
         startAiCsoScheduler();
-        startWorkPortalScheduler();
         console.log('[Workessy Server] Background processing engine initialized.');
       } catch (initErr: any) {
         console.error('[Workessy Server] Post-bind initialization warning:', sanitizeMongoError(initErr));

@@ -1,8 +1,13 @@
+import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
 import { JobExecutionLock } from '../models/JobExecutionLock.js';
-import { WorkOrganizationConfig } from '../models/WorkPortal.js';
+import { WorkOrganizationConfig, WorkSchedulerState } from '../models/WorkPortal.js';
 import { addDaysToDateString, getTenantDateString, getTenantEntitlements } from './workOrgService.js';
 import { generateCoveragePlan } from './workLeaveService.js';
 import { generateDailyLeadershipReports, runProactiveSalesLeadershipPulse } from './workLeadershipService.js';
+
+const GLOBAL_CURSOR_KEY = '__global__:org_cursor';
+const DEFAULT_LEASE_MS = 5 * 60 * 1000; // 5 minutes bounded lease
 
 function getTenantLocalTimeHHMM(timezone = 'Asia/Kolkata', now = new Date()): string {
   try {
@@ -20,14 +25,79 @@ function getTenantLocalTimeHHMM(timezone = 'Asia/Kolkata', now = new Date()): st
   }
 }
 
-async function acquireJobLease(jobName: string, executionKey: string, ttlMs = 24 * 60 * 60 * 1000): Promise<boolean> {
+function parseHHMM(val: string, fallbackMins: number): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((val || '').trim());
+  if (!m) return fallbackMins;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallbackMins;
+  return h * 60 + min;
+}
+
+function isWorkingDate(cfg: any, dateStr: string): boolean {
+  if ((cfg.holidays || []).some((h: any) => h.date === dateStr)) return false;
+  const dow = new Date(`${dateStr}T00:00:00Z`).getUTCDay();
+  const workingDays: number[] = Array.isArray(cfg.workingDays) ? cfg.workingDays : [1, 2, 3, 4, 5, 6];
+  return workingDays.includes(dow);
+}
+
+function findNextWorkingDay(cfg: any, afterDate: string): string {
+  for (let i = 1; i <= 7; i++) {
+    const d = addDaysToDateString(afterDate, i);
+    if (isWorkingDate(cfg, d)) return d;
+  }
+  return addDaysToDateString(afterDate, 1);
+}
+
+function findPreviousWorkingDay(cfg: any, beforeDate: string): string | null {
+  for (let i = 1; i <= 7; i++) {
+    const d = addDaysToDateString(beforeDate, -i);
+    if (isWorkingDate(cfg, d)) return d;
+  }
+  return null;
+}
+
+export async function acquireJobLease(
+  jobName: string,
+  executionKey: string,
+  ownerId: string,
+  leaseDurationMs = DEFAULT_LEASE_MS,
+  now = new Date()
+): Promise<boolean> {
+  const expiresAt = new Date(now.getTime() + leaseDurationMs);
+
+  // 1. Atomically reclaim failed or expired running leases
+  const reclaimed = await JobExecutionLock.findOneAndUpdate(
+    {
+      executionKey,
+      $or: [
+        { status: 'failed' },
+        { status: 'running', expiresAt: { $lte: now } },
+      ],
+    },
+    {
+      $set: {
+        status: 'running',
+        ownerId,
+        startedAt: now,
+        expiresAt,
+      },
+      $inc: { attempt: 1 },
+    },
+    { new: true }
+  );
+  if (reclaimed) return true;
+
+  // 2. Otherwise insert new lease (unique index prevents double-acquire of completed/active-running)
   try {
     await JobExecutionLock.create({
       jobName,
       executionKey,
       status: 'running',
-      startedAt: new Date(),
-      expiresAt: new Date(Date.now() + ttlMs),
+      ownerId,
+      attempt: 1,
+      startedAt: now,
+      expiresAt,
     });
     return true;
   } catch (err: any) {
@@ -36,9 +106,15 @@ async function acquireJobLease(jobName: string, executionKey: string, ttlMs = 24
   }
 }
 
-async function completeJobLease(executionKey: string, status: 'completed' | 'failed', result?: any, errorMessage?: string) {
+export async function completeJobLease(
+  executionKey: string,
+  ownerId: string,
+  status: 'completed' | 'failed',
+  result?: any,
+  errorMessage?: string
+) {
   await JobExecutionLock.updateOne(
-    { executionKey },
+    { executionKey, ownerId, status: 'running' },
     { $set: { status, completedAt: new Date(), result, errorMessage } }
   ).catch(() => undefined);
 }
@@ -47,23 +123,58 @@ export async function runWorkPortalSchedulerTick(options?: {
   now?: Date;
   maxOrgsPerTick?: number;
   isRecovery?: boolean;
+  ownerId?: string;
+  leaseDurationMs?: number;
 }) {
   const now = options?.now || new Date();
   const maxOrgs = Math.max(1, Math.min(100, options?.maxOrgsPerTick || 25));
   const isRecovery = Boolean(options?.isRecovery);
+  const ownerId = options?.ownerId || `worker-${randomUUID().slice(0, 8)}`;
+  const leaseDurationMs = options?.leaseDurationMs || DEFAULT_LEASE_MS;
 
-  const configs = await WorkOrganizationConfig.find({})
-    .sort({ updatedAt: -1 })
+  // Fair rotating cursor pagination across ALL organizations (no starvation for >25 orgs)
+  const cursorDoc = await WorkSchedulerState.findOne({ key: GLOBAL_CURSOR_KEY }).lean();
+  const cursorOid =
+    cursorDoc?.cursorId && mongoose.Types.ObjectId.isValid(cursorDoc.cursorId)
+      ? new mongoose.Types.ObjectId(cursorDoc.cursorId)
+      : null;
+
+  let configs = await WorkOrganizationConfig.find(cursorOid ? { _id: { $gt: cursorOid } } : {})
+    .sort({ _id: 1 })
     .limit(maxOrgs)
     .lean();
+
+  let nextCursorId: string | null = configs.length > 0 ? String(configs[configs.length - 1]._id) : null;
+  if (configs.length < maxOrgs && cursorOid) {
+    // Wrapped around end of collection; reset cursor and fill remaining tick capacity from start
+    const remaining = maxOrgs - configs.length;
+    const wrapped = await WorkOrganizationConfig.find({ _id: { $lte: cursorOid } })
+      .sort({ _id: 1 })
+      .limit(remaining)
+      .lean();
+    configs = [...configs, ...wrapped];
+    nextCursorId = wrapped.length > 0 ? String(wrapped[wrapped.length - 1]._id) : null;
+  }
+
+  await WorkSchedulerState.findOneAndUpdate(
+    { key: GLOBAL_CURSOR_KEY },
+    {
+      $setOnInsert: { jobType: 'org_cursor', targetDate: getTenantDateString('UTC', now), status: 'completed' },
+      $set: { cursorId: nextCursorId, lastRunAt: now },
+      $inc: { runsCount: 1 },
+    },
+    { upsert: true }
+  );
 
   const summary = {
     processedOrgs: 0,
     pulsesRun: 0,
     eveningReviewsRun: 0,
     eodReportsRun: 0,
+    recoveredEodReports: 0,
     skippedUnentitled: 0,
     skippedDuplicateLease: 0,
+    nextCursorId,
   };
 
   for (const cfg of configs) {
@@ -78,57 +189,108 @@ export async function runWorkPortalSchedulerTick(options?: {
 
       const tz = cfg.timezone || 'Asia/Kolkata';
       const today = getTenantDateString(tz, now);
-      const tomorrow = addDaysToDateString(today, 1);
-      const localTime = getTenantLocalTimeHHMM(tz, now);
-      const shiftStart = cfg.shiftStart || '09:30';
-      const eodTime = cfg.eodReviewTime || '18:00';
+      const localMins = parseHHMM(getTenantLocalTimeHHMM(tz, now), 720);
+      const shiftStartMins = parseHHMM(cfg.shiftStart || '09:30', 570);
+      const shiftEndMins = parseHHMM(cfg.shiftEnd || '18:30', 1110);
+      const eodCutoffMins = parseHHMM(cfg.eodReviewTime || cfg.shiftEnd || '18:00', 1080);
+      const pulseInterval = Math.max(15, Number(cfg.pulseIntervalMinutes || 120));
 
-      // 1. Morning / Shift-aware Proactive AI Pulse (runs once per tenant working day at or after shiftStart)
-      if (localTime >= shiftStart) {
-        const pulseKey = `work_pulse:${agencyId}:${today}`;
-        if (await acquireJobLease('work_pulse', pulseKey)) {
+      const isOvernight = shiftEndMins < shiftStartMins;
+      let inShift = false;
+      let minutesIntoShift = 0;
+      let totalShiftMinutes = 540;
+      let shiftDate = today;
+
+      if (isOvernight) {
+        totalShiftMinutes = 1440 - shiftStartMins + shiftEndMins;
+        if (localMins >= shiftStartMins) {
+          inShift = true;
+          minutesIntoShift = localMins - shiftStartMins;
+        } else if (localMins <= shiftEndMins) {
+          inShift = true;
+          minutesIntoShift = 1440 - shiftStartMins + localMins;
+          shiftDate = addDaysToDateString(today, -1);
+        }
+      } else {
+        totalShiftMinutes = Math.max(60, shiftEndMins - shiftStartMins);
+        if (localMins >= shiftStartMins && localMins <= shiftEndMins) {
+          inShift = true;
+          minutesIntoShift = localMins - shiftStartMins;
+        }
+      }
+
+      // 1. Periodic Intraday Proactive AI Pulses (stable interval bucket IDs, morning grace & time-proportional targets)
+      if (inShift && isWorkingDate(cfg, shiftDate)) {
+        const bucket = Math.floor(minutesIntoShift / pulseInterval);
+        const elapsedRatio = Math.min(1, Math.max(0.1, minutesIntoShift / totalShiftMinutes));
+        const isMorningGrace = minutesIntoShift < 60;
+        const pulseKey = `work_pulse:${agencyId}:${shiftDate}:b${bucket}`;
+
+        if (await acquireJobLease('work_pulse', pulseKey, ownerId, leaseDurationMs, now)) {
           try {
-            const res = await runProactiveSalesLeadershipPulse(agencyId, today, isRecovery);
-            await completeJobLease(pulseKey, 'completed', { threadsCreatedCount: (res as any).threadsCreatedCount || 0 });
+            const res = await runProactiveSalesLeadershipPulse(agencyId, shiftDate, isRecovery, {
+              elapsedRatio,
+              isMorningGrace,
+              bucket,
+            });
+            await completeJobLease(pulseKey, ownerId, 'completed', {
+              threadsCreatedCount: (res as any).threadsCreatedCount || 0,
+            });
             summary.pulsesRun++;
           } catch (err: any) {
-            await completeJobLease(pulseKey, 'failed', undefined, err?.message);
+            await completeJobLease(pulseKey, ownerId, 'failed', undefined, err?.message);
           }
         } else {
           summary.skippedDuplicateLease++;
         }
       }
 
-      // 2. Previous-Evening Tomorrow Coverage + Daily EOD CSO->CEO Report (runs once per day at or after eodReviewTime)
-      if (localTime >= eodTime) {
-        const covKey = `work_evening_cov:${agencyId}:${tomorrow}`;
-        if (await acquireJobLease('work_evening_cov', covKey)) {
+      // 2. Recover missed previous working day's EOD report if worker slept/restarted
+      const prevWorkingDay = findPreviousWorkingDay(cfg, today);
+      if (prevWorkingDay) {
+        const prevEodKey = `work_eod_report:${agencyId}:${prevWorkingDay}`;
+        if (await acquireJobLease('work_eod_report', prevEodKey, ownerId, leaseDurationMs, now)) {
           try {
-            await generateCoveragePlan(agencyId, tomorrow, 'evening_preview', isRecovery);
-            await completeJobLease(covKey, 'completed');
+            await generateDailyLeadershipReports(agencyId, prevWorkingDay);
+            await completeJobLease(prevEodKey, ownerId, 'completed', { recovered: true });
+            summary.recoveredEodReports++;
+          } catch (err: any) {
+            await completeJobLease(prevEodKey, ownerId, 'failed', undefined, err?.message);
+          }
+        }
+      }
+
+      // 3. Evening Next-Working-Day Coverage & EOD CSO->CEO Report (only after EOD cutoff on working day)
+      if (isWorkingDate(cfg, today) && localMins >= eodCutoffMins) {
+        const nextWorkingDay = findNextWorkingDay(cfg, today);
+        const covKey = `work_evening_cov:${agencyId}:${nextWorkingDay}`;
+        if (await acquireJobLease('work_evening_cov', covKey, ownerId, leaseDurationMs, now)) {
+          try {
+            await generateCoveragePlan(agencyId, nextWorkingDay, 'evening_preview', isRecovery);
+            await completeJobLease(covKey, ownerId, 'completed');
             summary.eveningReviewsRun++;
           } catch (err: any) {
-            await completeJobLease(covKey, 'failed', undefined, err?.message);
+            await completeJobLease(covKey, ownerId, 'failed', undefined, err?.message);
           }
         } else {
           summary.skippedDuplicateLease++;
         }
 
         const eodKey = `work_eod_report:${agencyId}:${today}`;
-        if (await acquireJobLease('work_eod_report', eodKey)) {
+        if (await acquireJobLease('work_eod_report', eodKey, ownerId, leaseDurationMs, now)) {
           try {
             await generateDailyLeadershipReports(agencyId, today);
-            await completeJobLease(eodKey, 'completed');
+            await completeJobLease(eodKey, ownerId, 'completed');
             summary.eodReportsRun++;
           } catch (err: any) {
-            await completeJobLease(eodKey, 'failed', undefined, err?.message);
+            await completeJobLease(eodKey, ownerId, 'failed', undefined, err?.message);
           }
         } else {
           summary.skippedDuplicateLease++;
         }
       }
     } catch {
-      // Isolate per-tenant failures so one org never blocks others
+      // Isolate per-tenant errors so one org never blocks others
     }
   }
 
