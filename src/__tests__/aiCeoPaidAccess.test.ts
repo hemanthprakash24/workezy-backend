@@ -1,7 +1,7 @@
 import express from 'express';
 import request from 'supertest';
 import mongoose from 'mongoose';
-import {MongoMemoryServer} from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
 vi.setConfig({testTimeout:60000,hookTimeout:120000});
 import {randomUUID} from 'node:crypto';
@@ -24,7 +24,6 @@ const app=express().use(express.json())
   .use('/api/agency',agencyRoutes).use('/api/ai-ceo',aiCeoRoutes).use('/api/packages',packageRoutes);
 app.get('/api/requirements/probe',requireAuth,(_req,res)=>res.json({success:true}));
 app.post('/api/payments/create-order',requireAuth,(_req,res)=>res.json({success:true}));
-let mongo:MongoMemoryServer;
 let agency:any, otherAgency:any, owner:any, employee:any, sibling:any, manager:any, child:any, outsider:any;
 let employeeProfile:any, siblingProfile:any, managerProfile:any, childProfile:any, outsiderProfile:any;
 function auth(u:any){return 'Bearer '+generateToken({userId:String(u._id),role:u.role,email:u.email,agencyId:u.agencyId?String(u.agencyId):undefined,tokenVersion:u.tokenVersion??0});}
@@ -40,7 +39,7 @@ async function makeProfile(a:any,u:any,managerId?:string){
 }
 beforeAll(async()=>{
  process.env.JWT_SECRET=randomUUID()+randomUUID();
- mongo=await MongoMemoryServer.create();await mongoose.connect(mongo.getUri());
+ await mongoose.connect(isolatedDatabase('ceo_paid_migration'));
  await SystemSettings.create({workezzy3:{aiCeoEnabled:true}});
  agency=await makeAgency('legacy');otherAgency=await makeAgency('other');
  owner=await makeUser(agency,'owner','agency_admin');employee=await makeUser(agency,'employee');sibling=await makeUser(agency,'sibling');
@@ -51,7 +50,7 @@ beforeAll(async()=>{
  employeeProfile=await makeProfile(agency,employee); siblingProfile=await makeProfile(agency,sibling);managerProfile=await makeProfile(agency,manager);
  childProfile=await makeProfile(agency,child,String(managerProfile._id));outsiderProfile=await makeProfile(otherAgency,outsider);
 });
-afterAll(async()=>{await mongoose.disconnect();await mongo?.stop();});
+afterAll(async()=>{await mongoose.disconnect();});
 describe('CEO tenant, role and independent paid access',()=>{
  it('denies colleague and cross-tenant growth reads, returns only caller profile and no company payroll',async()=>{
    const own=await request(app).get('/api/ai-ceo/my-growth').set('Authorization',auth(employee)).expect(200);

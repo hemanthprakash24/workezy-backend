@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import express from 'express';
 import adminRoutes from '../routes/admin.routes.js';
 import { generateToken } from '../utils/jwt.js';
@@ -27,19 +27,16 @@ import { ExtractionJob } from '../models/ExtractionJob.js';
 import { ExtractionCache } from '../models/ExtractionCache.js';
 
 describe('Public Launch Readiness, Scalability & Security Acceptance Suite', () => {
-  let mongod: MongoMemoryServer;
 
   beforeAll(async () => {
-    mongod = await MongoMemoryServer.create();
     if (mongoose.connection.readyState !== 0) {
       await mongoose.disconnect();
     }
-    await mongoose.connect(mongod.getUri());
+    await mongoose.connect(isolatedDatabase('public_launch_migration'));
   });
 
   afterAll(async () => {
     await mongoose.disconnect();
-    await mongod.stop({ doCleanup: true, force: true });
   });
 
   beforeEach(async () => {

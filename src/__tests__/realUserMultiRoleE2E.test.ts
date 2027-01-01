@@ -3,7 +3,7 @@ import http from 'http';
 import express from 'express';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { Agency } from '../models/Agency.js';
 import { Organization } from '../models/Organization.js';
 import { User } from '../models/User.js';
@@ -16,8 +16,6 @@ import { getJwtSecret } from '../config/secrets.js';
 import { SKILL_CATEGORIES } from '../config/constants.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
-
-let mongoServer: MongoMemoryServer;
 let server: http.Server;
 let baseUrl: string;
 
@@ -50,7 +48,7 @@ async function apiFetch(path: string, token: string, method = 'GET', body?: any)
 
 describe('Real-User Multi-Role E2E (1 Agency Admin + 2 Company Users + 1 Candidate)', () => {
   beforeAll(async () => {
-    const uri = process.env.MONGODB_URI || (mongoServer = await MongoMemoryServer.create()).getUri();
+    const uri = isolatedDatabase('multi_role_migration');
     await mongoose.connect(uri);
 
     const app = express();
@@ -70,7 +68,6 @@ describe('Real-User Multi-Role E2E (1 Agency Admin + 2 Company Users + 1 Candida
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await mongoose.disconnect();
-    if (mongoServer) await mongoServer.stop();
   });
 
   it('executes full Agency (1 Admin + 2 Users) and Candidate workflows over real HTTP + JWT', async () => {

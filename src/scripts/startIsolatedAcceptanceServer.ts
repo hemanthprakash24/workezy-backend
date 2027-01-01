@@ -61,7 +61,6 @@ async function main() {
     phone: '9876543210',
     availableSlots: 0,
     walletBalanceRupees: 2499,
-    status: 'active',
   });
   ownerA.agencyId = agencyA._id;
   recruiterA.agencyId = agencyA._id;
@@ -93,7 +92,6 @@ async function main() {
     phone: '9123456780',
     availableSlots: 0,
     walletBalanceRupees: 0,
-    status: 'active',
   });
   ownerB.agencyId = agencyB._id;
   await ownerB.save();

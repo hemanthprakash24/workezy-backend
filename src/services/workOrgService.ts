@@ -494,7 +494,7 @@ export async function upsertOrgConfig(
     agencyId,
     userId: actorUserId,
     entityType: 'WorkOrganizationConfig',
-    entityId: cfg._id,
+    entityId: String(cfg._id),
     action: 'work_org.config_updated',
   });
   return cfg;

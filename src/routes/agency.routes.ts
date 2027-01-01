@@ -222,7 +222,7 @@ router.post('/assign-package', requireAuth, enforceAgencyIsolation, async (req: 
     const assigned = await financialTransaction(async () => {
       const job = await JobRequirement.findOne({ _id: requirementId, agencyId, status: 'active', postingType: { $ne: 'free_job_posting' } });
       if (!job) return false;
-      const filter = { _id: packageId, agencyId, pendingAssignment: true, requirementId: null, status: 'active' };
+      const filter = { _id: packageId, agencyId, pendingAssignment: true, requirementId: null, status: 'active' as const };
       const update = { $set: { requirementId: job._id, requirementVersion: job.intelligenceVersion ?? 1 }, $unset: { pendingAssignment: 1 } };
       if (kind === 'screening') {
         const result = await ScreeningCreditLot.updateOne({

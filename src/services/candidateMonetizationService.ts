@@ -255,7 +255,7 @@ export class CandidateMonetizationService {
         itemType: 'resume_pro',
         status: 'paid',
         fulfillmentStatus: 'fulfilled',
-        refundedAmountRupees: { $in: [0, null, undefined] },
+        refundedAmountRupees: { $in: [0, null] },
         createdAt: { $gte: cutoff },
       })
         .sort({ createdAt: -1 })

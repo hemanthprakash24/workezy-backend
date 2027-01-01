@@ -272,8 +272,8 @@ router.put('/launch-controls', async (req: AuthenticatedRequest, res, next) => {
     await settings.save();
 
     await AuditLog.create({
-      actorId: req.user?.userId,
-      actorRole: req.user?.role,
+      userId: req.user?.userId,
+      userRole: req.user?.role,
       action: 'UPDATE_LAUNCH_CONTROLS',
       entityType: 'SystemSettings',
       entityId: settings._id.toString(),
@@ -823,7 +823,7 @@ router.patch('/agencies/:agencyId/email', async (req: AuthenticatedRequest, res,
       userRole: req.user?.role,
       action: 'ADMIN_AGENCY_EMAIL_UPDATED',
       entityType: 'Agency',
-      entityId: agency._id,
+      entityId: String(agency._id),
       details: { oldEmail, newEmail },
     });
 

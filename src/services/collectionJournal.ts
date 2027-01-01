@@ -16,8 +16,8 @@ export const Commission = mongoose.model('Commission', new Schema({
   history:[{at:Date, actor:String, action:String, amountPaise:Number, reference:String}],
 }, {timestamps:true}));
 
-const eligible = {paymentMethod:'razorpay', status:{$in:['paid','refunded']},
-  itemType:{$in:['membership','profile_package','screening_package','requirement_slots','wallet_topup']}};
+const eligible = {paymentMethod:'razorpay', status:{$in:['paid','refunded'] as const},
+  itemType:{$in:['membership','profile_package','screening_package','requirement_slots','wallet_topup'] as const}};
 
 export function commissionPaise(basePaise:number, rateBps:number, grossPaise:number, refundedPaise:number) {
   if (![basePaise,rateBps,grossPaise,refundedPaise].every(n=>Number.isSafeInteger(n) && n>=0) ||

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import express from 'express';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
@@ -37,17 +37,14 @@ const app = express()
 
 const oid = () => new mongoose.Types.ObjectId().toString();
 
-let db: MongoMemoryServer;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = randomUUID() + randomUUID();
-  db = await MongoMemoryServer.create();
-  await mongoose.connect(db.getUri());
+  await mongoose.connect(isolatedDatabase('universal_work'));
 });
 
 afterAll(async () => {
   await mongoose.disconnect();
-  if (db) await db.stop();
 });
 
 async function createTenant(params: {

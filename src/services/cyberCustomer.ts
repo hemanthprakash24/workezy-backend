@@ -126,7 +126,7 @@ export function signCustomerToken(customerId: string, accountType: string): stri
   });
 }
 
-export function verifyCustomerToken(token: string): { cyberCustomerId: string; accountType: string } | null {
+export function verifyCustomerToken(token: string): { cyberCustomerId: string; accountType: typeof CUSTOMER_ACCOUNT_TYPES[number] } | null {
   try {
     const decoded = jwt.verify(token, getCustomerJwtSecret()) as {
       cyberCustomerId?: string;
@@ -134,7 +134,7 @@ export function verifyCustomerToken(token: string): { cyberCustomerId: string; a
       scope?: string;
     };
     if (decoded.scope !== 'cybershield_customer' || !decoded.cyberCustomerId || !decoded.accountType) return null;
-    return { cyberCustomerId: decoded.cyberCustomerId, accountType: decoded.accountType };
+    const accountType = CUSTOMER_ACCOUNT_TYPES.find(t => t === decoded.accountType); if (!accountType) return null; return { cyberCustomerId: decoded.cyberCustomerId, accountType };
   } catch {
     return null;
   }

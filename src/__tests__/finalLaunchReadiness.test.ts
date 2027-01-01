@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import authRoutes from '../routes/auth.routes.js';
 import agencyRoutes from '../routes/agency.routes.js';
 import aiCeoRoutes from '../routes/aiCeo.routes.js';
@@ -11,15 +11,12 @@ import workezzyPackagesRoutes from '../routes/workezzyPackages.routes.js';
 import { RazorpayService } from '../services/razorpayService.js';
 import { NotificationDeliveryService } from '../services/notificationDeliveryService.js';
 import { SystemSettings } from '../models/SystemSettings.js';
-
-let mongod: MongoMemoryServer;
 let app: express.Express;
 let lastOtp = '';
 
 describe('Final Commercial Launch Readiness — Auth, AI Chiefs Team, Razorpay Diagnostics & 100-VU Load', () => {
   beforeAll(async () => {
-    mongod = await MongoMemoryServer.create();
-    await mongoose.connect(mongod.getUri());
+    await mongoose.connect(isolatedDatabase('launch_migration'));
     await SystemSettings.create({});
 
     vi.spyOn(NotificationDeliveryService, 'sendOtp').mockImplementation(async (opts: any) => {
@@ -44,7 +41,6 @@ describe('Final Commercial Launch Readiness — Auth, AI Chiefs Team, Razorpay D
   afterAll(async () => {
     vi.restoreAllMocks();
     await mongoose.disconnect();
-    await mongod.stop();
   });
 
   it('supports standalone AI Chiefs owner registration, duplicate conflict, team invite, employee login, and strict HireSmart/owner isolation', async () => {

@@ -295,11 +295,11 @@ router.put('/admin/config', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (
       { upsert: true, new: true }
     );
     await AuditLog.create({
-      actorUserId: req.user?.userId,
+      userId: req.user?.userId,
       action: 'WORKEZZY3_CONFIG_UPDATED',
-      targetType: 'SystemSettings',
-      targetId: updated._id,
-      metadata: {
+      entityType: 'SystemSettings',
+      entityId: String(updated._id),
+      details: {
         previous: existing?.workezzy3 || null,
         next: workezzy3,
       },

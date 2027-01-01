@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import express from 'express';
 import request from 'supertest';
 import crypto from 'node:crypto';
@@ -32,7 +32,6 @@ const app = express()
   .use('/api/payments', paymentRoutes)
   .use('/api/cybershield', cyberCustomerRoutes);
 
-let db: MongoMemoryServer;
 const oid = () => new mongoose.Types.ObjectId().toString();
 
 const adminId = oid();
@@ -66,8 +65,7 @@ beforeAll(async () => {
   process.env.RAZORPAY_KEY_SECRET = 'workessy_test_secret';
   process.env.STRICT_WEBHOOK_CHECK = 'true';
 
-  db = await MongoMemoryServer.create();
-  await mongoose.connect(db.getUri());
+  await mongoose.connect(isolatedDatabase('unified_referrals'));
 
   await SystemSettings.create({
     gstRatePercent: 18,
@@ -122,7 +120,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await mongoose.disconnect();
-  await db?.stop();
 });
 
 describe('Unified Referral & Commission Platform', () => {

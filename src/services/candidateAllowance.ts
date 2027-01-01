@@ -33,7 +33,7 @@ export async function reserveExtraction(owner:string,hash:string,now=new Date())
 }
 
 export async function settleExtraction(id:string,success:boolean,session?:ClientSession){
-  const filter={_id:id,state:'reserved'};
+  const filter={_id:id,state:'reserved' as const};
   if(!success) return CandidateExtraction.deleteOne(filter,{session});
   const result=await CandidateExtraction.updateOne(filter,{$set:{state:'complete',expiresAt:new Date(Date.now()+32*86400000)}},{session});
   if(!result.matchedCount) throw new Error('Extraction reservation no longer valid');

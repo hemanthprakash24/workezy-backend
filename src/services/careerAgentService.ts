@@ -28,7 +28,7 @@ export class CareerAgentError extends Error {
 
 export class CareerAgentService {
   static openJobs() {
-    return {status:'active',isPublic:{$ne:false},externalApplyUrl:{$in:[null,'']},
+    return {status:'active' as const,isPublic:{$ne:false},externalApplyUrl:{$in:[null,'']},
       $or:[{expiresAt:{$exists:false}},{expiresAt:{$gt:new Date()}}]};
   }
 

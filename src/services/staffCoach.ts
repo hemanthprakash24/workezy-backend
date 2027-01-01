@@ -1,8 +1,8 @@
-import {OutcomeEvent} from '../models/RecruitmentPipeline.js';
+import {OutcomeEvent,type SemanticCategory} from '../models/RecruitmentPipeline.js';
 import {User} from '../models/User.js';
 import {AiCeoDailyStandup as Report,AiCeoManagerAssignment as Task} from '../models/AiCeo.js';
 
-const stages:Record<string,string>={
+const stages:Record<string,SemanticCategory>={
   'cvs submitted':'submitted','cv submissions':'submitted','submissions':'submitted',
   'interviews scheduled':'interview_scheduled','offers':'offered','placements':'joined','joinings':'joined'
 };

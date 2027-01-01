@@ -289,7 +289,7 @@ router.patch('/admin/config', requireAuth, requireRole('super_admin'), async (re
     await AuditLog.create({
       userId: req.user!.userId,
       entityType: 'SystemSettings',
-      entityId: settings._id,
+      entityId: String(settings._id),
       action: 'growth_config.updated',
       details: { updatedSections: Object.keys(patch) },
     }).catch(() => undefined);

@@ -499,7 +499,7 @@ export async function createOrFinalizeAgencyInvoice(params: {
       agencyId: params.agencyId,
       userId: params.actorUserId,
       entityType: 'AgencyInvoice',
-      entityId: existing._id,
+      entityId: String(existing._id),
       action: 'agency_invoice.updated',
       details: { invoiceNumber: existing.invoiceNumber, base, gst, adj, total, gstRegistered: hasGstRegistration },
     });
@@ -527,7 +527,7 @@ export async function createOrFinalizeAgencyInvoice(params: {
     agencyId: params.agencyId,
     userId: params.actorUserId,
     entityType: 'AgencyInvoice',
-    entityId: created._id,
+    entityId: String(created._id),
     action: 'agency_invoice.created',
     details: { invoiceNumber: created.invoiceNumber, base, gst, adj, total, gstRegistered: hasGstRegistration },
   });

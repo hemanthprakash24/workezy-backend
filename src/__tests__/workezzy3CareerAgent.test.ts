@@ -2,7 +2,7 @@ import {JobApplication} from '../models/JobApplication.js';
 import {practise,weekly,safeLink} from '../services/careerCoach.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import { Candidate } from '../models/Candidate.js';
 import { CandidateSkill } from '../models/CandidateSkill.js';
 import { JobRequirementSkill } from '../models/JobRequirementSkill.js';
@@ -16,17 +16,13 @@ import {
 } from '../models/CareerAgent.js';
 import { CareerAgentService } from '../services/careerAgentService.js';
 
-let mongoServer: MongoMemoryServer;
-
 describe('Workezzy 3.0 Phase 4 — AI Career Agent for Candidates', () => {
   beforeAll(async () => {
-    mongoServer = await MongoMemoryServer.create();
-    await mongoose.connect(mongoServer.getUri());
+    await mongoose.connect(isolatedDatabase('career_agent_migration'));
   });
 
   afterAll(async () => {
     await mongoose.disconnect();
-    await mongoServer.stop();
   });
 
   beforeEach(async () => {

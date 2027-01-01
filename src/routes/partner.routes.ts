@@ -143,7 +143,7 @@ router.post('/register', partnerMutationLimit, async (req: AuthenticatedRequest,
     await AuditLog.create({
       userId: req.user!.userId,
       entityType: 'Partner',
-      entityId: partner._id,
+      entityId: String(partner._id),
       action: 'partner.registered',
       details: { partnerType: resolvedPartnerType, referralCode },
     }).catch(() => undefined);
@@ -185,7 +185,7 @@ router.patch('/code', partnerMutationLimit, async (req: AuthenticatedRequest, re
     await AuditLog.create({
       userId: req.user!.userId,
       entityType: 'Partner',
-      entityId: partner._id,
+      entityId: String(partner._id),
       action: 'partner.code_updated',
       details: { previousCode, nextCode },
     }).catch(() => undefined);
@@ -480,7 +480,7 @@ router.patch('/admin/:partnerId/approve', requireRole('super_admin'), async (req
     await AuditLog.create({
       userId: req.user!.userId,
       entityType: 'Partner',
-      entityId: partner._id,
+      entityId: String(partner._id),
       action: `partner.${status}`,
       details: { reason },
     }).catch(() => undefined);
@@ -532,7 +532,7 @@ router.patch('/admin/:partnerId/reassign', requireRole('super_admin'), async (re
     await AuditLog.create({
       userId: req.user!.userId,
       entityType: 'Partner',
-      entityId: partner._id,
+      entityId: String(partner._id),
       action: 'partner.relationship_updated',
       details: { previousParent, nextParent, nextStatus, reason },
     }).catch(() => undefined);
@@ -631,7 +631,7 @@ router.post('/admin/rules', requireRole('super_admin'), async (req: Authenticate
     await AuditLog.create({
       userId: req.user!.userId,
       entityType: 'CommissionRule',
-      entityId: rule._id,
+      entityId: String(rule._id),
       action: 'commission_rule.created',
       details: { ruleKey, version: nextVersion, approved: rule.approved },
     }).catch(() => undefined);

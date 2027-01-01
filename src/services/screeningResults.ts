@@ -55,7 +55,7 @@ export async function recordResult(key:string, candidateId:string, evaluation?:a
     {$push:{results:{candidateId,overallScore,mandatoryPassed,scoreCategory,skillMatches}}});
 }
 
-type Request = {agencyId:string;requirementId:string;requirementVersion:number;source:string;actor:string;requestId:string;count:number};
+type Request = {agencyId:string;requirementId:string;requirementVersion:number;source:'private_cv'|'external_app'|'inbound_email';actor:string;requestId:string;count:number};
 export async function screeningResults(input:Request) {
   const {actor,count,requestId,...key} = input;
   if (!Number.isSafeInteger(count) || count<0 || count>100 || (count && !/^[a-z0-9-]{16,80}$/i.test(requestId)))

@@ -3,7 +3,7 @@ import express from 'express';
 import crypto from 'crypto';
 import request from 'supertest';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { isolatedDatabase } from './isolatedDatabase.js';
 import academyRoutes from '../routes/academy.routes.js';
 import paymentRoutes from '../routes/payment.routes.js';
 import { seedAcademyCatalog } from '../services/academySeed.js';
@@ -21,7 +21,6 @@ import { Payment } from '../models/Payment.js';
 import { User } from '../models/User.js';
 
 describe('Workezzy Academy End-to-End Suite', () => {
-  let mongod: MongoMemoryServer;
   const app = express();
   app.use(express.json());
   app.use('/api/academy', academyRoutes);
@@ -32,9 +31,8 @@ describe('Workezzy Academy End-to-End Suite', () => {
   let adminToken: string;
 
   beforeAll(async () => {
-    mongod = await MongoMemoryServer.create();
     if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
-    await mongoose.connect(mongod.getUri());
+    await mongoose.connect(isolatedDatabase('academy_migration'));
     await seedAcademyCatalog();
 
     const user = await User.create({
@@ -55,7 +53,6 @@ describe('Workezzy Academy End-to-End Suite', () => {
 
   afterAll(async () => {
     await mongoose.disconnect();
-    await mongod.stop({ doCleanup: true, force: true });
   });
 
   beforeEach(async () => {

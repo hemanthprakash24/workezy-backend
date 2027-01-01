@@ -362,8 +362,8 @@ router.post('/admin/courses', requireAuth, requireRole(ROLES.SUPER_ADMIN), async
       createdBy: req.user?.userId,
     });
     await AuditLog.create({
-      actorId: req.user?.userId,
-      actorRole: req.user?.role,
+      userId: req.user?.userId,
+      userRole: req.user?.role,
       action: 'ACADEMY_CREATE_COURSE',
       entityType: 'AcademyCourse',
       entityId: course._id.toString(),
@@ -380,8 +380,8 @@ router.put('/admin/courses/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN), as
     const course = await AcademyCourse.findByIdAndUpdate(req.params.id, { $set: req.body }, { new: true });
     if (!course) return res.status(404).json({ success: false, message: 'Course not found.' });
     await AuditLog.create({
-      actorId: req.user?.userId,
-      actorRole: req.user?.role,
+      userId: req.user?.userId,
+      userRole: req.user?.role,
       action: 'ACADEMY_UPDATE_COURSE',
       entityType: 'AcademyCourse',
       entityId: course._id.toString(),
@@ -400,8 +400,8 @@ router.patch('/admin/courses/:id/publish', requireAuth, requireRole(ROLES.SUPER_
     if (!course) return res.status(404).json({ success: false, message: 'Course not found.' });
     // Note: Existing paying learners retain AcademyEnrollment access even when unpublished
     await AuditLog.create({
-      actorId: req.user?.userId,
-      actorRole: req.user?.role,
+      userId: req.user?.userId,
+      userRole: req.user?.role,
       action: isPublished ? 'ACADEMY_PUBLISH_COURSE' : 'ACADEMY_UNPUBLISH_COURSE',
       entityType: 'AcademyCourse',
       entityId: course._id.toString(),
@@ -433,8 +433,8 @@ router.post('/admin/enrollments/complimentary', requireAuth, requireRole(ROLES.S
       { upsert: true, new: true }
     );
     await AuditLog.create({
-      actorId: req.user?.userId,
-      actorRole: req.user?.role,
+      userId: req.user?.userId,
+      userRole: req.user?.role,
       action: 'ACADEMY_COMPLIMENTARY_ENROLLMENT',
       entityType: 'AcademyEnrollment',
       entityId: enrollment._id.toString(),

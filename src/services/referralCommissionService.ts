@@ -699,7 +699,7 @@ export async function reviewPartnerPayoutRequest(
           {
             userId: adminUserId,
             entityType: 'PayoutRequest',
-            entityId: payout._id,
+            entityId: String(payout._id),
             action: 'payout.stale_rejected_on_review',
             details: {
               storedRequested: payout.requestedAmountPaise,
@@ -786,7 +786,7 @@ export async function markPartnerPayoutPaid(
           {
             userId: adminUserId,
             entityType: 'PayoutRequest',
-            entityId: payout._id,
+            entityId: String(payout._id),
             action: 'payout.stale_rejected_on_mark_paid',
             details: {
               storedRequested: payout.requestedAmountPaise,
@@ -838,7 +838,7 @@ export async function markPartnerPayoutPaid(
         {
           userId: adminUserId,
           entityType: 'PayoutRequest',
-          entityId: paid._id,
+          entityId: String(paid._id),
           action: 'payout.marked_paid_off_platform',
           details: { offPlatformPaidRef: paid.offPlatformPaidRef, netPayablePaise: paid.netPayablePaise },
         },

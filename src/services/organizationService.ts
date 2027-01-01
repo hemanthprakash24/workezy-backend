@@ -28,7 +28,7 @@ export async function createWithinCapacity(agencyId:string | undefined, kind:'po
     if(!lock.matchedCount) throw new Error('Organization unavailable');
     const org=await Organization.findOne({agencyId}).session(session);
     const limit=activeCapacityLimit(kind, org);
-    const postingType=kind==='posting'?'free_job_posting':{$ne:'free_job_posting'};
+    const postingType=kind==='posting'?'free_job_posting':{$ne:'free_job_posting' as const};
     const count=await JobRequirement.countDocuments({agencyId,status:'active',postingType}).session(session);
     if(!Number.isSafeInteger(limit) || count>=limit)
       throw Object.assign(new Error('Active capacity reached. Close an existing job before creating another.'),{statusCode:429});

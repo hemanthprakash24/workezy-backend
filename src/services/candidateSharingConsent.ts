@@ -1,6 +1,6 @@
 /** Current, explicit permission; missing/legacy fields must never imply opt-in. */
 export function agencySharingFilter() {
-  return { 'consent.profileVisibility': { $in: ['public_to_agencies', 'confidential_anonymous'] }, 'consent.allowResumeSharing': true };
+  return { 'consent.profileVisibility': { $in: ['public_to_agencies', 'confidential_anonymous'] as const }, 'consent.allowResumeSharing': true };
 }
 
 export function hasAgencySharingConsent(candidate: any): boolean {

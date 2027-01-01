@@ -18,7 +18,7 @@ const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 function check(ok:unknown,message='Action unavailable'): asserts ok {
   if (!ok) throw Object.assign(new Error(message),{statusCode:409});
 }
-const pending=(agencyId:unknown)=>({agencyId,used:false,expiresAt:{$gt:new Date()}});
+const pending=(agencyId:string|mongoose.Types.ObjectId|undefined)=>({agencyId,used:false,expiresAt:{$gt:new Date()}});
 const enabled=(_:AuthenticatedRequest,res:Response,next:NextFunction)=>teamsEnabled()?next():res.status(403).json({message:'Team management disabled'});
 
 router.post('/accept',enabled,async(req,res,next)=>{
@@ -61,7 +61,7 @@ router.patch('/review/:agencyId',enabled,requireRole('super_admin'),async(req:Au
   try{
     const {decision,reason,contactVerified}=req.body;
     check(['rejected','verified'].includes(decision) && typeof reason==='string' && reason.trim());
-    const agencyId=req.params.agencyId;
+    const agencyId=req.params.agencyId; if(typeof agencyId!=='string') return res.sendStatus(400);
     await mongoose.connection.transaction(async session=>{
       const org=await Organization.findOne({agencyId}).session(session);
       check(org);
@@ -188,7 +188,7 @@ function change(permission:string,action:string,apply:(org:Workspace,req:Authent
         const details=await apply(org,req,session);
         org.revision++;
         await org.save({session});
-        await AuditLog.create([{agencyId,userId,action,entityType:'Organization',details}],{session});
+        await AuditLog.create([{agencyId,userId,action,entityType:'Organization',details: details ?? undefined}],{session});
       });
       const send=res.locals.send;
       if(send) await send();

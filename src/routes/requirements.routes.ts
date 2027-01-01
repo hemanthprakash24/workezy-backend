@@ -268,7 +268,7 @@ router.get('/public', async (req, res, next) => {
 
     // Fetch agencies and clients to resolve public-safe display names defensively
     const agencyIds = Array.from(new Set(requirements.map((r) => r.agencyId?.toString()).filter(Boolean)));
-    const clientIds = Array.from(new Set(requirements.map((r) => r.clientId?.toString()).filter(Boolean)));
+    const clientIds = Array.from(new Set(requirements.map((r) => r.clientId?.toString()).filter((clientId): clientId is string => Boolean(clientId))));
     const [agencies, clients] = await Promise.all([
       Agency.find({ _id: { $in: agencyIds } }).select('_id name').lean(),
       Client.find({ _id: { $in: clientIds } }).select('_id clientName').lean(),
@@ -676,8 +676,8 @@ router.post('/analyze-jd', requireAuth, enforceAgencyIsolation, async (req, res,
       await AuditLog.create({
         userId: actor.userId,
         action: 'AUTHORIZED_ADMIN_JD_ANALYSIS_OVERRIDE',
-        resourceType: 'JobRequirement',
-        resourceId: requirement ? String(requirement._id) : 'draft',
+        entityType: 'JobRequirement',
+        entityId: requirement ? String(requirement._id) : 'draft',
         details: {
           agencyId: actor.agencyId,
           role: actor.role,
@@ -2097,7 +2097,7 @@ router.get('/:id/applications', requireAuth, enforceAgencyIsolation, async (req:
 router.post('/:id/screening/:source/:action',requireAuth,enforceAgencyIsolation,async(req:AuthenticatedRequest,res,next)=>{
   try {
     const {id,source,action} = req.params as Record<string,string>;
-    if (!['private_cv','external_app'].includes(source) || !['summary','unlock'].includes(action))
+    if ((source!=='private_cv' && source!=='external_app') || !['summary','unlock'].includes(action))
       return res.sendStatus(404);
     const agencyId = req.user!.agencyId!;
     const job = await JobRequirement.findOne({_id:id,agencyId}).lean();
