@@ -318,7 +318,7 @@ router.put('/users/:id/status', async (req: AuthenticatedRequest, res, next) => 
         ? { $set: updatePayload, $inc: { tokenVersion: 1 } }
         : { $set: updatePayload };
 
-    const user = await User.findByIdAndUpdate(req.params.id, updateQuery, { new: true }).select('-passwordHash');
+    const user = await User.findByIdAndUpdate(req.params.id, updateQuery, { returnDocument: 'after' }).select('-passwordHash');
     if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
 
     await AuditLog.create({
@@ -360,7 +360,7 @@ router.put('/agencies/:id/verification', async (req: AuthenticatedRequest, res, 
         verifiedAt: verificationStatus === 'verified' ? new Date() : undefined,
         verifiedBy: req.user?.userId,
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     res.json({ success: true, message: `Agency verification status updated to ${verificationStatus}.`, agency });

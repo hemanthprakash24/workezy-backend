@@ -105,7 +105,7 @@ export async function runProactiveSalesLeadershipPulse(
       $set: { lastRunAt: new Date() },
       $inc: { runsCount: 1, recoveredAfterRestartCount: isRecovery ? 1 : 0 },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   if (!isWorkingDay) {
@@ -445,7 +445,7 @@ export async function generateDailyLeadershipReports(agencyId: string, requested
   const aiCsoReport = await WorkDailyLeadershipReport.findOneAndUpdate(
     { agencyId, date, reportType: 'ai_cso_eod' },
     { $set: { summary: aiCsoSummary, generatedAt: new Date() } },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   const aiCeoSummary = {
@@ -476,7 +476,7 @@ export async function generateDailyLeadershipReports(agencyId: string, requested
   const aiCeoReport = await WorkDailyLeadershipReport.findOneAndUpdate(
     { agencyId, date, reportType: 'ai_ceo_synthesis' },
     { $set: { summary: aiCeoSummary, generatedAt: new Date() } },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   // Deliver EOD synthesis to owner/lead inbox (deduplicated per recipient & date)

@@ -60,7 +60,7 @@ export async function revokeUserTokens(userId: string): Promise<number | null> {
   const updated = await User.findByIdAndUpdate(
     userId,
     { $inc: { tokenVersion: 1 } },
-    { new: true }
+    { returnDocument: 'after' }
   ).select('tokenVersion');
   return updated ? updated.tokenVersion : null;
 }

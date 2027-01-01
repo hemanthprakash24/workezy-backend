@@ -314,7 +314,7 @@ router.post('/admin/seed-drafts', requireAuth, requireRole('super_admin'), async
       const doc = await ChallengePackage.findOneAndUpdate(
         { packageCode: d.packageCode },
         { $setOnInsert: d },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       results.push(doc);
     }
@@ -329,7 +329,7 @@ router.patch('/admin/packages/:packageCode/approve', requireAuth, requireRole('s
     const pkg = await ChallengePackage.findOneAndUpdate(
       { packageCode: req.params.packageCode },
       { $set: { status: 'approved', approvedBy: req.user!.userId, approvedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!pkg) return res.status(404).json({ success: false, message: 'Package not found.' });
     res.json({ success: true, package: pkg });

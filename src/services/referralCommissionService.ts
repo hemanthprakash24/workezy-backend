@@ -416,7 +416,7 @@ export async function settleOrderCommissions(orderId: string) {
           status: 'pending',
         },
       },
-      { upsert: true, new: true, session }
+      { upsert: true, returnDocument: 'after', session }
     );
     if (result) createdCount++;
   }
@@ -444,7 +444,7 @@ export async function reverseOrderCommissions(params: {
   const snapshot = await OrderReferralSnapshot.findOneAndUpdate(
     { orderId: params.orderId, processedReversalEvents: { $ne: params.eventId } },
     { $addToSet: { processedReversalEvents: params.eventId } },
-    { new: true, session }
+    { returnDocument: 'after', session }
   );
   if (!snapshot) return { reversed: false, idempotent: true };
 
@@ -664,7 +664,7 @@ export async function reviewPartnerPayoutRequest(
                 : 'Rejected by Super Admin',
           },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!updated) throw new ReferralError(409, 'CONCURRENT_PAYOUT_CONFLICT', 'Payout request state changed.');
       await CommissionLedger.updateMany(
@@ -687,7 +687,7 @@ export async function reviewPartnerPayoutRequest(
             rejectionReason: 'Stale payout totals after refund/clawback or partner status change; submit a new payout request.',
           },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       await CommissionLedger.updateMany(
         { _id: { $in: payout.ledgerEntryIds }, payoutRequestId: payout._id },
@@ -723,7 +723,7 @@ export async function reviewPartnerPayoutRequest(
           reviewedAt: new Date(),
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!approved) throw new ReferralError(409, 'CONCURRENT_PAYOUT_CONFLICT', 'Payout request state changed.');
 
@@ -774,7 +774,7 @@ export async function markPartnerPayoutPaid(
             rejectionReason: 'Stale approved payout after refund/clawback; new payout request and approval required.',
           },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       await CommissionLedger.updateMany(
         { _id: { $in: payout.ledgerEntryIds }, payoutRequestId: payout._id },
@@ -805,7 +805,7 @@ export async function markPartnerPayoutPaid(
       const clawbackUpdated = await Partner.findOneAndUpdate(
         { _id: payout.partnerId, clawbackBalancePaise: { $gte: payout.clawbackDeductedPaise } },
         { $inc: { clawbackBalancePaise: -payout.clawbackDeductedPaise } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!clawbackUpdated) {
         throw new ReferralError(409, 'CLAWBACK_BALANCE_CHANGED', 'Partner clawback balance changed; re-approve payout.');
@@ -823,7 +823,7 @@ export async function markPartnerPayoutPaid(
           paymentNotes: typeof paymentNotes === 'string' ? paymentNotes.trim().slice(0, 250) : undefined,
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!paid) throw new ReferralError(409, 'CONCURRENT_PAYOUT_CONFLICT', 'Payout request state changed.');
 

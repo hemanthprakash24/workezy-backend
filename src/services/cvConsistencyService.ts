@@ -182,7 +182,7 @@ export async function recordCandidateClarification(
         },
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) throw Object.assign(new Error('Candidate not found.'), { statusCode: 404 });
   return { success: true, issueCode, explanation: clean.slice(0, 500), recordedAt: new Date() };

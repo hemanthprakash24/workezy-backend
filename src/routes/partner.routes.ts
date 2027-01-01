@@ -475,7 +475,7 @@ router.patch('/admin/:partnerId/approve', requireRole('super_admin'), async (req
       update.suspendedBy = req.user!.userId;
       update.suspendedReason = typeof reason === 'string' ? reason.trim().slice(0, 250) : 'Suspended by Super Admin';
     }
-    const partner = await Partner.findByIdAndUpdate(req.params.partnerId, { $set: update }, { new: true });
+    const partner = await Partner.findByIdAndUpdate(req.params.partnerId, { $set: update }, { returnDocument: 'after' });
     if (!partner) return res.status(404).json({ success: false, message: 'Partner not found.' });
     await AuditLog.create({
       userId: req.user!.userId,
@@ -647,7 +647,7 @@ router.patch('/admin/rules/:ruleId/approve', requireRole('super_admin'), async (
     const rule = await CommissionRule.findByIdAndUpdate(
       req.params.ruleId,
       { $set: { approved: true, approvedBy: req.user!.userId, approvedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!rule) return res.status(404).json({ success: false, message: 'Commission rule not found.' });
     res.json({ success: true, rule });
@@ -661,7 +661,7 @@ router.patch('/admin/rules/:ruleId/deactivate', requireRole('super_admin'), asyn
     const rule = await CommissionRule.findByIdAndUpdate(
       req.params.ruleId,
       { $set: { isActive: false } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!rule) return res.status(404).json({ success: false, message: 'Commission rule not found.' });
     res.json({ success: true, rule });
@@ -839,7 +839,7 @@ router.patch('/admin/commission/:commissionId/approve-payout', requireRole('supe
             : {}),
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!comm) return res.status(404).json({ success: false, message: 'Commission record not found.' });
     res.json({ success: true, commission: comm });

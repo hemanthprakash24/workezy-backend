@@ -2216,7 +2216,7 @@ router.patch(
       const updated = await CandidateMatch.findOneAndUpdate(
         { requirementId: reqId, candidateId, isRevealed:true },
         { $set: updateFields },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!updated) {
         return res.status(404).json({ success: false, message: 'Candidate match not found.' });

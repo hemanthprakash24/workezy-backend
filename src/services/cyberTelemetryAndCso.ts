@@ -114,7 +114,7 @@ export async function ingestDeviceSecurityEvent(
       lastSeenAt: { $gte: windowStart },
     },
     { $inc: { occurrences: 1 }, $set: { lastSeenAt: now } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (existing) {
     return { deduplicated: true, event: existing };
@@ -187,7 +187,7 @@ export async function resolveCustomerIncident(
         falsePositiveReported: falsePositive,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!updated) throw new CyberCheckoutError(404, 'Incident not found.');
   return updated;

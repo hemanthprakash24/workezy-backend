@@ -97,7 +97,7 @@ export async function applySettlement(order:{agencyId:string,plan:z.infer<typeof
  const last=new Date(Date.UTC(expiresAt.getUTCFullYear(),expiresAt.getUTCMonth()+1,0));
  expiresAt.setUTCDate(Math.min(startsAt.getUTCDate(),last.getUTCDate()));
  const result=await CyberTerm.findOneAndUpdate({paymentId:receipt.paymentId},
- {$setOnInsert:{orderId:order.orderId,agencyId:order.agencyId,plan:p,startsAt,expiresAt}},{upsert:true,new:true});
+ {$setOnInsert:{orderId:order.orderId,agencyId:order.agencyId,plan:p,startsAt,expiresAt}},{upsert:true,returnDocument:'after'});
  if(result.agencyId!==order.agencyId||result.orderId!==order.orderId||
  JSON.stringify(paidPlan.parse(result.plan))!==JSON.stringify(p))throw Error('Conflicting settlement');
  return result;

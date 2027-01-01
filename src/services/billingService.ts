@@ -448,7 +448,7 @@ export class BillingService {
                 $expr: { $lt: ['$profilesRevealedCount', '$profileAllowance'] },
               },
               { $inc: { profilesRevealedCount: 1 } },
-              { new: true }
+              { returnDocument: 'after' }
             );
             if (!updatedPkg) break;
             freshPackage.profilesRevealedCount = updatedPkg.profilesRevealedCount;
@@ -568,7 +568,7 @@ export class BillingService {
         updatedAgency = await Agency.findOneAndUpdate(
           { _id: agencyId, walletBalanceRupees: { $gte: amountRupees } },
           { $inc: { walletBalanceRupees: -amountRupees } },
-          { new: true }
+          { returnDocument: 'after' }
         );
         if (!updatedAgency) {
           const exists = await Agency.findById(agencyId).select('walletBalanceRupees').lean();

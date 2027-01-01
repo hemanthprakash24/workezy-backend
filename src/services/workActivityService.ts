@@ -36,7 +36,7 @@ export async function checkInAttendance(
         ...(input.notes ? { notes: input.notes } : {}),
       },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
   return doc;
 }
@@ -92,7 +92,7 @@ export async function upsertMorningPlan(
         submittedAt: new Date(),
       },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 }
 
@@ -473,7 +473,7 @@ export async function submitEodReport(
         supportNeeded: input.supportNeeded || '',
       },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 }
 

@@ -474,7 +474,7 @@ export async function markCustomerNotificationRead(customerId: string, notificat
   const updated = await CyberCustomerNotification.findOneAndUpdate(
     { _id: notificationId, customerId },
     { $set: { read: true, readAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!updated) throw new CyberCheckoutError(404, 'Notification not found.');
   return updated;
@@ -936,7 +936,7 @@ export async function updateCyberReleaseConfig(
       },
       $setOnInsert: { key: 'singleton' },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   ).lean<ICyberReleaseConfig>();
   return updated!;
 }

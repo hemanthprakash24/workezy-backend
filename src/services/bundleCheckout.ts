@@ -12,7 +12,7 @@ export async function acquireBundleCheckoutLock(agencyId:string){
   const token=randomUUID(),now=new Date();
   try{
     // _id is inherently unique. Cross-instance lock does not rely on process memory or TTL index.
-    await BundleCheckoutLock.findOneAndUpdate({_id:agencyId,leaseUntil:{$lte:now}},{$set:{token,leaseUntil:new Date(now.getTime()+120000)}},{upsert:true,new:true});
+    await BundleCheckoutLock.findOneAndUpdate({_id:agencyId,leaseUntil:{$lte:now}},{$set:{token,leaseUntil:new Date(now.getTime()+120000)}},{upsert:true,returnDocument:'after'});
     return {agencyId,token};
   }catch(err:any){if(err?.code===11000)throw new PackageValidationError('Another bundle checkout is in progress. Retry shortly.',409);throw err;}
 }

@@ -115,7 +115,7 @@ router.put('/admin/statuses/:code', requireAuth, requireRole(ROLES.SUPER_ADMIN),
         },
         $inc: { version: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) return res.status(404).json({ success: false, message: 'Global status not found.' });
     await AuditLog.create({

@@ -132,7 +132,7 @@ router.post('/admin/partners/:id/approve',endpoint(async(r,s)=>{
  const update:Record<string,unknown>={approved:body.approved};
  if(body.commissionPct!==undefined)update.commissionPct=body.commissionPct;
  if(body.renewalCommissionPct!==undefined)update.renewalCommissionPct=body.renewalCommissionPct;
- const partner=await CyberPartner.findByIdAndUpdate(partnerId,update,{new:true}).lean();
+ const partner=await CyberPartner.findByIdAndUpdate(partnerId,update,{returnDocument:'after'}).lean();
  if(!partner)return s.status(404).json({message:'Partner not found.'});
  await recordCyberAudit(r.user!.userId,'CYBER_PARTNER_APPROVAL_UPDATED',undefined,partnerId,{approved:body.approved});
  return s.json(partner);
@@ -160,7 +160,7 @@ router.post('/admin/learning/ingest',endpoint(async(r,s)=>{
  await CyberLearningState.findOneAndUpdate(
   {key:'default'},
   {highestVersion:nextVersion,activeDomains:mergedActive,pendingDomains:pending,hasPending:pending.length>0,lastAction:'ingest'},
-  {upsert:true,new:true}
+  {upsert:true,returnDocument:'after'}
  );
  await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_INGESTED',undefined,String(nextVersion),{ingestedCount:normalized.length,activeCount:mergedActive.length});
  return s.json({version:nextVersion,ingestedCount:normalized.length,activeDomains:mergedActive,pendingDomains:pending});
@@ -207,7 +207,7 @@ router.post('/admin/learning/run-cycle',endpoint(async(r,s)=>{
  await CyberLearningState.findOneAndUpdate(
   {key:'default'},
   {highestVersion:nextVersion,activeDomains:finalActive,pendingDomains:rejected,hasPending:rejected.length>0,lastAction:rolledBack?'rollback':'cycle-promote'},
-  {upsert:true,new:true}
+  {upsert:true,returnDocument:'after'}
  );
  await recordCyberAudit(r.user!.userId,'CYBER_LEARNING_CYCLE',undefined,String(nextVersion),{accepted:accepted.length,rejected:rejected.length,rolledBack});
  return s.json({version:nextVersion,accepted,rejected,rolledBack,metrics,activeDomains:finalActive});
@@ -249,7 +249,7 @@ router.post('/admin/learning/schedule-tick',endpoint(async(r,s)=>{
  await CyberLearningState.findOneAndUpdate(
   {key:'default'},
   {highestVersion:nextVersion,activeDomains:merged,pendingDomains:rejected,hasPending:rejected.length>0,lastAction:'scheduled-tick'},
-  {upsert:true,new:true}
+  {upsert:true,returnDocument:'after'}
  );
  await CyberLearningScheduler.findOneAndUpdate(
   {key:'default'},
@@ -397,7 +397,7 @@ router.post('/ai-kill-switch',endpoint(async(r,s)=>{
  await CyberKillSwitch.findOneAndUpdate(
   {agencyId},
   {aiAgentsHalted:active.shutdown,reason:active.reason,updatedByUserId:userId,updatedAt:new Date()},
-  {upsert:true,new:true}
+  {upsert:true,returnDocument:'after'}
  );
  await recordCyberAudit(userId,'CYBER_AI_KILL_SWITCH',agencyId,agencyId,{shutdown:active.shutdown,reason:active.reason});
  return s.json({aiAgentsHalted:active.shutdown,reason:active.reason,enforced:true});
@@ -518,7 +518,7 @@ router.post('/backups/schedule',endpoint(async(r,s)=>{
  const sched=await CyberBackupSchedule.findOneAndUpdate(
   {agencyId:agencyId!,folderPath:safePath},
   {createdByUserId:userId,category:body.category,cadenceHours:body.cadenceHours,retentionDays:body.retentionDays,enabled:true},
-  {upsert:true,new:true}
+  {upsert:true,returnDocument:'after'}
  );
  await recordCyberAudit(userId,'CYBER_BACKUP_SCHEDULED',agencyId,String(sched._id),{category:body.category,cadenceHours:body.cadenceHours});
  return s.status(201).json({scheduleId:String(sched._id),folderPath:sched.folderPath,category:sched.category,cadenceHours:sched.cadenceHours,retentionDays:sched.retentionDays});
@@ -560,21 +560,21 @@ router.put('/governance/policy',endpoint(async(r,s)=>{
   requireHumanApprovalAbovePaise:z.number().int().min(0).default(500000),
   familySeatsEnabled:z.boolean().default(false),
  }).parse(r.body);
- const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{...body,updatedByUserId:userId},{upsert:true,new:true});
+ const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{...body,updatedByUserId:userId},{upsert:true,returnDocument:'after'});
  await recordCyberAudit(userId,'CYBER_GOVERNANCE_POLICY_UPDATED',agencyId,String(doc._id),body);
  return s.json(doc);
 }));
 router.post('/governance/training-complete',endpoint(async(r,s)=>{
  const {t,seat,agencyId,userId}=await context(r);
  if(!t||!seat||seat.status!=='accepted'||!isCurrent(t))return denied(s,'An active paid subscription and accepted seat are required.');
- const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{$addToSet:{trainingCompletedUserIds:userId}},{upsert:true,new:true});
+ const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{$addToSet:{trainingCompletedUserIds:userId}},{upsert:true,returnDocument:'after'});
  await recordCyberAudit(userId,'CYBER_EMPLOYEE_TRAINING_COMPLETED',agencyId,userId);
  return s.json({completedCount:doc.trainingCompletedUserIds.length});
 }));
 router.post('/governance/phishing-simulation',endpoint(async(r,s)=>{
  const {t,owner,agencyId,userId}=await context(r);
  if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
- const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{$inc:{phishingSimulationCount:1}},{upsert:true,new:true});
+ const doc=await CyberGovernancePolicy.findOneAndUpdate({agencyId:agencyId!},{$inc:{phishingSimulationCount:1}},{upsert:true,returnDocument:'after'});
  await recordCyberAudit(userId,'CYBER_PHISHING_SIMULATION_RECORDED',agencyId,String(doc._id));
  return s.json({phishingSimulationCount:doc.phishingSimulationCount});
 }));
@@ -624,7 +624,7 @@ router.post('/vendors/:id/revoke',endpoint(async(r,s)=>{
  const {t,owner,agencyId,userId}=await context(r);
  if(!t||!owner||!isCurrent(t))return denied(s,'Organization owner with active subscription required.');
  const vendorId=id.parse(r.params.id);
- const v=await CyberVendorRecord.findOneAndUpdate({_id:vendorId,agencyId:agencyId!},{accessRevoked:true,breachAlerted:true},{new:true});
+ const v=await CyberVendorRecord.findOneAndUpdate({_id:vendorId,agencyId:agencyId!},{accessRevoked:true,breachAlerted:true},{returnDocument:'after'});
  if(!v)return s.status(404).json({message:'Vendor not found.'});
  await recordCyberAudit(userId,'CYBER_VENDOR_REVOKED',agencyId,vendorId,{vendorName:v.vendorName});
  return s.json({vendorId,accessRevoked:v.accessRevoked});

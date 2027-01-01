@@ -150,7 +150,7 @@ export class EntitlementLedgerService {
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         sort: { expiresAt: 1, createdAt: 1 },
         session: session ?? undefined,
       }

@@ -943,7 +943,7 @@ export class SkillKnowledgeService {
             $inc: { frequency: 1 },
             $set: { lastSeenAt: new Date() },
           },
-          { upsert: true, new: true }
+          { upsert: true, returnDocument: 'after' }
         );
       } catch (err) {
         // Silently ignore duplicate key races

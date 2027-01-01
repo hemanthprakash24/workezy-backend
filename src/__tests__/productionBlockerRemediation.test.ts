@@ -889,7 +889,7 @@ describe('Workezzy Production Blocker Remediation & Security Verification Suite'
       expect(updateSpy).toHaveBeenCalledWith(
         { _id: clientId, agencyId: agencyAId },
         { $set: { clientName: 'Acme Updated', city: 'Bengaluru' } },
-        { new: true }
+        { returnDocument: 'after' }
       );
 
       // 2. Attempt to overwrite agencyId or inject arbitrary field is rejected (400)

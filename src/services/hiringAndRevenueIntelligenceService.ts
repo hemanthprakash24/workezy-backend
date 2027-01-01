@@ -424,7 +424,7 @@ export async function upsertRevenueTarget(params: {
         updatedBy: params.updatedBy,
       },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
   return doc.toObject();
 }
@@ -538,7 +538,7 @@ export async function markAgencyInvoiceSent(agencyId: string, invoiceId: string)
   const inv = await AgencyInvoice.findOneAndUpdate(
     { _id: invoiceId, agencyId, invoicedAmountRupees: { $gt: 0 } },
     { $set: { sentAt: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!inv) throw Object.assign(new Error('Generated invoice not found.'), { statusCode: 404 });
   return inv.toObject();
@@ -734,7 +734,7 @@ export async function computeClientHiringDna(agencyId: string, clientId: string)
         lastComputedAt: new Date(),
       },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   return dna.toObject();

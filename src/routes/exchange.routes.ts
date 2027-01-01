@@ -292,7 +292,7 @@ router.put('/admin/config', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (
     const updated = await SystemSettings.findOneAndUpdate(
       {},
       { $set: { workezzy3, lastUpdatedBy: req.user?.userId ? new mongoose.Types.ObjectId(req.user.userId) : undefined } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     await AuditLog.create({
       userId: req.user?.userId,

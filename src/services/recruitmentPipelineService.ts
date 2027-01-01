@@ -167,7 +167,7 @@ export async function transitionCandidateStatus(params: {
     const state = await CandidatePipelineState.findOneAndUpdate(
       { agencyId, requirementId, candidateAssociationId },
       { $set: updateDoc },
-      { upsert: true, new: true, session }
+      { upsert: true, returnDocument: 'after', session }
     );
 
     const event = await OutcomeEvent.create(

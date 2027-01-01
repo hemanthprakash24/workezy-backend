@@ -146,7 +146,7 @@ export class ExtractionQueueService {
       },
       {
         sort: { priority: 1, nextRunAt: 1, createdAt: 1 },
-        new: true,
+        returnDocument: 'after',
       }
     );
   }

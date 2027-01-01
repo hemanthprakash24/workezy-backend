@@ -319,7 +319,7 @@ router.post('/standups/:standupId/reply', async (req: AuthenticatedRequest, res,
       standup=await AiCeoService.replyToCeoStandup(agencyId,id,reply);
     } else if(isLeadership(req) && report.visibleToSuperior===true) {
       standup=await AiCeoDailyStandup.findOneAndUpdate({_id:id,agencyId,visibleToSuperior:true},
-        {$set:{leadershipReply:reply,leadershipReplyBy:req.user.userId,leadershipReplyAt:new Date()}},{new:true});
+        {$set:{leadershipReply:reply,leadershipReplyBy:req.user.userId,leadershipReplyAt:new Date()}},{returnDocument:'after'});
     } else return res.status(403).json({success:false,message:'You cannot reply on another employee report.'});
     return res.json({ success: true, standup });
   } catch (err) {

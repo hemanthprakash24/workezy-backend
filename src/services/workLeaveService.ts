@@ -311,7 +311,7 @@ export async function decideLeaveRequest(
       $push: { history: historyEntry },
       $inc: { version: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!updated) {
@@ -382,7 +382,7 @@ export async function cancelLeaveRequest(
       },
       $inc: { version: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) {
     throw new WorkPortalError('Leave request was modified concurrently.', 409, 'CONCURRENT_MODIFICATION');
@@ -539,7 +539,7 @@ export async function generateCoveragePlan(
       $set: { lastRunAt: new Date() },
       $inc: { runsCount: 1, recoveredAfterRestartCount: isRecovery ? 1 : 0 },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   const [allEmployees, approvedLeaves, pendingLeaves] = await Promise.all([
@@ -639,7 +639,7 @@ export async function generateCoveragePlan(
         revisedTargetNote,
       },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   // Notify human lead via deduplicated thread if there are confirmed or pending leaves
@@ -683,7 +683,7 @@ export async function generateCoveragePlan(
             ],
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
     }
   }

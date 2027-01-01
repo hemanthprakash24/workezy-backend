@@ -46,7 +46,7 @@ export function grantResultAddon(orderId:string) {
     const lot=await ScreeningCreditLot.findOneAndUpdate({
       _id:run.lotId,agencyId,scopeSource:source,requirementId,requirementVersion,
       resultExpiresAt:{$gt:new Date()},status:{$ne:'expired'},remainingResults:{$gte:0}
-    },{$inc:{remainingResults:quantity,resultAllowance:quantity}},{new:true});
+    },{$inc:{remainingResults:quantity,resultAllowance:quantity}},{returnDocument:'after'});
     if (!lot) throw new Error('Missing or expired result lot.');
     return ResultAddon.create({...key,lotId:lot._id,expiresAt:lot.resultExpiresAt});
   });

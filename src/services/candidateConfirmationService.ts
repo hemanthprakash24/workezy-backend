@@ -70,7 +70,7 @@ export async function triggerShortlistConfirmation(params: {
       },
       $setOnInsert: { candidateId },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   ).catch((err: any) => {
     if (err?.code === 11000) return null; // Concurrent shortlist won the atomic upsert
     throw err;
@@ -119,7 +119,7 @@ export async function respondToAvailabilityConfirmation(
       },
       $setOnInsert: { candidateId },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   await Candidate.findByIdAndUpdate(candidateId, {

@@ -172,7 +172,7 @@ router.post('/upload', upload.array('files', 20), async (req: AuthenticatedReque
                   extractionError: undefined,
                 },
               },
-              { new: true }
+              { returnDocument: 'after' }
             )
           : await PrivateAgencyCandidate.create({
               agencyId,
@@ -260,7 +260,7 @@ router.patch('/:id/status', async (req: AuthenticatedRequest, res, next) => {
     const updated = await PrivateAgencyCandidate.findOneAndUpdate(
       { _id: req.params.id, agencyId: req.user!.agencyId! },
       { $set: { recruiterStatus, ...(notes !== undefined ? { notes } : {}) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) return res.status(404).json({ success: false, message: 'Private CV not found.' });
     res.json({ success: true, candidate: updated });

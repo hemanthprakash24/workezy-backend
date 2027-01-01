@@ -377,7 +377,7 @@ router.post('/admin/courses', requireAuth, requireRole(ROLES.SUPER_ADMIN), async
 
 router.put('/admin/courses/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req: AuthenticatedRequest, res, next) => {
   try {
-    const course = await AcademyCourse.findByIdAndUpdate(req.params.id, { $set: req.body }, { new: true });
+    const course = await AcademyCourse.findByIdAndUpdate(req.params.id, { $set: req.body }, { returnDocument: 'after' });
     if (!course) return res.status(404).json({ success: false, message: 'Course not found.' });
     await AuditLog.create({
       userId: req.user?.userId,
@@ -396,7 +396,7 @@ router.put('/admin/courses/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN), as
 router.patch('/admin/courses/:id/publish', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req: AuthenticatedRequest, res, next) => {
   try {
     const isPublished = Boolean(req.body?.isPublished);
-    const course = await AcademyCourse.findByIdAndUpdate(req.params.id, { $set: { isPublished } }, { new: true });
+    const course = await AcademyCourse.findByIdAndUpdate(req.params.id, { $set: { isPublished } }, { returnDocument: 'after' });
     if (!course) return res.status(404).json({ success: false, message: 'Course not found.' });
     // Note: Existing paying learners retain AcademyEnrollment access even when unpublished
     await AuditLog.create({
@@ -430,7 +430,7 @@ router.post('/admin/enrollments/complimentary', requireAuth, requireRole(ROLES.S
           expiresAt: new Date(Date.now() + (course.accessValidityDays || 365) * 86400000),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     await AuditLog.create({
       userId: req.user?.userId,

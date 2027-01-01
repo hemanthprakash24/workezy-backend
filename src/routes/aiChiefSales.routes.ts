@@ -84,7 +84,7 @@ router.put('/admin/pricing', async (req: AuthenticatedRequest, res, next) => {
     const pricing = await AiCsoPricingConfig.findOneAndUpdate(
       { key: 'default' },
       { $set: update },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     ).lean();
 
     let updatedWorkspace = null;
@@ -100,7 +100,7 @@ router.put('/admin/pricing', async (req: AuthenticatedRequest, res, next) => {
         updatedWorkspace = await AiCsoWorkspace.findOneAndUpdate(
           { agencyId: new mongoose.Types.ObjectId(String(agencyId)) },
           { $set: wsUpdate },
-          { new: true }
+          { returnDocument: 'after' }
         ).lean();
       }
     }
@@ -152,7 +152,7 @@ router.put('/config', async (req: AuthenticatedRequest, res, next) => {
     const workspace = await AiCsoWorkspace.findOneAndUpdate(
       { agencyId: new mongoose.Types.ObjectId(agencyId) },
       { $set: update },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
     return res.json({ success: true, workspace });
   } catch (err) {
@@ -209,7 +209,7 @@ router.post('/onboard', async (req: AuthenticatedRequest, res, next) => {
           pricePaise: existing?.pricePaise ?? pricing.monthlyPricePaise,
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     ).lean();
 
     return res.status(existing ? 200 : 201).json({ success: true, workspace });
@@ -229,7 +229,7 @@ router.post('/activate', async (req: AuthenticatedRequest, res, next) => {
     const workspace = await AiCsoWorkspace.findOneAndUpdate(
       { agencyId: new mongoose.Types.ObjectId(agencyId) },
       { $set: { subscriptionStatus: 'active', active: true, subscriptionExpiresAt: null, subscriptionLatestOrderId: null } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
     if (!workspace) {
       return res.status(404).json({ success: false, message: 'Onboard AI CSO workspace before activating.' });
@@ -305,7 +305,7 @@ router.post('/targets', async (req: AuthenticatedRequest, res, next) => {
           status: ['active', 'paused', 'warning'].includes(status) ? status : 'active',
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     ).lean();
 
     return res.status(201).json({ success: true, target });
@@ -672,7 +672,7 @@ router.post('/approvals/:id/decide', async (req: AuthenticatedRequest, res, next
           decisionNote: typeof decisionNote === 'string' ? decisionNote : '',
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
 
     if (!approval) {

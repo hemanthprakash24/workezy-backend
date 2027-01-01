@@ -213,7 +213,7 @@ export class ExchangeService {
         },
       },
       { $inc: { outgoingRequestsReserved: 1 } },
-      { new: true, sort: { billingPeriodEnd: -1 }, session: session || undefined }
+      { returnDocument: 'after', sort: { billingPeriodEnd: -1 }, session: session || undefined }
     );
     if (!updated) {
       throw new ExchangeError(
@@ -229,7 +229,7 @@ export class ExchangeService {
     return ExchangeSubscription.findOneAndUpdate(
       { _id: subscriptionId, outgoingRequestsReserved: { $gt: 0 } },
       { $inc: { outgoingRequestsReserved: -1 } },
-      { new: true, session: session || undefined }
+      { returnDocument: 'after', session: session || undefined }
     );
   }
 
@@ -237,7 +237,7 @@ export class ExchangeService {
     return ExchangeSubscription.findOneAndUpdate(
       { _id: subscriptionId, outgoingRequestsReserved: { $gt: 0 } },
       { $inc: { outgoingRequestsReserved: -1, outgoingRequestsUsed: 1 } },
-      { new: true, session: session || undefined }
+      { returnDocument: 'after', session: session || undefined }
     );
   }
 
@@ -319,7 +319,7 @@ export class ExchangeService {
           confidentialityCheckedAt: new Date(),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -487,7 +487,7 @@ export class ExchangeService {
           status: 'active',
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     return { request: reqDoc, workspace };
@@ -547,7 +547,7 @@ export class ExchangeService {
     const sub = await ExchangeSubmission.findOneAndUpdate(
       { _id: submissionId, workspaceId: ws._id },
       { $set: { stage: 'placed', placementFeePaise: grossFeePaise, placedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!sub) throw new ExchangeError('Submission not found in workspace.', 404, 'SUBMISSION_NOT_FOUND');
 
@@ -570,7 +570,7 @@ export class ExchangeService {
           status: 'recorded',
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     return { submission: sub, split };
   }

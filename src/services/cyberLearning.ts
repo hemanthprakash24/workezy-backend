@@ -75,7 +75,7 @@ export class DomainCanary {
           lastAction: this.pending ? 'STAGED' : 'SYNCED',
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
   async loadState(key='default'){
@@ -283,7 +283,7 @@ export async function runPersistentLearningCycle(input: {
         $set: { lastRunAt: new Date(), lastError: 'Upstream threat feed unavailable' },
         $inc: { consecutiveFailures: 1, totalRuns: 1 },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     );
     await CyberLearningState.findOneAndUpdate(
       { key },
@@ -365,7 +365,7 @@ export async function runPersistentLearningCycle(input: {
         lastAction: 'PERSISTENT_CYCLE_PROMOTED',
       },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
   await CyberLearningScheduler.findOneAndUpdate(
     { key },
@@ -377,7 +377,7 @@ export async function runPersistentLearningCycle(input: {
       },
       $inc: { totalRuns: 1 },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
 
   const signedBundle = signRuleDistributionBundle({ version: nextVersion, activeDomains: mergedDomains });
@@ -411,7 +411,7 @@ export async function startCyberLearningScheduler(options: {
         nextRunAt: new Date(Date.now() + intervalMs),
       },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
   const timer = setInterval(() => {
     if (options.onCycle) {

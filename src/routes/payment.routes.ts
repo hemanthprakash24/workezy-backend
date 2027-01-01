@@ -107,7 +107,7 @@ async function fulfillPaymentOrder(...args: Parameters<typeof deliverPaidOrder>)
     const order = await Payment.findOneAndUpdate(
       { orderId: args[0].orderId, status:'paid', fulfillmentStatus:{$ne:'fulfilled'} },
       { $set:{ fulfillmentStatus:'fulfilled', fulfilledAt:new Date() }, $unset:{fulfillmentError:1} },
-      { new:true }
+      { returnDocument:'after' }
     );
     if (!order) {
       if (await Payment.exists({orderId:args[0].orderId, status:'paid', fulfillmentStatus:'fulfilled'}))
@@ -276,7 +276,7 @@ export async function deliverPaidOrder(
           expiresAt: new Date(Date.now() + validityDays * 86400000),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     await AcademyProgress.findOneAndUpdate(
       { userId: paymentRecord.userId || actorUserId, courseId: targetCourseId },
@@ -988,7 +988,7 @@ router.post('/webhook', async (req, res, next) => {
                   {
                     $set: { status: 'paid', paymentMethod: 'razorpay', paymentId: paymentId || paymentRecord.paymentId },
                     $addToSet: { processedWebhookEvents: eventId },
-                  },{new:true}
+                  },{returnDocument:'after'}
                 );
                 if (!claimed) {
                   const current=secureNativeCapture?await Payment.findOne({orderId,status:'paid',paymentId,fulfillmentStatus:{$ne:'fulfilled'}}):null;

@@ -418,7 +418,7 @@ router.put('/clients/:id', requireAuth, enforceAgencyIsolation, async (req: Auth
     const client = await Client.findOneAndUpdate(
       { _id: req.params.id, agencyId: req.user?.agencyId },
       { $set: sanitizedUpdate },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!client) return res.status(404).json({ success: false, message: 'Client not found.' });
 
@@ -620,7 +620,7 @@ router.patch('/notification-preferences', requireAuth, enforceAgencyIsolation, a
     const updated = await User.findByIdAndUpdate(
       req.user?.userId,
       { $set: { 'notificationPreferences.applicationEmails': applicationEmails } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('email notificationPreferences');
 
     if (!updated) {

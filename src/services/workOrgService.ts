@@ -271,7 +271,7 @@ export async function getOrCreateOrgConfig(agencyId: string) {
       { agencyId },
       { $setOnInsert: { agencyId, companyName: agency?.name || 'Workezzy Organization',
         industryPreset: 'general', kpiTemplates: Object.values(INDUSTRY_KPI_TEMPLATES) } },
-      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
     );
     if (cfg) return cfg;
   } catch (error: any) {
@@ -368,7 +368,7 @@ export async function ensureWorkEmployeeForUser(agencyId: string, userId: string
     const employee = await WorkEmployee.findOneAndUpdate(
       { agencyId, userId: user._id },
       { $setOnInsert: initialEmployee },
-      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
     );
     if (employee) return employee.status === 'active' ? employee : null;
   } catch (error: any) {
@@ -667,7 +667,7 @@ export async function acceptWorkInvitation(params: {
     const invite = await WorkInvitation.findOneAndUpdate(
       { tokenDigest: hash, used: false, expiresAt: { $gt: new Date() } },
       { $set: { used: true } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!invite) {
       throw new WorkPortalError('Invitation is invalid or expired.', 409, 'INVITE_EXPIRED');
@@ -756,7 +756,7 @@ export async function acceptWorkInvitation(params: {
             status: 'active',
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
     }
 
@@ -771,7 +771,7 @@ export async function acceptWorkInvitation(params: {
           active: true,
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     await AuditLog.create({

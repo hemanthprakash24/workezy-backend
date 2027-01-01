@@ -209,7 +209,7 @@ export class DemoSessionService {
             lastActivityAt: new Date(),
           },
         },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean();
       await this.trackEvent(sessionId, 'session_reset');
       return (updated as unknown as DemoSessionRecord) || null;
@@ -241,7 +241,7 @@ export class DemoSessionService {
         updateOp.$inc = { aiAnalysesUsed: 1 };
       }
       const updated = await DemoSession.findOneAndUpdate({ sessionId }, updateOp, {
-        new: true,
+        returnDocument: 'after',
       }).lean();
       return (updated as unknown as DemoSessionRecord) || null;
     }
@@ -259,7 +259,7 @@ export class DemoSessionService {
       const updated = await DemoSession.findOneAndUpdate(
         { sessionId },
         { $inc: { matchRunsUsed: 1 }, $set: { lastActivityAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean();
       return updated?.matchRunsUsed || 0;
     }
@@ -296,7 +296,7 @@ export class DemoSessionService {
             lastActivityAt: now,
           },
         },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean();
       if (newlyCompleted) {
         await this.trackEvent(sessionId, 'walkthrough_completed', { candidateId, status });

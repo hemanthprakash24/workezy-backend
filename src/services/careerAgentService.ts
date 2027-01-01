@@ -218,7 +218,7 @@ export class CareerAgentService {
     const appDoc = await CareerAgentApplication.findOneAndUpdate(
       { _id: appId, candidateId: new mongoose.Types.ObjectId(candidateId), status: 'pending_review' },
       { $set: { status: 'submitted', submittedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!appDoc) throw new CareerAgentError('Pending application not found.', 404, 'APPLICATION_NOT_FOUND');
 
@@ -267,7 +267,7 @@ export class CareerAgentService {
     const updated = await CareerAgentReverseInvite.findOneAndUpdate(
       { _id: inviteId, candidateId: new mongoose.Types.ObjectId(candidateId), status: 'pending' },
       { $set: { status: decision, respondedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) throw new CareerAgentError('Reverse invite not found.', 404, 'INVITE_NOT_FOUND');
     await CareerAgentActivity.create({

@@ -477,7 +477,7 @@ export async function activatePackageSubscription(input: ActivatePackageInput): 
           revenueAllocation: pricing.revenueAllocation,
         },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     );
 
     if (!doc || doc.subscriberId !== subscriberId || doc.subscriberKind !== subscriberKind || String(doc.packageId) !== packageId) throw new PackageValidationError('Payment order ownership or package mismatch.',403);

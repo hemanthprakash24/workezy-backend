@@ -145,7 +145,7 @@ export async function acceptAiChiefsInvite(params: {
     const invite = await AiChiefsInvite.findOneAndUpdate(
       { tokenDigest: hash, used: false, expiresAt: { $gt: new Date() } },
       { $set: { used: true } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!invite) {
       throw Object.assign(new Error('Invitation is invalid or expired.'), { statusCode: 409 });
@@ -194,7 +194,7 @@ export async function acceptAiChiefsInvite(params: {
           active: true,
         },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     );
 
     await AuditLog.create({

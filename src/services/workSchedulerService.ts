@@ -84,7 +84,7 @@ export async function acquireJobLease(
       },
       $inc: { attempt: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (reclaimed) return true;
 

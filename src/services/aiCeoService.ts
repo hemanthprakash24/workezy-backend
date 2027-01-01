@@ -137,7 +137,7 @@ export class AiCeoService {
           approvedAt,endMonth,
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -361,7 +361,7 @@ export class AiCeoService {
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     )
       .select('name officialEmail aiCeoRental')
       .lean();
@@ -431,7 +431,7 @@ export class AiCeoService {
           active: true,
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -595,7 +595,7 @@ export class AiCeoService {
           ceoMessage,evidence,tip,employeeReply:'',closedAt:mismatch||ceoEvaluation==='missed'?null:new Date(),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -605,7 +605,7 @@ export class AiCeoService {
     const updated = await AiCeoDailyStandup.findOneAndUpdate(
       { _id: standupId, agencyId: new mongoose.Types.ObjectId(agencyId) },
       { $set: { closedAt:new Date(),employeeReply: String(employeeReply || '').trim().slice(0, 1500) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) throw new AiCeoError('Standup entry not found.', 404, 'STANDUP_NOT_FOUND');
     return updated;
@@ -616,7 +616,7 @@ export class AiCeoService {
     const updated = await AiCeoDailyTask.findOneAndUpdate(
       { _id: taskId, agencyId: new mongoose.Types.ObjectId(agencyId) },
       { $set: { status: 'completed', outcomeNotes, completedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) throw new AiCeoError('Task not found.', 404, 'TASK_NOT_FOUND');
     return updated;
@@ -627,7 +627,7 @@ export class AiCeoService {
     const updated = await AiCeoOutreachDraft.findOneAndUpdate(
       { _id: draftId, agencyId: new mongoose.Types.ObjectId(agencyId) },
       { $set: { status: 'approved', approvedByUserId: new mongoose.Types.ObjectId(userId), approvedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) throw new AiCeoError('Outreach draft not found.', 404, 'DRAFT_NOT_FOUND');
     return updated;
@@ -659,7 +659,7 @@ export class AiCeoService {
           createdByName: String(input.createdByName || 'Company Head').trim(),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -725,7 +725,7 @@ export class AiCeoService {
     const updated = await AiCeoEmployeeProfile.findOneAndUpdate(
       { _id: employeeId, agencyId: new mongoose.Types.ObjectId(agencyId), active: true },
       { $set: safePerformance },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) throw new AiCeoError('Employee not found.', 404, 'EMPLOYEE_NOT_FOUND');
     return updated;
@@ -832,7 +832,7 @@ export class AiCeoService {
     const updated = await Agency.findByIdAndUpdate(
       agencyId,
       { $set: { sidebarFeaturePermissions: input } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('sidebarFeaturePermissions').lean<any>();
     return updated?.sidebarFeaturePermissions || input;
   }

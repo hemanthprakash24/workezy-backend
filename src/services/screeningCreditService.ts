@@ -132,7 +132,7 @@ export class ScreeningCreditService {
         {
           $inc: { remainingCredits: -1, reservedCredits: 1 },
         },
-        { new: true, sort: { createdAt: 1 } }
+        { returnDocument: 'after', sort: { createdAt: 1 } }
       );
 
       if (!lot) {
@@ -142,7 +142,7 @@ export class ScreeningCreditService {
       if (existing) {
         const reservation = await ScreeningCreditReservation.findOneAndUpdate(
           { _id:existing._id, status:'released' },
-          { $set:{lotId:lot._id,status:'reserved'}, $unset:{settledAt:1} }, { new:true }
+          { $set:{lotId:lot._id,status:'reserved'}, $unset:{settledAt:1} }, { returnDocument:'after' }
         );
         if (!reservation) throw new Error('Screening reservation conflict.');
         return reservation;
@@ -167,14 +167,14 @@ export class ScreeningCreditService {
       const reservation = await ScreeningCreditReservation.findOneAndUpdate(
         { idempotencyKey, status: 'reserved' },
         { $set: { status: 'consumed', targetId, settledAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!reservation) return null;
 
       const updatedLot = await ScreeningCreditLot.findByIdAndUpdate(
         reservation.lotId,
         { $inc: { reservedCredits: -1 } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (updatedLot && updatedLot.remainingCredits <= 0 && updatedLot.reservedCredits <= 0) {
         updatedLot.status = 'exhausted';
@@ -192,7 +192,7 @@ export class ScreeningCreditService {
       const reservation = await ScreeningCreditReservation.findOneAndUpdate(
         { idempotencyKey, status: 'reserved' },
         { $set: { status: 'released', settledAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!reservation) return null;
 

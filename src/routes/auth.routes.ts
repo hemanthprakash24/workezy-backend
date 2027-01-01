@@ -301,7 +301,7 @@ router.post('/verify-reset-otp', async (req, res, next) => {
           resetAuthPurpose: 'password_reset',
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) {
       return res.status(409).json({ success: false, message: 'Verification code already used. Please request a new one.' });
@@ -416,7 +416,7 @@ router.post('/reset-password', async (req, res, next) => {
           otpAttempts: 1,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updatedUser) {
@@ -681,7 +681,7 @@ router.post('/login', async (req, res, next) => {
               $unset: { otpCode: 1, otpExpiresAt: 1 },
               $set: { otpAttempts: 0, lastLoginAt: new Date() },
             },
-            { new: true }
+            { returnDocument: 'after' }
           );
           if (!consumed) {
             return res.status(401).json({ success: false, message: 'Invalid or expired MFA code.' });

@@ -95,7 +95,7 @@ export async function fulfillAiChiefsPurchase(payment: IPayment) {
     },
     $addToSet: { subscriptionOrderIds: payment.orderId },
     $push: { subscriptionPaidTerms: { orderId: payment.orderId, startsAt, expiresAt } },
-  }, { upsert: true, new: true, session, setDefaultsOnInsert: true, runValidators: true });
+  }, { upsert: true, returnDocument: 'after', session, setDefaultsOnInsert: true, runValidators: true });
   return { sku, expiresAt, subscriptionStatus: 'active' };
 }
 

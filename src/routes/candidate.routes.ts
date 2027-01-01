@@ -345,7 +345,7 @@ router.post(
                 data: file.buffer,
               },
             },
-            { upsert: true, new: true, session }
+            { upsert: true, returnDocument: 'after', session }
           );
           await invalidateMatches(candidate._id, session);
           if(reservation) await settleExtraction(reservation,true,session);
@@ -928,7 +928,7 @@ router.put('/projects/:projectId', requireAuth, requireRole(ROLES.CANDIDATE), as
     const project = await CandidateProject.findOneAndUpdate(
       { _id: req.params.projectId, candidateId: candidate._id },
       { $set: updates },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!project) return res.status(404).json({ success: false, message: 'Project not found.' });
@@ -1011,7 +1011,7 @@ router.put('/skills/:skillId', requireAuth, requireRole(ROLES.CANDIDATE), async 
           candidateConfirmed: true,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!skill) return res.status(404).json({ success: false, message: 'Skill not found.' });
 
@@ -1330,7 +1330,7 @@ router.put('/intent', requireAuth, requireRole(ROLES.CANDIDATE), async (req: Aut
       }
     }
 
-    const updated = await Candidate.findByIdAndUpdate(candidate._id, { $set: updates }, { new: true });
+    const updated = await Candidate.findByIdAndUpdate(candidate._id, { $set: updates }, { returnDocument: 'after' });
     res.json({ success: true, preferences: updated?.preferences, updatedAt: now });
   } catch (err) {
     next(err);

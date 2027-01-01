@@ -333,7 +333,7 @@ router.patch('/admin/org-exception/:agencyId', requireAuth, requireRole('super_a
           review: approved ? 'verified' : 'rejected',
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!org) return res.status(404).json({ success: false, message: 'Organization not found.' });
 
